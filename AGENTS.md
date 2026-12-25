@@ -1,10 +1,10 @@
 # CasaOps — Agent & Repository Guidelines
 
-This document defines the mandatory rules and engineering guidelines for all contributors and AI agents working on **CasaOps**.
+This document defines the mandatory rules, architecture boundaries, and engineering standards for all contributors and AI agents working on **CasaOps**.
 
-## 1. Project Context
+## 1. Project Context & Positioning
 
-**CasaOps** is a personal home-operations, renovation, and purchasing tracker modeled around a real household workflow. Rather than a flat to-do list, it is centered on:
+**CasaOps** is a tailored personal home-operations, renovation, and purchasing tracker modeled around a real household workflow. Rather than a flat to-do list, it is centered on:
 
 - **Scope hierarchy (`parent_id`)**: tree structure for zooming in/out and breaking down work.
 - **Dependency graph (`depends_on`)**: directed acyclic graph (DAG) edges that can cross any branch of the hierarchy.
@@ -24,36 +24,56 @@ This repository is **public**. Treat privacy as a hard constraint:
 - **Never commit real personal or household data**, including addresses, travel dates/windows, utility or regulatory case numbers, vendor names or contact details, quotes/budgets, personal Google Docs/Drive URLs, or personal schedules.
 - **Never commit secrets**: no API keys, tokens, credentials, `.env` files, or local database dumps.
 - **Use synthetic, anonymized fixtures** for all documentation examples, test data, and seed datasets.
-- Real household data must always live outside version control (gitignored local storage or an authenticated external data store).
+- Real household data stays strictly outside Git (local browser IndexedDB in Phase 1; private external sync target in Phase 2).
 
-## 4. Engineering Methodology
+## 4. Architecture & Tech Stack
+
+CasaOps is built as a **zero-backend, privacy-first, offline-first static PWA** to eliminate server maintenance, backups, and cloud hosting costs:
+
+- **Language**: TypeScript (`strict: true`, no implicit `any`, no unsafe casts without explicit validation).
+- **Frontend & PWA**: Vite + React (`vite-plugin-pwa`).
+- **Testing & Coverage**: Vitest + React Testing Library.
+- **Linting & Formatting**: Biome + `tsc --noEmit`.
+- **Hosting & CI/CD**: GitHub Actions + GitHub Pages (deployed automatically from `main`).
+- **Persistence (Phase 1)**: Local browser **IndexedDB** + versioned **JSON Export/Import** behind a clean `StorageAdapter` interface.
+- **Sync (Phase 2)**: Pluggable client-side `SyncAdapter` boundary (e.g., private GitHub repo or Google Drive JSON) added without changing domain or UI logic.
+
+### Module & Testability Boundaries
+
+Keep architecture boundaries strict so the core logic remains fast and trivial to test:
+
+- `src/domain/` — **Pure domain logic only** (types, invariants, DAG cycle detection, computed blocking, ball-in-court derivation, priority/combo queries, JSON schema validation & migrations). Zero React, DOM, IndexedDB, or network imports.
+- `src/storage/` — Persistence adapters (`StorageAdapter`, IndexedDB implementation, JSON export/import, future `SyncAdapter`).
+- `src/ui/` (or `src/features/`) — React components, views, state bindings, and graph visualization consuming `src/domain/` and `src/storage/`.
+
+## 5. Engineering Methodology
 
 ### Spec-Driven Development
-- Define and agree on the specification before writing production code for any non-trivial feature, domain rule, or architectural change.
-- Keep specifications, domain invariants, and acceptance criteria versioned under `docs/`.
-- Treat specs as the source of truth for tests and implementation; update the spec whenever behavior changes intentionally.
+1. **Foundational specs first**: Complete and agree on `docs/domain-model.md` and `docs/ux-views.md` before scaffolding application features.
+2. **Per-feature specs**: Before implementing any non-trivial feature or domain change, write a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria.
+3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
 
 ### Test-Driven Development (TDD)
 - Follow **Red → Green → Refactor**:
-  1. Write failing tests derived from the specification.
-  2. Implement the minimal code required to make the tests pass.
-  3. Refactor for clarity and maintainability while keeping all tests green.
-- Bug fixes must start with a regression test that reproduces the defect before fixing it.
+  1. Write failing tests derived directly from the spec's acceptance criteria and invariants.
+  2. Implement the minimal code required to pass the tests.
+  3. Refactor for clarity and modularity while keeping all checks green.
+- Every bug fix must start with a regression test reproducing the issue before applying the fix.
 
-### Testability & Coverage
-- Design for testability from the start: isolate pure domain logic (e.g., DAG cycle detection, computed blocking, ball-in-court derivation, filtering, prioritization) from UI, persistence, and external I/O.
-- Favor deterministic, fast unit tests for domain logic alongside targeted integration/end-to-end tests for critical user flows.
-- Maintain high, meaningful code coverage (exact thresholds and tooling will be codified here and enforced in CI once the stack is chosen).
+### Code Coverage Targets (Blocking CI Gate)
+- **Core domain (`src/domain/`)**: **≥ 90%** statement, branch, function, and line coverage.
+- **Overall project**: **≥ 80%** statement, branch, function, and line coverage.
+- Coverage must reflect real behavioral assertions (invariants, edge cases, error paths)—never pad coverage with meaningless tests.
 
-## 5. Git & CI/CD Workflow
+## 6. Git & CI/CD Workflow
 
 ### Trunk-Based Development
-- `main` is the single trunk and must remain releasable at all times.
-- Work in small, focused changes using short-lived branches (merged quickly) or small atomic commits. Avoid long-lived feature branches.
-- Keep pull requests small, self-contained, and aligned with a single spec slice.
+- `main` is the single trunk and must remain green and deployable at all times.
+- Work on **short-lived branches** (e.g., `docs/...`, `feat/...`, `fix/...`, `chore/...`) and merge into `main` via **Pull Request** after CI passes.
+- Keep PRs small, focused on a single spec slice or cohesive task, and merged frequently. Avoid long-lived diverged branches.
 
 ### Conventional Commits
-All commit messages must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification in English using imperative mood:
+All commit messages and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/) in English using imperative mood:
 
 - `feat:` — new feature or capability
 - `fix:` — bug fix
@@ -64,19 +84,13 @@ All commit messages must follow the [Conventional Commits](https://www.conventio
 - `build:` — build system or dependency updates
 - `chore:` — maintenance tasks
 
-Example: `docs: add initial agent rules and project overview`
+### CI/CD Quality Gates (GitHub Actions)
+Once application code is scaffolded, GitHub Actions workflows must enforce:
 
-### CI/CD Quality Gates
-Once application code is introduced, automated pipelines must validate every change on:
-
-1. **Linting & formatting** (zero errors/warnings)
-2. **Automated tests & code coverage thresholds**
-3. **Production build verification**
-4. **Deployment validation / automated deploy** (from `main`)
-
-## 6. Evolving These Guidelines
-
-This file starts with high-level principles and should be expanded concisely as we finalize:
-- Tech stack, runtime, and folder layout
-- Exact lint, test, coverage, build, and deploy commands
-- Domain specifications under `docs/`
+- **On every Pull Request to `main` (blocking)**:
+  1. Lint & format check (`biome check`)
+  2. Typecheck (`tsc --noEmit`)
+  3. Unit/component test suite + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global)
+  4. Production build verification (`vite build`)
+- **On merge to `main`**:
+  - Run full verification and automatically deploy the static PWA to **GitHub Pages**.
