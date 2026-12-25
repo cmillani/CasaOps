@@ -186,6 +186,23 @@ describe("Typed edge mutations", () => {
       const resolvedOk = addFulfills(graph, "T_DONE", "D_DONE");
       expect(resolvedOk.ok).toBe(true);
 
+      // 1-step inherited-blocking self-loop: D_SELF depends_on T_DELIVERY (delivery task),
+      // so fulfilling D_SELF with T_DELIVERY makes T_DELIVERY inherit itself as a blocker
+      const selfLoopGraph = buildTestGraph({
+        deliverables: [makeDeliverable("D_SELF")],
+        tasks: [makeTask("T_DELIVERY", { execution_type: "vendor" })],
+        edges: {
+          depends_on: [{ from_id: "D_SELF", to_id: "T_DELIVERY" }],
+        },
+      });
+      const selfLoopRes = addFulfills(selfLoopGraph, "T_DELIVERY", "D_SELF");
+      expect(selfLoopRes.ok).toBe(false);
+      if (!selfLoopRes.ok) {
+        expect(selfLoopRes.error.code).toBe("G_PREC_CYCLE");
+        expect(selfLoopRes.error.cycle).toBeDefined();
+        expect(selfLoopRes.error.cycle?.steps).toHaveLength(1);
+      }
+
       // Remove fulfills
       const removed = removeFulfills(added.value.graph, "T_OPEN", "D_PLAN");
       expect(removed.ok).toBe(true);
@@ -202,11 +219,15 @@ describe("Typed edge mutations", () => {
   });
 
   describe("addAdvances & removeAdvances", () => {
-    it("adds and removes advances edges and validates endpoints and duplicates", () => {
+    it("adds and removes advances edges and validates endpoints, duplicates, and G_prec cycles", () => {
       const graph = buildTestGraph({
-        tasks: [makeTask("T1")],
+        tasks: [makeTask("T1"), makeTask("T_WAIT_G")],
         gates: [makeGate("G1")],
         deliverables: [makeDeliverable("D1")],
+        edges: {
+          // T_WAIT_G depends on G1 (G1 -> T_WAIT_G in G_prec); advancing G1 adds T_WAIT_G -> G1
+          depends_on: [{ from_id: "T_WAIT_G", to_id: "G1" }],
+        },
       });
 
       const added = addAdvances(graph, "T1", "G1");
@@ -236,6 +257,15 @@ describe("Typed edge mutations", () => {
           error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "G_MISSING" }),
         }),
       );
+
+      // Direct G_PREC_CYCLE on addAdvances
+      const cycleRes = addAdvances(graph, "T_WAIT_G", "G1");
+      expect(cycleRes.ok).toBe(false);
+      if (!cycleRes.ok) {
+        expect(cycleRes.error.code).toBe("G_PREC_CYCLE");
+        expect(cycleRes.error.cycle).toBeDefined();
+        expect(cycleRes.error.cycle?.steps.length).toBe(2);
+      }
 
       const removed = removeAdvances(added.value.graph, "T1", "G1");
       expect(removed.ok).toBe(true);

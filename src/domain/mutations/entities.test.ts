@@ -1387,28 +1387,79 @@ describe("Entity CRUD mutations", () => {
       if (!r9.ok) return;
       graph = r9.value.graph;
 
-      for (const step of [
-        addDependency(graph, "D_TILE", "G_PERMIT"),
-        addAdvances(graph, "T_APPLY", "G_PERMIT"),
-      ]) {
-        expect(step.ok).toBe(true);
-      }
-
       const e1 = addDependency(graph, "D_TILE", "G_PERMIT");
+      expect(e1.ok).toBe(true);
       if (!e1.ok) return;
       const e2 = addAdvances(e1.value.graph, "T_APPLY", "G_PERMIT");
+      expect(e2.ok).toBe(true);
       if (!e2.ok) return;
       const e3 = addFulfills(e2.value.graph, "T_INSTALL", "D_TILE");
+      expect(e3.ok).toBe(true);
       if (!e3.ok) return;
       const e4 = addInSpace(e3.value.graph, "D_TILE", "S_BATH");
+      expect(e4.ok).toBe(true);
       if (!e4.ok) return;
       const e5 = addInBundle(e4.value.graph, "D_TILE", "B_BATH");
+      expect(e5.ok).toBe(true);
       if (!e5.ok) return;
       const e6 = addHasContact(e5.value.graph, "B_BATH", "C_TILER", "candidate");
+      expect(e6.ok).toBe(true);
       if (!e6.ok) return;
 
       const validation = validateGraph(e6.value.graph);
       expect(validation.ok).toBe(true);
+    });
+
+    it("does not invoke ctx.nextId when create* rejects invalid fields or parent constraints", () => {
+      const graph = buildTestGraph({
+        gates: [makeGate("G_OPEN", { status: "unlocked" })],
+        tasks: [makeTask("T_DONE", { status: "done" })],
+      });
+      let calls = 0;
+      const ctx = {
+        now: DEFAULT_NOW,
+        nextId: () => {
+          calls += 1;
+          return `gen_${calls}`;
+        },
+      };
+
+      expect(createSpace(graph, { title: "   " }, ctx).ok).toBe(false);
+      expect(createGate(graph, { title: "Locked Child", parent_id: "G_OPEN" }, ctx).ok).toBe(false);
+      expect(
+        createDeliverable(graph, { title: "Item", priority: "BAD" as unknown as Priority }, ctx).ok,
+      ).toBe(false);
+      expect(createTask(graph, { title: "Open Subtask", parent_id: "T_DONE" }, ctx).ok).toBe(false);
+      expect(
+        createBundle(graph, { title: "Bundle", kind: "bad" as unknown as BundleKind }, ctx).ok,
+      ).toBe(false);
+      expect(createContact(graph, { name: "   " }, ctx).ok).toBe(false);
+      expect(calls).toBe(0);
+
+      // And verify valid create still consumes nextId starting at 1
+      const okSpace = createSpace(graph, { title: "Garage" }, ctx);
+      expect(okSpace.ok).toBe(true);
+      if (okSpace.ok) {
+        expect(okSpace.value.entity.id).toBe("gen_1");
+      }
+      expect(calls).toBe(1);
+
+      // Valid inputs without explicit ID or ctx.nextId fail with MISSING_ID_GENERATOR
+      const noGen = { now: DEFAULT_NOW };
+      for (const res of [
+        createGate(graph, { title: "Gate" }, noGen),
+        createDeliverable(graph, { title: "Deliverable" }, noGen),
+        createTask(graph, { title: "Task" }, noGen),
+        createBundle(graph, { title: "Bundle", kind: "work_window" }, noGen),
+        createContact(graph, { name: "Contact" }, noGen),
+      ]) {
+        expect(res).toEqual(
+          expect.objectContaining({
+            ok: false,
+            error: expect.objectContaining({ code: "MISSING_ID_GENERATOR" }),
+          }),
+        );
+      }
     });
   });
 });

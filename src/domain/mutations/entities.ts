@@ -2,8 +2,6 @@ import {
   type EntityLookup,
   getEntity,
   getOwnRecordValue,
-  isResolvedGate,
-  isResolvedTask,
   resolveNewEntityId,
   setOwnRecordValue,
 } from "../graph";
@@ -84,22 +82,6 @@ function withRecordEntry<T>(
   const next: Record<EntityId, T> = { ...record };
   setOwnRecordValue(next, id, value);
   return next;
-}
-
-function validateCreateHeader(
-  graph: CasaOpsGraph,
-  explicitId: EntityId | undefined,
-  ctx: MutationContext,
-): Result<{ readonly now: IsoTimestamp; readonly id: EntityId }, DomainError> {
-  const nowRes = validateIsoTimestamp(ctx.now);
-  if (!nowRes.ok) {
-    return nowRes;
-  }
-  const idRes = resolveNewEntityId(graph, explicitId, ctx);
-  if (!idRes.ok) {
-    return idRes;
-  }
-  return ok({ now: nowRes.value, id: idRes.value });
 }
 
 function validateUpdateHeader<TEntity>(
@@ -207,18 +189,18 @@ type HierarchicalType = "space" | "gate" | "task";
 
 function validateNewParent<TType extends HierarchicalType>(
   graph: CasaOpsGraph,
-  newId: EntityId,
+  explicitId: EntityId | undefined,
   expectedType: TType,
   parentId: EntityId | null,
 ): Result<Extract<EntityLookup, { readonly type: TType }> | null, DomainError> {
   if (parentId === null) {
     return ok(null);
   }
-  if (parentId === newId) {
+  if (explicitId !== undefined && parentId === explicitId) {
     return err({
       code: "SELF_REFERENCE",
-      entity_id: newId,
-      message: `Entity "${newId}" cannot be its own parent.`,
+      entity_id: explicitId,
+      message: `Entity "${explicitId}" cannot be its own parent.`,
     });
   }
   const parentLookup = getEntity(graph, parentId);
@@ -257,9 +239,9 @@ export function createSpace(
   input: CreateSpaceInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Space>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const titleRes = validateNonEmptyText(input.title, "title");
@@ -273,18 +255,23 @@ export function createSpace(
   }
 
   const parentId = input.parent_id ?? null;
-  const parentRes = validateNewParent(graph, header.value.id, "space", parentId);
+  const parentRes = validateNewParent(graph, input.id, "space", parentId);
   if (!parentRes.ok) {
     return parentRes;
   }
 
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Space = {
-    id: header.value.id,
+    id: idRes.value,
     title: titleRes.value,
     description: descRes.value,
     parent_id: parentId,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
 
   return ok({
@@ -341,9 +328,9 @@ export function createGate(
   input: CreateGateInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Gate>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const titleRes = validateNonEmptyText(input.title, "title");
@@ -387,13 +374,30 @@ export function createGate(
   }
 
   const parentId = input.parent_id ?? null;
-  const parentRes = validateNewParent(graph, header.value.id, "gate", parentId);
+  const parentRes = validateNewParent(graph, input.id, "gate", parentId);
   if (!parentRes.ok) {
     return parentRes;
   }
 
+  if (
+    parentRes.value !== null &&
+    parentRes.value.entity.status === "unlocked" &&
+    statusRes.value !== "unlocked"
+  ) {
+    return err({
+      code: "CONTAINMENT_INCONSISTENCY",
+      entity_id: parentRes.value.entity.id,
+      message: `Cannot attach locked gate "${titleRes.value}" under unlocked parent gate "${parentRes.value.entity.title}" (${parentRes.value.entity.id}).`,
+    });
+  }
+
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Gate = {
-    id: header.value.id,
+    id: idRes.value,
     title: titleRes.value,
     description: descRes.value,
     parent_id: parentId,
@@ -402,21 +406,9 @@ export function createGate(
     ball_in_court: ballRes.value,
     follow_up_date: followUpRes.value,
     priority: priorityRes.value,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
-
-  if (
-    parentRes.value !== null &&
-    parentRes.value.entity.status === "unlocked" &&
-    !isResolvedGate(entity)
-  ) {
-    return err({
-      code: "CONTAINMENT_INCONSISTENCY",
-      entity_id: entity.id,
-      message: `Cannot attach locked gate "${entity.title}" (${entity.id}) under unlocked parent gate "${parentRes.value.entity.title}" (${parentRes.value.entity.id}).`,
-    });
-  }
 
   return ok({
     graph: {
@@ -505,9 +497,9 @@ export function createDeliverable(
   input: CreateDeliverableInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Deliverable>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const titleRes = validateNonEmptyText(input.title, "title");
@@ -530,14 +522,19 @@ export function createDeliverable(
     return priorityRes;
   }
 
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Deliverable = {
-    id: header.value.id,
+    id: idRes.value,
     title: titleRes.value,
     description: descRes.value,
     status: statusRes.value,
     priority: priorityRes.value,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
 
   return ok({
@@ -600,9 +597,9 @@ export function createTask(
   input: CreateTaskInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Task>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const titleRes = validateNonEmptyText(input.title, "title");
@@ -645,13 +642,31 @@ export function createTask(
   }
 
   const parentId = input.parent_id ?? null;
-  const parentRes = validateNewParent(graph, header.value.id, "task", parentId);
+  const parentRes = validateNewParent(graph, input.id, "task", parentId);
   if (!parentRes.ok) {
     return parentRes;
   }
 
+  if (
+    parentRes.value !== null &&
+    parentRes.value.entity.status === "done" &&
+    statusRes.value !== "done" &&
+    statusRes.value !== "canceled"
+  ) {
+    return err({
+      code: "CONTAINMENT_INCONSISTENCY",
+      entity_id: parentRes.value.entity.id,
+      message: `Cannot attach unresolved task "${titleRes.value}" under completed parent task "${parentRes.value.entity.title}" (${parentRes.value.entity.id}).`,
+    });
+  }
+
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Task = {
-    id: header.value.id,
+    id: idRes.value,
     title: titleRes.value,
     description: descRes.value,
     parent_id: parentId,
@@ -660,21 +675,9 @@ export function createTask(
     priority: priorityRes.value,
     ball_in_court: ballRes.value,
     follow_up_date: followUpRes.value,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
-
-  if (
-    parentRes.value !== null &&
-    parentRes.value.entity.status === "done" &&
-    !isResolvedTask(entity)
-  ) {
-    return err({
-      code: "CONTAINMENT_INCONSISTENCY",
-      entity_id: entity.id,
-      message: `Cannot attach unresolved task "${entity.title}" (${entity.id}) under completed parent task "${parentRes.value.entity.title}" (${parentRes.value.entity.id}).`,
-    });
-  }
 
   return ok({
     graph: {
@@ -759,9 +762,9 @@ export function createBundle(
   input: CreateBundleInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Bundle>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const titleRes = validateNonEmptyText(input.title, "title");
@@ -784,14 +787,19 @@ export function createBundle(
     return notesRes;
   }
 
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Bundle = {
-    id: header.value.id,
+    id: idRes.value,
     title: titleRes.value,
     description: descRes.value,
     kind: kindRes.value,
     notes: notesRes.value,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
 
   return ok({
@@ -859,9 +867,9 @@ export function createContact(
   input: CreateContactInput,
   ctx: MutationContext,
 ): Result<EntityMutationOutput<Contact>, DomainError> {
-  const header = validateCreateHeader(graph, input.id, ctx);
-  if (!header.ok) {
-    return header;
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
   }
 
   const nameRes = validateNonEmptyText(input.name, "name");
@@ -889,15 +897,20 @@ export function createContact(
     return notesRes;
   }
 
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
   const entity: Contact = {
-    id: header.value.id,
+    id: idRes.value,
     name: nameRes.value,
     role_or_trade: roleRes.value,
     phone: phoneRes.value,
     email: emailRes.value,
     notes: notesRes.value,
-    created_at: header.value.now,
-    updated_at: header.value.now,
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
   };
 
   return ok({
