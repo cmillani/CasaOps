@@ -53,6 +53,11 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 2. **Per-feature specs**: Before implementing any non-trivial feature or domain change, write a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria.
 3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
 
+### Multi-Agent Feature Validation Loop
+- Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
+- The loop pairs **5+ independent, blind User agents** (zero coaching or bias) with **1 PM**, **1 Designer** (covering UX flows and visual/interactive validation on UI deliveries), and **1 Engineer**, iterating until **100% of User agents give a green light**.
+- Small bug fixes (`fix:`), internal refactors (`refactor:`) with no user-facing change, and minor maintenance (`chore:`) are exempt.
+
 ### Test-Driven Development (TDD)
 - Follow **Red → Green → Refactor**:
   1. Write failing tests derived directly from the spec's acceptance criteria and invariants.
