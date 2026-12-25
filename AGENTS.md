@@ -102,9 +102,9 @@ GitHub Actions workflows enforce (and local development should run before pushin
   1. Lint & format check: `npm run check` (`biome check .`; auto-fix locally with `npm run check:write`)
   2. Typecheck (including isolated pure domain check `tsconfig.domain.json`): `npm run typecheck` (`tsc --noEmit -p tsconfig.domain.json && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json`)
   3. Unit/component test suite + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global): `npm run test:coverage` (`vitest run --coverage`; fast run without coverage via `npm test`)
-  4. Production PWA build verification: `VITE_BASE_PATH=/CasaOps/ npm run build` (`vite build`; local dev server via `npm run dev`)
+  4. Production PWA build verification: `npm run build` (`vite build`, defaulting to `VITE_BASE_PATH=/`; local dev server via `npm run dev`)
 - **On merge to `main` (`.github/workflows/deploy.yml`)**:
-  - Run full verification (`check`, `typecheck`, `test:coverage`, `VITE_BASE_PATH=/CasaOps/ npm run build`) and automatically deploy the static PWA to **GitHub Pages**.
+  - Run full verification (`check`, `typecheck`, `test:coverage`, `npm run build` with `VITE_BASE_PATH` resolved automatically from `actions/configure-pages`) and automatically deploy the static PWA to **GitHub Pages**.
 - **Branch protection invariant**:
   - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset (`Protect main`) so pull requests cannot merge without passing it.
 
