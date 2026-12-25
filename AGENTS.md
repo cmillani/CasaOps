@@ -69,7 +69,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 
 ### Trunk-Based Development
 - `main` is the single trunk and must remain green and deployable at all times.
-- Work on **short-lived branches** (e.g., `docs/...`, `feat/...`, `fix/...`, `chore/...`) and merge into `main` via **Pull Request** after CI passes.
+- Work on **short-lived branches** (e.g., `docs/...`, `feat/...`, `fix/...`, `chore/...`) and merge into `main` via **Pull Request** after CI passes (linear history via squash or rebase, with all review conversations resolved; no direct pushes to `main`).
 - Keep PRs small, focused on a single spec slice or cohesive task, and merged frequently. Avoid long-lived diverged branches.
 
 ### Conventional Commits
@@ -94,3 +94,5 @@ Once application code is scaffolded, GitHub Actions workflows must enforce:
   4. Production build verification (`vite build`)
 - **On merge to `main`**:
   - Run full verification and automatically deploy the static PWA to **GitHub Pages**.
+- **Branch protection invariant**:
+  - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset so pull requests cannot merge without passing it.
