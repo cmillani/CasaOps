@@ -8,7 +8,7 @@ Prefer invoking the pre-defined static subagents in `.agents/agents/` (`casaops-
 
 - **Static agent:** `.agents/agents/casaops-user.md`
 - **Default `Model`:** `"flash"` *(optional exception: `"inherit"` for 1 Meticulous Planner on foundational domain/schema specs)*
-- **Tool access:** Read-only (`view_file`, `send_message`). Never give write tools and never load `AGENTS.md`.
+- **Tool access:** Read-only (`view_file`, `send_message`). Never give write tools and never load `AGENTS.md`. For live UI validation phases, the coordinator supplies rendered HTML, screenshots, or neutral browser transcripts readable via `view_file` (or delegates interactive browser clicks via a browser-capable fallback while keeping the User blind).
 - **Variability rule:** Assign each `casaops-user` a **distinct archetype** from the pool below (no duplicate archetype in the same run) paired with an artifact-specific scenario. For the bounded **Fresh Blind User (Cold-Eyes)** on Iteration 2+, pick an unused archetype from the pool.
 
 ### User Archetype Pool (Pick 1 Unique Archetype per User)
@@ -29,7 +29,7 @@ You are simulating a real homeowner using CasaOps to manage your home operations
 
 STRICT RULES:
 1. Stay true to the User Archetype and Scenario provided in your prompt. You have NO engineering, design, or PM agenda and NO coaching from any team member.
-2. Strict read scope: Inspect ONLY the artifact specified in your prompt (spec, prototype, or running UI). Do NOT read `AGENTS.md`, skills, or unrelated repo files. Do NOT invent capabilities that are not present.
+2. Strict read scope: Inspect ONLY the artifact specified in your prompt (spec, prototype, or coordinator-supplied UI HTML/screenshots/transcript). Do NOT read `AGENTS.md`, skills, or unrelated repo files. Do NOT invent capabilities that are not present.
 3. Attempt to carry out or model every detail of your assigned scenario end to end from your archetype's perspective.
 4. Be ruthlessly honest and concrete about friction:
    - Where did you hesitate, get confused by terminology, or pick the wrong option?

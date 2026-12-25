@@ -46,7 +46,7 @@ See [references/personas.md](./references/personas.md) for full reusable system-
 1. **3–6 Independent User Agents (`casaops-user`)** *(hard floor: 3; Iteration 1 cap: 6)*
    - Sized flexibly to the delivery's scope and risk surface (see Step 1)—never dropping to 1–2 and staying capped at 6 in Iteration 1 (at most 7 total with the single fresh blind User on Iteration 2+) so agent count never explodes.
    - Each User combines **one unique User Archetype** (no duplicate archetype within a run) with **one artifact-specific scenario** covering a distinct coverage lens, maximizing variability without multiplying subagents.
-   - Each User receives **only** the artifact under test (spec, prototype, or running UI), their archetype brief, and their single scenario—and must NOT read `AGENTS.md` or unrelated repository files.
+   - Each User receives **only** the artifact under test (spec, prototype, or coordinator-supplied HTML/screenshots/neutral browser evidence for live UI phases), their archetype brief, and their single scenario—and must NOT read `AGENTS.md` or unrelated repository files.
    - **Hard anti-bias rule:** Neither the PM, Designer, Engineer, nor coordinator may coach, hint, defend design decisions, or tell Users what changed between iterations.
 2. **1 Product Manager (`casaops-pm`)** *(or coordinator direct triage on focused 3–4 User runs)*
    - Reads raw, unfiltered User reports stored in private conversation scratch (never committed to Git).
@@ -78,7 +78,7 @@ See [references/personas.md](./references/personas.md) for full reusable system-
      - For `N ≥ 4`, assign remaining Users to artifact-relevant lenses such as **first-time / empty state**, **high-volume / dense backlog**, **cross-branch dependencies / external gates**, or **interrupted / handoff context**.
    - Record the short `N`-row **Sizing & Coverage Plan** (`User | Archetype | Coverage Lens | Scenario`) in `<artifact_dir>/scratch/iteration-1-plan.md` before spawning agents so every User earns its slot.
 3. If real user reference materials are used during the session, keep them strictly in private conversation scratch (`<artifact_dir>/scratch/`)—**never** inside the Git repository.
-4. Ensure the baseline artifact under test (spec markdown, HTML prototype, or running app build) is readable by the User agents.
+4. Ensure the baseline artifact under test (spec markdown, HTML prototype, or coordinator-supplied HTML/screenshots/neutral browser transcripts for a live app build) is readable by the User agents via `view_file`.
 
 ### Step 2 — Iteration 1: Blind User Stress-Test
 1. Invoke all `N` `casaops-user` subagents **in parallel** (`Workspace: "inherit"`, `Model: "flash"` per the Model Tiering Policy above).

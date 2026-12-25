@@ -44,8 +44,9 @@ Evaluate the PR diff and related repository files against every category below:
 ## Step-by-Step Procedure
 
 1. **Gather PR context in a single batched command**:
-   - **Initial review:** Fetch metadata, CI status, existing inline comments, and the PR diff in **1 shell call** (avoid running 4–5 separate sequential `gh` turns):
+   - **Initial review:** Save the PR diff to a temp file and fetch metadata, CI status, and existing inline comments in **1 shell call** (printing the diff inline when ≤ 200 lines so stdout head-truncation never drops `headRefOid`, CI status, or existing comments):
      ```bash
+     gh pr diff <PR_NUMBER> > /tmp/pr-<PR_NUMBER>.diff
      printf '=== PR META ===\n'
      gh pr view <PR_NUMBER> --json number,title,body,baseRefName,headRefName,headRefOid,commits,files,url
      printf '\n=== PR CHECKS ===\n'
@@ -53,10 +54,16 @@ Evaluate the PR diff and related repository files against every category below:
      printf '\n=== EXISTING INLINE COMMENTS ===\n'
      gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments --paginate --jq '.[] | {id, path, line, body}'
      printf '\n=== PR DIFF ===\n'
-     gh pr diff <PR_NUMBER>
+     DIFF_LINES=$(wc -l < /tmp/pr-<PR_NUMBER>.diff)
+     if [ "$DIFF_LINES" -le 200 ]; then
+       cat /tmp/pr-<PR_NUMBER>.diff
+     else
+       printf 'Diff has %s lines; inspect /tmp/pr-%s.diff with view_file.\n' "$DIFF_LINES" "<PR_NUMBER>"
+     fi
      ```
    - **Follow-up re-review (reused reviewer via `send_message`):** Fetch only the latest head SHA, CI checks, existing inline comments, and incremental delta:
      ```bash
+     gh api repos/{owner}/{repo}/compare/<PREV_SHA>...<HEAD_SHA> -H "Accept: application/vnd.github.v3.diff" > /tmp/pr-<PR_NUMBER>-delta.diff
      printf '=== PR META ===\n'
      gh pr view <PR_NUMBER> --json headRefOid,commits,url
      printf '\n=== PR CHECKS ===\n'
@@ -64,8 +71,14 @@ Evaluate the PR diff and related repository files against every category below:
      printf '\n=== EXISTING INLINE COMMENTS ===\n'
      gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments --paginate --jq '.[] | {id, path, line, body}'
      printf '\n=== DELTA DIFF ===\n'
-     gh api repos/{owner}/{repo}/compare/<PREV_SHA>...<HEAD_SHA> -H "Accept: application/vnd.github.v3.diff"
+     DELTA_LINES=$(wc -l < /tmp/pr-<PR_NUMBER>-delta.diff)
+     if [ "$DELTA_LINES" -le 200 ]; then
+       cat /tmp/pr-<PR_NUMBER>-delta.diff
+     else
+       printf 'Delta diff has %s lines; inspect /tmp/pr-%s-delta.diff with view_file.\n' "$DELTA_LINES" "<PR_NUMBER>"
+     fi
      ```
+     - *Rebase / force-push fallback:* If the PR branch was rebased or force-pushed (causing `compare` to fail or include unrelated base-sync commits), fall back to `gh pr diff <PR_NUMBER>`. Remember that GitHub inline review comments can only target lines present in the current PR diff against the base branch.
    - Do **not** re-read `AGENTS.md` or `.agents/skills/pr-review/SKILL.md` when already loaded in your context (unless verifying a diff that edits them). Read referenced specs in `docs/` or full surrounding files only when diff context alone is insufficient.
 
 2. **Analyze thoroughly**:
