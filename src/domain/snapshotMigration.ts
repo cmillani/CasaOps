@@ -1,0 +1,191 @@
+import { err, ok, type Result } from "./result";
+import { SCHEMA_VERSION, type SnapshotEnvelope, type SnapshotValidationIssue } from "./snapshot";
+import type { IsoTimestamp } from "./types";
+
+export interface MigrationContext {
+  readonly exported_at: IsoTimestamp;
+}
+
+export type SnapshotMigrationStepError = string | readonly SnapshotValidationIssue[];
+
+export interface SnapshotMigrationStep {
+  readonly from_version: number;
+  readonly to_version: number;
+  readonly migrate: (
+    payload: unknown,
+    ctx: MigrationContext,
+  ) => Result<unknown, SnapshotMigrationStepError>;
+}
+
+export type SnapshotMigrationRegistry = readonly SnapshotMigrationStep[];
+
+export interface SnapshotMigrationError {
+  readonly code: "INVALID_MIGRATION_REGISTRY" | "UNSUPPORTED_SCHEMA_VERSION" | "MIGRATION_FAILED";
+  readonly message: string;
+  readonly issues: readonly SnapshotValidationIssue[];
+  readonly from_version?: number;
+  readonly to_version?: number;
+  readonly found_version?: number;
+  readonly supported_version?: number;
+}
+
+export interface MigratedSnapshotEnvelope {
+  readonly envelope: SnapshotEnvelope<unknown>;
+  readonly migrated_from_version: number | null;
+}
+
+export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [];
+
+function invalidRegistryError(message: string): SnapshotMigrationError {
+  return {
+    code: "INVALID_MIGRATION_REGISTRY",
+    message,
+    issues: [
+      {
+        code: "INVALID_MIGRATION_REGISTRY",
+        path: "",
+        message,
+      },
+    ],
+  };
+}
+
+function buildValidatedStepMap(
+  registry: SnapshotMigrationRegistry,
+): Result<ReadonlyMap<number, SnapshotMigrationStep>, SnapshotMigrationError> {
+  const stepMap = new Map<number, SnapshotMigrationStep>();
+
+  for (const step of registry) {
+    if (!Number.isSafeInteger(step.from_version) || step.from_version < 1) {
+      return err(
+        invalidRegistryError(
+          `Migration step from_version must be a positive safe integer (found ${String(step.from_version)}).`,
+        ),
+      );
+    }
+
+    if (!Number.isSafeInteger(step.to_version) || step.to_version !== step.from_version + 1) {
+      return err(
+        invalidRegistryError(
+          `Migration step from v${step.from_version} must target v${step.from_version + 1} (found v${String(step.to_version)}).`,
+        ),
+      );
+    }
+
+    if (stepMap.has(step.from_version)) {
+      return err(
+        invalidRegistryError(
+          `Duplicate migration step registered for from_version v${step.from_version}.`,
+        ),
+      );
+    }
+
+    stepMap.set(step.from_version, step);
+  }
+
+  return ok(stepMap);
+}
+
+export function migrateSnapshotEnvelope(
+  envelope: SnapshotEnvelope<unknown>,
+  registry: SnapshotMigrationRegistry,
+  targetVersion: number = SCHEMA_VERSION,
+): Result<MigratedSnapshotEnvelope, SnapshotMigrationError> {
+  if (!Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+    return err(
+      invalidRegistryError(
+        `Migration targetVersion must be a positive safe integer (found ${String(targetVersion)}).`,
+      ),
+    );
+  }
+
+  const stepMapResult = buildValidatedStepMap(registry);
+  if (!stepMapResult.ok) {
+    return stepMapResult;
+  }
+
+  const initialVersion = envelope.schema_version;
+  if (!Number.isSafeInteger(initialVersion) || initialVersion < 1) {
+    const message = `Snapshot schema_version must be a positive safe integer (found ${String(initialVersion)}).`;
+    return err({
+      code: "MIGRATION_FAILED",
+      message,
+      issues: [{ code: "MIGRATION_FAILED", path: "schema_version", message }],
+    });
+  }
+
+  if (initialVersion > targetVersion) {
+    const message = `Snapshot schema_version ${initialVersion} is newer than supported version ${targetVersion}.`;
+    return err({
+      code: "UNSUPPORTED_SCHEMA_VERSION",
+      message,
+      found_version: initialVersion,
+      supported_version: targetVersion,
+      issues: [{ code: "UNSUPPORTED_SCHEMA_VERSION", path: "schema_version", message }],
+    });
+  }
+
+  if (initialVersion === targetVersion) {
+    return ok({
+      envelope,
+      migrated_from_version: null,
+    });
+  }
+
+  const stepMap = stepMapResult.value;
+  const ctx: MigrationContext = { exported_at: envelope.exported_at };
+  let currentPayload: unknown = envelope.payload;
+
+  for (let version = initialVersion; version < targetVersion; version += 1) {
+    const nextVersion = version + 1;
+    const step = stepMap.get(version);
+
+    if (step === undefined) {
+      const message = `Missing snapshot migration step from v${version} to v${nextVersion}.`;
+      return err({
+        code: "MIGRATION_FAILED",
+        message,
+        from_version: version,
+        to_version: nextVersion,
+        issues: [{ code: "MIGRATION_FAILED", path: "", message }],
+      });
+    }
+
+    const stepResult = step.migrate(currentPayload, ctx);
+    if (!stepResult.ok) {
+      const stepError = stepResult.error;
+      let issues: readonly SnapshotValidationIssue[];
+      let message: string;
+
+      if (typeof stepError === "string") {
+        message = stepError;
+        issues = [{ code: "MIGRATION_FAILED", path: "", message: stepError }];
+      } else if (stepError.length > 0) {
+        issues = stepError;
+        message = stepError[0]?.message ?? `Migration from v${version} to v${nextVersion} failed.`;
+      } else {
+        message = `Migration from v${version} to v${nextVersion} failed.`;
+        issues = [{ code: "MIGRATION_FAILED", path: "", message }];
+      }
+
+      return err({
+        code: "MIGRATION_FAILED",
+        message,
+        from_version: version,
+        to_version: nextVersion,
+        issues,
+      });
+    }
+
+    currentPayload = stepResult.value;
+  }
+
+  return ok({
+    envelope: {
+      schema_version: targetVersion,
+      exported_at: envelope.exported_at,
+      payload: currentPayload,
+    },
+    migrated_from_version: initialVersion,
+  });
+}
