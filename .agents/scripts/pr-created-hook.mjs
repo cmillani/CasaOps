@@ -108,8 +108,10 @@ function splitSubcommands(commandLine) {
 
 		if (ch === "'" || ch === '"') {
 			quoteChar = ch;
+			if (!inToken) {
+				quoted = true;
+			}
 			inToken = true;
-			quoted = true;
 			continue;
 		}
 

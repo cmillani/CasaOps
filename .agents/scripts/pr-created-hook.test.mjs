@@ -116,8 +116,9 @@ test("triggers review directive when gh api creates a PR via REST POST (includin
 	const commands = [
 		'gh api -X POST repos/cmillani/CasaOps/pulls -f title="feat: x" -f head=feat/x -f base=main',
 		'gh api -XPOST repos/cmillani/CasaOps/pulls -f title="feat: x" -f head=feat/x -f base=main',
-		'gh api --method="POST" /repos/{owner}/{repo}/pulls -f title="feat: x" -f head=feat/x -f base=main',
+		'gh api --method="POST" /repos/{owner}/{repo}/pulls',
 		'gh api -X POST repos/:owner/:repo/pulls -f title="feat: x" -f head=feat/x -f base=main',
+		'gh api repos/cmillani/CasaOps/pulls --input="pr.json"',
 		'gh api repos/cmillani/CasaOps/pulls -f title="docs: spec" -f head=docs/spec -f base=main',
 	];
 
@@ -150,6 +151,8 @@ test("does not trigger on non-creating gh commands, dry-run/help, quoted -X GET,
 		"gh api repos/cmillani/CasaOps/pulls",
 		"gh api -X GET repos/cmillani/CasaOps/pulls",
 		'gh api -X "GET" repos/cmillani/CasaOps/pulls -f state=open',
+		'gh api -X"GET" repos/cmillani/CasaOps/pulls -f state=open',
+		'gh api --method="GET" repos/cmillani/CasaOps/pulls -f state=open',
 		"gh api -XGET repos/cmillani/CasaOps/pulls -f state=open",
 		"gh api --method=GET repos/cmillani/CasaOps/pulls -f state=open",
 		"gh api -X POST repos/cmillani/CasaOps/pulls/42/reviews --input -",
