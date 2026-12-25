@@ -9,20 +9,28 @@ Instead of acting as a flat to-do list, CasaOps answers the operational question
 - Which tasks across different rooms or tracks can be grouped into a single **vendor or renovation combo**?
 - How do open-ended **discovery** tasks expand dynamically into concrete subtasks and new dependencies?
 
+## Architecture & Stack
+
+CasaOps is designed as a **zero-backend, offline-first static PWA** for maximum privacy and zero maintenance cost:
+
+- **Frontend & Core**: TypeScript (`strict: true`), Vite, React, PWA (`vite-plugin-pwa`)
+- **Persistence**: Local browser IndexedDB + versioned JSON Export/Import (Phase 1), behind a pluggable `StorageAdapter` / `SyncAdapter` boundary for optional client-side sync in Phase 2
+- **Quality & Testing**: Vitest + React Testing Library (≥ 90% coverage in `src/domain/`, ≥ 80% overall), Biome, `tsc --noEmit`
+- **CI/CD & Hosting**: GitHub Actions (PR gates for lint, typecheck, coverage, build) → GitHub Pages deploy on merge to `main`
+
 ## Core Engineering Principles
 
-- **Spec-Driven Development**: Specifications and domain invariants are defined in `docs/` before implementation.
-- **Test-Driven Development (TDD)**: Core domain logic and features are built test-first with high automated coverage.
-- **Trunk-Based Development**: `main` stays green and releasable through small, frequent changes and Conventional Commits.
-- **Automated Quality Gates**: CI/CD pipelines validate linting, test coverage, build, and deployment.
+- **Spec-Driven Development**: Foundational specs (`docs/domain-model.md`, `docs/ux-views.md`) and per-feature specs (`docs/specs/`) before implementation.
+- **Test-Driven Development (TDD)**: Red → Green → Refactor with strict domain isolation (`src/domain/`).
+- **Trunk-Based Development**: Short-lived branches merged into `main` via Pull Request with green CI and Conventional Commits.
 - **Privacy First**: This repository is public and contains **zero real household or personal data**—all examples and test fixtures are synthetic and anonymized.
 
 See [AGENTS.md](./AGENTS.md) for the complete repository and agent guidelines.
 
 ## Status
 
-Early specification and architecture phase. Next steps:
+Specification phase. Immediate roadmap:
 
-1. Expand high-level engineering guidelines (stack, testing/coverage targets, CI/CD).
-2. Formalize the domain model and DAG semantics (`docs/domain-model.md`).
-3. Define core operational views and user workflows (`docs/ux-views.md`).
+1. Finalize `docs/domain-model.md` — data model, DAG semantics, and computed states.
+2. Finalize `docs/ux-views.md` — primary operational views and interactions.
+3. Scaffold the TypeScript + Vite + React + Vitest + Biome + GitHub Actions/Pages baseline.
