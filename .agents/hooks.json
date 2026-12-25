@@ -6,7 +6,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "node ./.agents/scripts/pr-created-hook.mjs",
+						"command": "node -e \"const f=require('node:fs'),u=require('node:url');import(u.pathToFileURL(f.existsSync('scripts/pr-created-hook.mjs')?'scripts/pr-created-hook.mjs':'.agents/scripts/pr-created-hook.mjs').href)\"",
 						"timeout": 10
 					}
 				]
