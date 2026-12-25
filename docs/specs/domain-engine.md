@@ -382,7 +382,7 @@ export function createGraphPayloadValidator(): PayloadValidator<CasaOpsGraph>;
   2. **Phase 2 — Edges, Timeline, Reference Specs & Reviews:** Validate all 6 edge lists (endpoint existence & types against the valid entity registry, `SELF_REFERENCE`, `DUPLICATE_EDGE`, `Bundle`-only `role`), `timeline` (live `entity_id` FK, `validateIsoTimestamp`, syntax-only check on nested audit-snapshot IDs), `reference_specs` (live `entity_id`, `http(s)` URL check), and `cancellation_reviews` (live FKs, timestamps). Retain valid edges/parent links for Phases 3–4.
   3. **Phase 3 — Forest & $G_{\text{prec}}$ Acyclicity:** Run visited-guarded DFS over valid `parent_id` links for `Space`, `Task`, and `Gate` independently (reporting `SELF_REFERENCE` or `FOREST_CYCLE` with `cycle_node_ids`). Build $G_{\text{prec}}$ over valid blockable nodes and valid edges using visited-guarded BFS for $\text{Inherit}(X)$ (so a `Task` forest cycle can never cause infinite recursion) and report `G_PREC_CYCLE` with `CycleDiagnostic`.
   4. **Phase 4 — Containment Consistency:** Validate Section 4.4 over valid entities and valid parent/`FULFILLS` edges, reporting `CONTAINMENT_INCONSISTENCY` for every violating parent/deliverable/gate.
-- **`validateGraphSnapshotEnvelope`** validates the `SnapshotEnvelope` (`schema_version`, `exported_at`, `payload`) and preserves the full `readonly GraphValidationIssue[]` list for Issue `#9`'s import diagnostic UI. `createGraphPayloadValidator()` adapts `validateGraph` to `validateTypedSnapshotEnvelope` (formatting all collected issues into a readable summary string).
+- **`validateGraphSnapshotEnvelope`** validates the `SnapshotEnvelope` (`schema_version`, strict Gregorian `exported_at` via `validateIsoTimestamp`, and `payload`) and preserves the full `readonly GraphValidationIssue[]` list for Issue `#9`'s import diagnostic UI. `createGraphPayloadValidator()` adapts `validateGraph` to `validateTypedSnapshotEnvelope` (formatting all collected issues into a readable summary string).
 
 ---
 
@@ -440,11 +440,11 @@ Evaluated for every unresolved blockable node (resolved nodes always have `is_bl
      readonly unlock_date: IsoDate | null; // populated when kind === "unlock_date"
    }
    ```
-   To compute `root_blockers` for a blocked node `N`, traverse upstream blocking sources (starting from `N`'s direct `DEPENDS_ON` unresolved targets, inherited blocked `Task` ancestors' direct `DEPENDS_ON`, inherited blocked `Deliverable`s' direct `DEPENDS_ON`, and `N`'s own future `unlock_date` if `N` is a `Gate`):
+   To compute `root_blockers` for a blocked node `N`, define `effectiveUnresolvedDependencySources(node)` as all unresolved `Y` with an incoming `depends_on` or `inherited_blocking` edge `Y → node` in $G_{\text{prec}}$ (equivalently: all unresolved `DEPENDS_ON` targets of `node`, any `Task` ancestor of `node`, and any `Deliverable` fulfilled by `node` or any `Task` ancestor of `node`). Start from `effectiveUnresolvedDependencySources(N)` plus `N`'s own future `unlock_date` if `N` is a `Gate`:
    - When visiting an unresolved node `U`:
      1. If `is_effectively_deferred(U)` → emit `{ node_id: U, kind: "deferred_dependency" }` and stop on this branch.
-     2. If `U` is a `Gate` with `unlock_date !== null && unlock_date > today` → emit `{ node_id: U, kind: "unlock_date", unlock_date: U.unlock_date }` (and if `U` *also* has unresolved `DEPENDS_ON` targets, continue traversing those targets so dual-blocked gates expose both causes).
-     3. If `U` has unresolved `DEPENDS_ON` targets (or inherited blocking as a `Task`) → recurse into those blocking sources.
+     2. If `U` is a `Gate` with `unlock_date !== null && unlock_date > today` → emit `{ node_id: U, kind: "unlock_date", unlock_date: U.unlock_date }` (and if `U` *also* has non-empty `effectiveUnresolvedDependencySources(U)`, continue traversing those targets so dual-blocked gates expose both causes).
+     3. If `effectiveUnresolvedDependencySources(U)` is non-empty → recurse into those blocking sources.
      4. Otherwise `U` is unblocked (`is_blocked === false`):
         - If `U` is a parent `Task` with ≥ 1 unresolved child `Task` → recurse into those unresolved child `Task`s.
         - Else if `U` is a `Deliverable` with ≥ 1 unresolved `FULFILLS` `Task` → recurse into those unresolved `FULFILLS` `Task`s.
@@ -532,10 +532,10 @@ Every unresolved blockable node is deterministically routed into the primary que
    - Candidate items (deduplicated by ID):
      - All `Deliverable`s linked via `IN_SPACE` to any space in `S`.
      - All **top-level standalone `Task`s** linked via `IN_SPACE` to any space in `S` that have **0 `FULFILLS` edges** AND whose `parent_id` is either `null` or not itself linked to any space in `S`.
-   - Counts: `done`, `active` (`planned | todo | in_progress`), `deferred`, `canceled` (excluded from completion ratio). `has_active_or_done = active + done > 0`.
+   - Counts: `done` (`status === "done"`), `canceled` (`status === "canceled"`, excluded from completion ratio), `deferred` (unresolved with `is_effectively_deferred === true`), `active` (unresolved with `is_effectively_deferred === false`). `has_active_or_done = active + done > 0`.
 2. **`bundle_rollups[bundleId]`** (`docs/ux-views.md` §5.1):
    - Deduplicated member `Deliverable`s and `Task`s linked via `IN_BUNDLE`.
-   - Counts: `done`, `active`, `deferred`, `canceled`, `has_active_or_done = active + done > 0`.
+   - Counts (using the same `is_effectively_deferred` classification as `space_rollups` so effectively deferred `FULFILLS` tasks are counted in `deferred` rather than `active`): `done`, `active`, `deferred`, `canceled`, `has_active_or_done = active + done > 0`.
    - `effective_priority: Priority | null`: highest (lowest rank) `effective_priority` across unresolved, non-effectively-deferred members (or `null` if none).
 3. **`task_contact_fallbacks[taskId]`** (`docs/ux-views.md` §4.2):
    - If the `Task` has ≥ 1 direct `HAS_CONTACT` edge → `{ kind: "direct", contact_ids }`.
@@ -642,15 +642,15 @@ export function checkCandidateEdge(
   6. Containment consistency on `fulfills` / `parent_of` attaching an unresolved child under a `done`/`unlocked` parent (`CONTAINMENT_INCONSISTENCY`, `"target_already_resolved"`).
 - **Exact Cycle Truth Table** (`direction_hint` describes subject [1st field] relative to target [2nd field]; `precedence_pair` gives direction-invariant `{ earlier_id, later_id }` so dual-sided UI pickers always render *"already blocks this item"* when `earlier_id === candidateId` and *"waits on this item"* when `later_id === candidateId`):
 
-| Candidate Edge `(subject, target)` | Cycle Condition | `code` | `direction_hint` | `precedence_pair` |
+| Candidate Edge `(subject, target)` | Cycle Condition (`a ⇝ b` denotes 0-or-more-hop reachability in $G_{\text{prec}}$, incl. `a === b`) | `code` | `direction_hint` | `precedence_pair` |
 | :--- | :--- | :--- | :--- | :--- |
-| `depends_on(from, to)` | `from ⇝ to` or `Inherit(from) ⇝ to` exists | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: from, later_id: to }` |
+| `depends_on(from, to)` | `∃ Z ∈ {from} ∪ Inherit(from)` with `Z ⇝ to` | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: from, later_id: to }` |
 | `fulfills(T, D)` | `D ⇝ T` exists (cycle uses `fulfills` hop `T → D`) | `G_PREC_CYCLE` | `"waits_on_target"` | `{ earlier_id: D, later_id: T }` |
-| `fulfills(T, D)` | `T ⇝ Y` where `D --DEPENDS_ON--> Y` (incl. 1-step self-loop `T → T` via `[D]` when `D --DEPENDS_ON--> T`) | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: T, later_id: D }` |
+| `fulfills(T, D)` | `∃ Z ∈ {T} ∪ Inherit(T)` with `Z ⇝ Y` where `D --DEPENDS_ON--> Y` (incl. 1-step self-loop `T → T` via `[D]` when `D --DEPENDS_ON--> T`, or via `[D, T]` when `D` depends on a subtask of `T`) | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: T, later_id: D }` |
 | `advances(T, G)` | `G ⇝ T` exists (cycle uses `advances` hop `T → G`) | `G_PREC_CYCLE` | `"waits_on_target"` | `{ earlier_id: G, later_id: T }` |
 | `parent_of(C, P)` (`Space \| Task \| Gate`) | `C` is already an ancestor of `P` in same-type forest | `FOREST_CYCLE` | `"already_ancestor"` | *(omitted; `cycle_node_ids` set)* |
 | `parent_of(C, P)` (`Task \| Gate`) | `P ⇝ C` exists (cycle uses `task_parent_of` / `gate_parent_of` hop `C → P`) | `G_PREC_CYCLE` | `"waits_on_target"` | `{ earlier_id: P, later_id: C }` |
-| `parent_of(C, P)` (`Task`) | `C ⇝ Y` where `P --DEPENDS_ON--> Y` (incl. 1-step self-loop `C → C` via `[P]` when `P --DEPENDS_ON--> C`) | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: C, later_id: P }` |
+| `parent_of(C, P)` (`Task`) | `∃ Z ∈ {C} ∪ Inherit(C)` with `Z ⇝ Y` where `Y → P` is a `depends_on` or `inherited_blocking` edge in $G_{\text{prec}}$ (incl. 1-step self-loop `C → C` via `[P]` when `P --DEPENDS_ON--> C` or via `[D, P]` when `D --DEPENDS_ON--> C` and `P --FULFILLS--> D`) | `G_PREC_CYCLE` | `"already_blocks_target"` | `{ earlier_id: C, later_id: P }` |
 
 ### 6.2 `simulateDeferralImpact`
 ```ts
@@ -745,7 +745,8 @@ Every mutation returns `Result<MutationResult, DomainError>` where `MutationResu
 ### 7.1 Entity CRUD & Re-Parenting
 - `createSpace`, `updateSpace`, `createGate`, `updateGate`, `createDeliverable`, `updateDeliverable`, `createTask`, `updateTask`, `createBundle`, `updateBundle`, `createContact`, `updateContact`.
   - Trims `title`/`name`; rejects empty strings (`INVALID_FIELD`).
-  - Validates all `IsoDate` fields (`unlock_date`, `follow_up_date`), `Priority`, `ExecutionType`, `BundleKind`, `ball_in_court`.
+  - Validates all `IsoDate` fields (`unlock_date`, `follow_up_date`), `Priority`, `ExecutionType`, `BundleKind`, and (on `create*`) `ball_in_court`.
+  - **Lifecycle separation on `update*`:** Patch inputs for `update*` cover non-lifecycle metadata only (`title`, `name`, `description`, `priority`, `execution_type`, `unlock_date`, `follow_up_date`, `kind`, `role_or_trade`, `phone`, `email`, `notes`) and explicitly **exclude `status`, `parent_id`, and `ball_in_court`** so callers cannot bypass `transitionStatus`, `setParent`, or `flipBallInCourt`.
   - Creating with `parent_id !== null` validates parent existence, matching entity type, forest acyclicity, $G_{\text{prec}}$ acyclicity, and containment completion consistency (`CONTAINMENT_INCONSISTENCY` if attaching an unresolved child under a `done`/`unlocked` parent).
 - `setParent(graph, entityId, nextParentId, ctx)`:
   - Works on `Space`, `Task`, or `Gate`.
@@ -786,7 +787,7 @@ Rules enforced atomically in strict guard order:
      - `Deliverable → done`: rejected with `UNRESOLVED_FULFILLS_TASKS` (`child_ids`: sorted unresolved `FULFILLS` task IDs).
      - `Gate → unlocked`: rejected with `LOCKED_SUB_GATES` (`child_ids`: sorted `locked` direct sub-gate IDs).
    - **Second — Strict `DEPENDS_ON` blocker guard:**
-     - Rejected with `BLOCKED_BY_DEPENDENCY` (`blocking_ids`: deduplicated sorted unresolved `DEPENDS_ON` target IDs from direct + inherited `Task` ancestor / `FULFILLS` `Deliverable` blocking sources) if any such unresolved dependency exists.
+     - Rejected with `BLOCKED_BY_DEPENDENCY` (`blocking_ids`: deduplicated sorted IDs of every unresolved `Y` with an incoming `depends_on` or `inherited_blocking` edge `Y → entityId` in $G_{\text{prec}}$—covering direct `DEPENDS_ON` targets of `entityId`, any `Task` ancestor of `entityId`, and any `Deliverable` fulfilled by `entityId` or any `Task` ancestor of `entityId`) if any such unresolved dependency exists.
    - **Early Calendar `Gate` Unlock:**
      - If a `Gate` has `unlock_date > today` and **0** unresolved `DEPENDS_ON` targets and **0** locked child `Gate`s, transitioning to `unlocked` is **allowed** (calendar dates are estimates). Emits **only** `{ type: "gate_unlocked", early_unlock: true }` (no duplicate `status_changed`).
 3. **Permitted Transitions While Blocked:**
@@ -912,11 +913,11 @@ export function expandDiscoveryTask(
 - **Preconditions & Validation:**
   - `discovery_task_id` must exist (`ENTITY_NOT_FOUND`), be a `Task` with `execution_type === "discovery"` (`INVALID_DISCOVERY_EXPANSION`, `"not_discovery_task"`), and not be `canceled` (`INVALID_DISCOVERY_EXPANSION`, `"discovery_task_canceled"`). Already-`done` discovery tasks may still be expanded (if `mark_discovery_done: true`, closing acts as an idempotent no-op with `discovery_marked_done: false`, `transition_signals: null`, and no duplicate `status_changed`).
   - `items` must be non-empty (`"empty_items"`); `temp_key`s must be non-empty (`"invalid_temp_key"`) and unique (`"duplicate_temp_key"`); references to missing `temp_key`s return `"unknown_temp_key"`; `fulfills_temp_keys` targeting a `task` draft returns `"invalid_fulfills_temp_key_target"`; self-referencing `depends_on_temp_keys` returns `SELF_REFERENCE`.
-  - **`wire_existing_dependent_deliverable_ids` eligibility guard:** For each `D`, if `discovery_task_id --FULFILLS--> D` exists, reject with `INVALID_DISCOVERY_EXPANSION` and `expansion_reason: "discovery_fulfills_deliverable"` (enabling UI to advise switching the link from `FULFILLS` to `DEPENDS_ON`); else if `D --DEPENDS_ON--> discovery_task_id` does not exist, reject with `expansion_reason: "deliverable_not_dependent_on_discovery"`.
+  - **`wire_existing_dependent_deliverable_ids` eligibility guard:** For each `D`, validate that `D` exists (`ENTITY_NOT_FOUND`) and is a `Deliverable` (`INVALID_EDGE_ENDPOINT`). If `discovery_task_id --FULFILLS--> D` exists, reject with `INVALID_DISCOVERY_EXPANSION` and `expansion_reason: "discovery_fulfills_deliverable"` (enabling UI to advise switching the link from `FULFILLS` to `DEPENDS_ON`); else if `D --DEPENDS_ON--> discovery_task_id` does not exist, reject with `expansion_reason: "deliverable_not_dependent_on_discovery"`.
 - **Atomic Wiring & Optional Close-Out:**
-  - Every spawned item is automatically wired `new_item --DEPENDS_ON--> discovery_task_id` (never `PARENT_OF`). Deduplicates per-draft edge ID arrays.
+  - Every spawned item is automatically wired `new_item --DEPENDS_ON--> discovery_task_id` (never `PARENT_OF`), and each valid `D ∈ wire_existing_dependent_deliverable_ids` is wired `D --DEPENDS_ON--> new_deliverable`. Deduplicates per-draft edge ID arrays.
   - Accepts `depends_on_temp_keys` in any order (forward or backward) as long as $G_{\text{prec}}$ stays acyclic; enforces `CONTAINMENT_INCONSISTENCY` if `fulfills_target_ids` targets a `done` `Deliverable`.
-  - When `mark_discovery_done: true` on an unresolved discovery task, applies Section 7.3's exact completion guards (`UNRESOLVED_CHILDREN` before `BLOCKED_BY_DEPENDENCY`) and emits both `status_changed` and `discovery_expanded` (returning `discovery_marked_done: true` and populated `transition_signals`).
+  - Always appends `{ type: "discovery_expanded", spawned_ids }` to `discovery_task_id`'s timeline. When `mark_discovery_done: true` on an unresolved discovery task, applies Section 7.3's exact completion guards (`UNRESOLVED_CHILDREN` before `BLOCKED_BY_DEPENDENCY`) and also appends `status_changed` on `discovery_task_id` (returning `discovery_marked_done: true` and populated `transition_signals`).
   - Validates the entire batch atomically; on any error, returns `err(...)` with zero mutation.
 
 #### 7.6.2 `bulkWireGateToBundle`
@@ -997,8 +998,8 @@ Implementation under Issue `#8` must be built via strict Red → Green → Refac
 3. **AC-3 (Forest Invariants):** Rejects self-parenting (`SELF_REFERENCE`), cross-type `parent_id`, and multi-hop `PARENT_OF` cycles (`FOREST_CYCLE` with `cycle_node_ids`) independently in `Space`, `Task`, and `Gate` forests.
 4. **AC-4 ($G_{\text{prec}}$ Cycle Rejection & Diagnostics):** Rejects direct `DEPENDS_ON` cycles, 1-step inherited-blocking self-loops (`Task --FULFILLS--> Deliverable --DEPENDS_ON--> Task`), multi-hop `via_path` `Task` `PARENT_OF` blocking cycles, shared-`FULFILLS` deadlocks, and `ADVANCES` loops—returning a closed `CycleDiagnostic` with accurate `hint_code`.
 5. **AC-5 (Top-Down Effective Deferral):** Computes `is_effectively_deferred` across direct deferral, `Task` ancestor deferral (including subtasks of an effectively-deferred `FULFILLS` task!), and `FULFILLS` deferral (staying active when fulfilling ≥ 1 active `Deliverable`), populating `deferred_via_ids` exclusively with directly deferred root cause IDs.
-6. **AC-6 (Computed & Inherited Blocking + Root Blockers):** Enforces direct `DEPENDS_ON`, future `unlock_date`, inherited blocking from `Task` ancestors and fulfilled `Deliverable`s, non-inheritance on `Gate` `PARENT_OF` and `ADVANCES`, dual-blocked `Gate`s, transitive root-blocker classification (`unlock_date`, `gate`, `external_task`, `actionable_task`, `deferred_dependency`), and `is_date_only_wait`.
-7. **AC-7 (Safe Hybrid Completion & Early Gate Unlock):** Enforces strict guard precedence (containment with `child_ids` before `DEPENDS_ON` with `blocking_ids`); allows early `Gate` unlock when `unlock_date > today` with 0 open `DEPENDS_ON` and 0 locked sub-gates (emitting only `gate_unlocked`); requires ≥ 1 `done` direct delivery task (`diy | purchase | vendor`) for `Deliverable` *Ready to Complete*; returns all-children-canceled parent `Task`s to active leaf routing; returns `open_advances_task_ids` when unlocking a `Gate`.
+6. **AC-6 (Computed & Inherited Blocking + Root Blockers):** Enforces direct `DEPENDS_ON`, future `unlock_date`, inherited blocking from `Task` ancestors and fulfilled `Deliverable`s (including multi-hop `Task subtask → Task ancestor --FULFILLS--> Deliverable --DEPENDS_ON--> Blocker`), non-inheritance on `Gate` `PARENT_OF` and `ADVANCES`, dual-blocked `Gate`s, transitive root-blocker classification (`unlock_date`, `gate`, `external_task`, `actionable_task`, `deferred_dependency`), and `is_date_only_wait`.
+7. **AC-7 (Safe Hybrid Completion & Early Gate Unlock):** Enforces strict guard precedence (containment with `child_ids` before `DEPENDS_ON` with `blocking_ids`, including multi-hop `Task ancestor → FULFILLS → Deliverable → DEPENDS_ON` blockers); allows early `Gate` unlock when `unlock_date > today` with 0 open `DEPENDS_ON` and 0 locked sub-gates (emitting only `gate_unlocked`); requires ≥ 1 `done` direct delivery task (`diy | purchase | vendor`) for `Deliverable` *Ready to Complete*; returns all-children-canceled parent `Task`s to active leaf routing; returns `open_advances_task_ids` when unlocking a `Gate`.
 8. **AC-8 (Multi-Hop Atomic Ancestor Auto-Reopening):** Reopening a resolved child `Task`, grandchild `Task`, `FULFILLS` `Task`, or sub-`Gate` atomically reopens `done`/`unlocked` containment ancestors (stopping at `canceled` ancestors and covering `FULFILLS` on every reopened ancestor task) with `auto_reopened` timeline entries carrying `triggered_by_title`, while **never** reopening already-`done` downstream `DEPENDS_ON` dependents.
 9. **AC-9 (Two-Pass `effective_priority` Propagation):** Propagates priority upstream across `DEPENDS_ON`, `FULFILLS`, `PARENT_OF`, and non-deferred `ADVANCES`; rolls `locked` sub-gate urgency up to parent `Gate` and its `ADVANCES` tasks **without leaking sideways into sibling sub-gates**; stops `deferred` nodes from injecting own priority and stops deferred `ADVANCES` tasks from relaying `Gate` priority, while still relaying downstream active urgency across blocking/containment edges; applies `P3` fallback for active unprioritized `Gate`s.
 10. **AC-10 (Exact `blast_radius` Simulation):** Computes `total`, `immediately_unblocks`, and `partially_unblocks` across $G_{\text{prec}}$, properly handling inherited unblock through `FULFILLS`, non-auto-unlock of `ADVANCES → Gate`, and skipping `ADVANCES` edges out of effectively deferred tasks.
