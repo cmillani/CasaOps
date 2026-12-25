@@ -30,10 +30,7 @@ CasaOps is designed as a **zero-backend, offline-first static PWA** for maximum 
 
 See [AGENTS.md](./AGENTS.md) for the complete repository and agent guidelines.
 
-## Status
+## Documentation & Backlog
 
-Specification phase. Immediate roadmap:
-
-1. [`docs/domain-model.md`](./docs/domain-model.md) — high-level typed graph data model, DAG semantics, and computed states.
-2. Finalize `docs/ux-views.md` — primary operational views and interactions.
-3. Scaffold the TypeScript + Vite + React + Vitest + Biome + GitHub Actions/Pages baseline.
+- **Foundational domain model:** [`docs/domain-model.md`](./docs/domain-model.md) — typed graph entities, edges, DAG invariants, and computed operational states.
+- **Official backlog & milestones:** Tracked natively in [GitHub Issues](https://github.com/cmillani/CasaOps/issues) and [Milestones](https://github.com/cmillani/CasaOps/milestones) (each evolution translates into a versioned spec under `docs/specs/` before TDD implementation).

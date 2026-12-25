@@ -48,9 +48,15 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 
 ## 5. Engineering Methodology
 
+### Backlog & Issue Tracking
+- **Single source of truth:** **GitHub Issues** (organized by Milestones and Labels, optionally tracked in **GitHub Projects**) is the sole official backlog for CasaOps. **Do not create or maintain duplicate Markdown backlog or roadmap files** (e.g., `TODO.md`, `ROADMAP.md`, `docs/backlog.md`).
+- **End-to-end delivery loop:** Every non-trivial evolution follows:
+  **GitHub Issue → Spec (`docs/specs/<feature>.md`) → Validation (`feature-validation-loop` when major) → TDD (Red → Green → Refactor) → Short-lived PR with green CI (`Closes #<n>`) → Merge to `main` & deploy.**
+- **Issue-to-PR traceability:** Link every PR to its originating GitHub Issue using `Closes #<n>` (or `Refs #<n>` when splitting a spec PR from an implementation PR).
+
 ### Spec-Driven Development
 1. **Foundational specs first**: Complete and agree on `docs/domain-model.md` and `docs/ux-views.md` before scaffolding application features.
-2. **Per-feature specs**: Before implementing any non-trivial feature or domain change, write a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria.
+2. **Per-feature specs**: Every feature evolution tracked in a GitHub Issue translates into a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria before writing production code.
 3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
 
 ### Multi-Agent Feature Validation Loop
