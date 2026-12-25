@@ -44,7 +44,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 
 - `src/domain/` — **Pure domain logic only** (types, invariants, DAG cycle detection, computed blocking, ball-in-court derivation, priority/combo queries, JSON schema validation & migrations). Zero React, DOM, IndexedDB, or network imports.
 - `src/storage/` — Persistence adapters (`StorageAdapter`, IndexedDB implementation, JSON export/import, future `SyncAdapter`).
-- `src/ui/` (or `src/features/`) — React components, views, state bindings, and graph visualization consuming `src/domain/` and `src/storage/`.
+- `src/ui/` — React components, views, state bindings, and graph visualization consuming `src/domain/` and `src/storage/`.
 
 ## 5. Engineering Methodology
 
@@ -96,17 +96,17 @@ All commit messages and PR titles must follow [Conventional Commits](https://www
 - `chore:` — maintenance tasks
 
 ### CI/CD Quality Gates (GitHub Actions)
-Once application code is scaffolded, GitHub Actions workflows must enforce:
+GitHub Actions workflows enforce (and local development should run before pushing):
 
-- **On every Pull Request to `main` (blocking)**:
-  1. Lint & format check (`biome check`)
-  2. Typecheck (`tsc --noEmit`)
-  3. Unit/component test suite + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global)
-  4. Production build verification (`vite build`)
-- **On merge to `main`**:
-  - Run full verification and automatically deploy the static PWA to **GitHub Pages**.
+- **On every Pull Request to `main` (blocking check: `PR Quality Gate` in `.github/workflows/ci.yml`)**:
+  1. Lint & format check: `npm run check` (`biome check .`; auto-fix locally with `npm run check:write`)
+  2. Typecheck (including isolated pure domain check `tsconfig.domain.json`): `npm run typecheck` (`tsc --noEmit -p tsconfig.domain.json && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json`)
+  3. Unit/component test suite + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global): `npm run test:coverage` (`vitest run --coverage`; fast run without coverage via `npm test`)
+  4. Production PWA build verification: `VITE_BASE_PATH=/CasaOps/ npm run build` (`vite build`; local dev server via `npm run dev`)
+- **On merge to `main` (`.github/workflows/deploy.yml`)**:
+  - Run full verification (`check`, `typecheck`, `test:coverage`, `VITE_BASE_PATH=/CasaOps/ npm run build`) and automatically deploy the static PWA to **GitHub Pages**.
 - **Branch protection invariant**:
-  - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset so pull requests cannot merge without passing it.
+  - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset (`Protect main`) so pull requests cannot merge without passing it.
 
 ### Automated PR Review Subagent Gate
 Every Pull Request created in this repository must be audited by an independent reviewer subagent before the turn finishes:

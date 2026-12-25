@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-quality-gate:
+    name: PR Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and format check (Biome)
+        run: npm run check
+
+      - name: Typecheck (domain, app, node)
+        run: npm run typecheck
+
+      - name: Unit and component tests with coverage gates
+        run: npm run test:coverage
+
+      - name: Production PWA build (GitHub Pages base path)
+        env:
+          VITE_BASE_PATH: /CasaOps/
+        run: npm run build
