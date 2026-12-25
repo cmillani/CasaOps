@@ -145,11 +145,13 @@ The **coordinator** owns Git commits, pushes, PR creation, and review orchestrat
 2. **Advance Wave:** Once the current wave's sub-PRs are merged into `main`:
    ```bash
    git fetch origin && git pull --ff-only
-   # Remove completed worktrees and prune metadata:
+   # Remove completed worktrees, delete merged local slice branches, and prune metadata:
+   rm -f "$WT_DIR/node_modules"
    git worktree remove "$WT_DIR"
+   git branch -D "$BRANCH"
    git worktree prune
    ```
-   *(If `git worktree remove` refuses because of the symlinked `node_modules`, remove the symlink first: `rm -f "$WT_DIR/node_modules" && git worktree remove "$WT_DIR"`.)*
+   *(Removing the symlinked `node_modules` first ensures `git worktree remove` succeeds cleanly, and `-D` cleans up squash-merged local slice branches.)*
 3. Repeat Steps 2–5 for the next wave until every slice in the plan is delivered.
 4. **Major UI / Workflow Validation:** If the completed spec delivers significant UI or user-facing workflow changes, run `.agents/skills/feature-validation-loop/SKILL.md` on the assembled delivery before merging the final integration PR.
 5. **Final Cleanup Check:** Run `git worktree list` to verify only the main repository checkout remains and no orphaned worktrees or local temp branches linger.

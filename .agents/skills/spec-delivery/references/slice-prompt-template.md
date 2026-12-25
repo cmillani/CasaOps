@@ -91,7 +91,7 @@ MAPPED ACCEPTANCE CRITERIA & EDGE CASES:
 TDD & VERIFICATION WORKFLOW:
 1. Follow Red -> Green -> Refactor: write failing behavioral tests covering all listed ACs and edge cases first, then implement minimal strictly typed code (`strict: true`, no implicit `any`, pure `src/domain/` if in domain).
 2. Iterate fast with `npx vitest run <relative-test-file>`.
-3. When tests pass, run auto-format if needed (`npm run check:write` on owned files) and run the full verification gate ONCE in a single batched command:
+3. When tests pass, run auto-format strictly on owned files if needed (`npx biome check --write <owned-files>`) and run the full verification gate ONCE in a single batched command:
    `npm run check && npm run typecheck && npm run test:coverage && npm run build`
 4. Keep 100% English and 100% synthetic/anonymized fixtures.
 
