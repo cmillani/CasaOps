@@ -2,6 +2,9 @@
 
 **CasaOps** is a personal home-operations, renovation, and purchasing tracker designed around a **dependency graph (DAG)**, **hierarchical scope tree**, **execution modes**, **priorities**, and **vendor/work-window bundles**.
 
+> [!NOTE]
+> **100% AI-Coded Project** — Every line of code, test, and configuration in this repository is authored by AI coding agents under human product, specification, and architectural direction (governed by [AGENTS.md](./AGENTS.md)). Correctness is enforced through spec-driven development, TDD, strict typing, and automated CI gates rather than manual coding. This is a personal-use project provided as-is—review before relying on it and keep regular JSON exports of your data.
+
 Instead of acting as a flat to-do list, CasaOps answers the operational questions that matter day to day:
 
 - What is **unblocked right now** vs. **blocked** (and by which root blockers or unlock dates)?
