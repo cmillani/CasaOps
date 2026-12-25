@@ -308,7 +308,7 @@ Triggered from a `Bundle` or from a `Gate` via **`Bulk-Wire Gate to Bundle`**:
 1. Opens a **single-screen preview checklist** showing the selected `Gate` and every member (`Deliverable` and `Task`) of the `Bundle` with its live status pill:
    - **Pre-checked by default:** `Deliverable`s, execution `Task`s (`diy`, `purchase`, `vendor`, `coordination`), and **`TBD` standalone tasks** (labeled `TBD — uncheck if safe to run early` so uncategorized tasks aren't accidentally left ungated).
    - **Unchecked by default (selectable):** `discovery` and `outreach` `Task`s, accompanied by a brief hint (*"Quoting and research can usually run before a gate unlocks"*).
-   - **Fulfillment inheritance cue:** When a `Bundle` contains both a `Deliverable` and a `Task` that `FULFILLS` it, checking the `Deliverable` automatically displays the fulfilling task as **`Inherits hold via <Deliverable>`** instead of adding a redundant `DEPENDS_ON` edge.
+   - **Fulfillment inheritance cue:** Whenever a `Deliverable` is checked, any unresolved `Task` that `FULFILLS` it—whether also directly in the `Bundle` or attached under that `Deliverable`—is shown as **`Inherits hold via <Deliverable>`** instead of adding a redundant `DEPENDS_ON` edge.
    - **Disabled with clear status:**
      - *Already linked* (item already depends on this `Gate`).
      - *Skipped — would create cycle* (adding `item --DEPENDS_ON--> Gate` would violate `G_prec`), with an expandable plain-language cycle explanation.
@@ -317,8 +317,8 @@ Triggered from a `Bundle` or from a `Gate` via **`Bulk-Wire Gate to Bundle`**:
 ### 6.5 Proactive & Human-Readable `G_prec` Cycle Prevention
 Because `G_prec` unifies `DEPENDS_ON`, `PARENT_OF`, `FULFILLS`, and `ADVANCES` (including inherited blocking, `docs/domain-model.md` §5.1), cycles can arise indirectly:
 1. **Direction-Accurate Proactive Dimming:** Relationship pickers dim candidates that would violate `G_prec` using direction-accurate labels (e.g., *"Would create cycle — already blocks this item"* or *"Would create cycle — waits on this item"*). Tapping a dimmed candidate opens the full plain-language explanation and modeling hint rather than failing silently.
-2. **Human-Readable Error Explanation:** If any edit or batch action still attempts a cycle, the mutation is rejected cleanly and the UI renders the precedence chain (`Prerequisite → Dependent`) in plain language—for example:
-   > *Cannot link **Request Glazing Quotes** as execution for **Shower Enclosure**: **Request Glazing Quotes** must already resolve before **Shower Enclosure** (`Request Glazing Quotes → must resolve before → Shower Enclosure`).*
+2. **Human-Readable Error Explanation:** If any edit or batch action still attempts a cycle, the mutation is rejected cleanly and the UI renders the full closed cycle (`Prerequisite → Dependent`) in plain language—for example:
+   > *Cannot link **Request Glazing Quotes** as execution for **Shower Enclosure**: **Request Glazing Quotes** must already resolve before **Shower Enclosure**, which would block itself (`Request Glazing Quotes → must resolve before → Shower Enclosure → inherits block to execution step → Request Glazing Quotes`).*
 3. **Actionable Hint:** Whenever a cycle involves `FULFILLS` or `PARENT_OF`, the message suggests the intended pattern (e.g., *"Keep quoting as a prerequisite (`Blocked By`) instead of an execution step"*).
 
 ---
