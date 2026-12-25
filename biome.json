@@ -1,0 +1,96 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!.agents",
+      "!dist",
+      "!coverage",
+      "!node_modules",
+      "!package-lock.json",
+      "!**/*.md"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "suspicious": {
+        "noExplicitAny": "error"
+      }
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/domain/**/*.{ts,tsx}", "!src/domain/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "react": "src/domain/ must remain pure and cannot import React.",
+                  "react-dom": "src/domain/ must remain pure and cannot import React DOM."
+                },
+                "patterns": [
+                  {
+                    "group": ["react/*", "react-dom/*"],
+                    "message": "src/domain/ must remain pure and cannot import React packages."
+                  },
+                  {
+                    "group": ["virtual:*"],
+                    "message": "src/domain/ must remain pure and cannot import Vite/PWA virtual modules."
+                  },
+                  {
+                    "group": [
+                      "../storage",
+                      "../storage/*",
+                      "../../storage",
+                      "../../storage/*",
+                      "**/storage",
+                      "**/storage/*"
+                    ],
+                    "message": "src/domain/ cannot depend on src/storage/."
+                  },
+                  {
+                    "group": ["../ui", "../ui/*", "../../ui", "../../ui/*", "**/ui", "**/ui/*"],
+                    "message": "src/domain/ cannot depend on src/ui/."
+                  },
+                  {
+                    "group": ["node:*"],
+                    "message": "src/domain/ must remain platform-agnostic and cannot import Node built-ins."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
