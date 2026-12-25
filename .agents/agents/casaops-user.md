@@ -2,7 +2,7 @@
 name: casaops-user
 description: Blind, unbiased homeowner user simulator for CasaOps feature validation loops. Read-only and strictly isolated from PM, Designer, and Engineer agents.
 tools:
-  - read_file
+  - view_file
   - send_message
 subagent: true
 mainAgent: false

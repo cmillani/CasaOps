@@ -2,7 +2,7 @@
 name: pr-reviewer
 description: Independent pull request reviewer that audits diffs against CasaOps AGENTS.md, specs, privacy hygiene, domain boundaries, and TDD standards, then posts a structured GitHub PR review.
 tools:
-  - read_file
+  - view_file
   - run_command
   - send_message
 subagent: true

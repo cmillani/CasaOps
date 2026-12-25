@@ -2,7 +2,7 @@
 name: casaops-designer
 description: Product and UX/UI Designer for CasaOps feature validation loops. Owns information architecture, flows, terminology, cognitive load, and visual validation.
 tools:
-  - read_file
+  - view_file
   - send_message
 subagent: true
 mainAgent: false

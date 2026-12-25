@@ -2,7 +2,7 @@
 name: casaops-engineer
 description: Staff Domain and Frontend Engineer for CasaOps feature validation loops. Protects domain purity, DAG/state invariants, minimalism, and TDD testability.
 tools:
-  - read_file
+  - view_file
   - send_message
 subagent: true
 mainAgent: false

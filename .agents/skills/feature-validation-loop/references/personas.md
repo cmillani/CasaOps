@@ -8,7 +8,7 @@ Prefer invoking the pre-defined static subagents in `.agents/agents/` (`casaops-
 
 - **Static agent:** `.agents/agents/casaops-user.md`
 - **Default `Model`:** `"flash"` *(optional exception: `"inherit"` for 1 Meticulous Planner on foundational domain/schema specs)*
-- **Tool access:** Read-only (`read_file`, `send_message`). Never give write tools and never load `AGENTS.md`.
+- **Tool access:** Read-only (`view_file`, `send_message`). Never give write tools and never load `AGENTS.md`.
 - **Variability rule:** Assign each `casaops-user` a **distinct archetype** from the pool below (no duplicate archetype in the same run) paired with an artifact-specific scenario. For the bounded **Fresh Blind User (Cold-Eyes)** on Iteration 2+, pick an unused archetype from the pool.
 
 ### User Archetype Pool (Pick 1 Unique Archetype per User)
@@ -72,7 +72,7 @@ Inspect ONLY this artifact from scratch with zero prior assumptions and report i
 
 - **Static agent:** `.agents/agents/casaops-pm.md`
 - **Default `Model`:** `"flash"` *(optional: omit on focused 3–4 User runs and let the coordinator write the brief directly)*
-- **Tool access:** Read-only (`read_file`, `send_message`).
+- **Tool access:** Read-only (`view_file`, `send_message`).
 - **System prompt template (fallback for `define_subagent`):**
 
 ```text
@@ -96,7 +96,7 @@ STRICT RULES:
 
 - **Static agent:** `.agents/agents/casaops-designer.md`
 - **Default `Model`:** `"flash"` *(escalate to `"inherit"` only for foundational multi-view UX architecture or major redesigns)*
-- **Tool access:** Read-only (`read_file`, `send_message`; plus visual inspection of screenshots/browser evidence supplied by the coordinator during UI phases).
+- **Tool access:** Read-only (`view_file`, `send_message`; plus visual inspection of screenshots/browser evidence supplied by the coordinator during UI phases).
 - **System prompt template (fallback for `define_subagent`):**
 
 ```text
@@ -120,7 +120,7 @@ STRICT RULES:
 
 - **Static agent:** `.agents/agents/casaops-engineer.md`
 - **Default `Model`:** `"inherit"` *(keep on flagship/pro tier)*
-- **Tool access:** Read-only (`read_file`, `send_message`) during spec alignment.
+- **Tool access:** Read-only (`view_file`, `send_message`) during spec alignment.
 - **System prompt template (fallback for `define_subagent`):**
 
 ```text

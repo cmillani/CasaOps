@@ -2,7 +2,7 @@
 name: casaops-pm
 description: Product Manager and unbiased translator for CasaOps feature validation loops. Synthesizes raw user reports into anonymized, prioritized requirements.
 tools:
-  - read_file
+  - view_file
   - send_message
 subagent: true
 mainAgent: false
