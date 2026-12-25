@@ -86,6 +86,8 @@ test("triggers review directive when gh pr create succeeds", () => {
 	assert.match(out.overwriteResult, /#42/);
 	assert.match(out.overwriteResult, /https:\/\/github\.com\/cmillani\/CasaOps\/pull\/42/);
 	assert.match(out.overwriteResult, /pr-reviewer/);
+	assert.match(out.overwriteResult, /"flash"/);
+	assert.match(out.overwriteResult, /"inherit"/);
 });
 
 test("triggers when --dry-run, --help, or -h appear inside PR title or body", () => {

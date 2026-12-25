@@ -354,6 +354,7 @@ function main() {
 		"Before finishing your turn, immediately spawn an independent PR reviewer subagent:",
 		'- Prefer the custom `pr-reviewer` subagent via `invoke_subagent` if available.',
 		'- Otherwise, call `define_subagent` with a distinct runtime name (e.g. `casaops-pr-reviewer`, `enable_write_tools: true` so it can run `gh` read/review commands, and strictly forbidden from editing source files) followed by `invoke_subagent`, instructing it to follow `.agents/skills/pr-review/SKILL.md` and `AGENTS.md`.',
+		'- Select `Model` per `.agents/skills/pr-review/SKILL.md`: use `"flash"` by default for docs, specs, chores, tests, and routine UI PRs; use `"inherit"` for PRs touching `src/domain/`, hooks/security scripts, storage migrations, or large multi-file refactors.',
 		`- Have the subagent audit PR #${prNumber}, post a consolidated GitHub PR review (with inline comments for findings), and report its verdict back to you.`,
 	].join("\n");
 
