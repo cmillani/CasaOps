@@ -207,6 +207,21 @@ describe("expandDiscoveryTask (AC-16)", () => {
         expect(blank.error.expansion_reason).toBe("invalid_temp_key");
       }
 
+      const nonStringKey = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_DISC",
+          items: [{ kind: "task", temp_key: 42 as unknown as string, title: "Step 1" }],
+        },
+        createTestContext(),
+        DEFAULT_TODAY,
+      );
+      expect(nonStringKey.ok).toBe(false);
+      if (!nonStringKey.ok) {
+        expect(nonStringKey.error.code).toBe("INVALID_DISCOVERY_EXPANSION");
+        expect(nonStringKey.error.expansion_reason).toBe("invalid_temp_key");
+      }
+
       const dup = expandDiscoveryTask(
         graph,
         {
@@ -928,6 +943,45 @@ describe("expandDiscoveryTask (AC-16)", () => {
       expect(res.value.graph.tasks[taskId]?.description).toBe("Low-priority tidy up");
       expect(res.value.graph.deliverables[delivId]?.priority).toBe("P2");
       expect(res.value.graph.deliverables[delivId]?.description).toBe("Inspection hatch");
+    });
+
+    it("accepts execution_type 'coordination' alongside all other valid ExecutionType values and null", () => {
+      const graph = createDiscoveryGraph();
+      const executionTypes: readonly (ExecutionType | null)[] = [
+        "diy",
+        "outreach",
+        "purchase",
+        "vendor",
+        "coordination",
+        "discovery",
+        null,
+      ];
+
+      const res = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_DISC",
+          items: executionTypes.map((executionType, idx) => ({
+            kind: "task" as const,
+            temp_key: `exec_${idx}`,
+            title: `Task ${executionType ?? "tbd"}`,
+            execution_type: executionType,
+          })),
+        },
+        createTestContext(DEFAULT_NOW, "exec"),
+        DEFAULT_TODAY,
+      );
+
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      expect(res.value.spawned_ids).toHaveLength(executionTypes.length);
+      executionTypes.forEach((expectedType, idx) => {
+        const spawnedId = res.value.spawned_ids[idx];
+        expect(spawnedId).toBeDefined();
+        if (!spawnedId) return;
+        expect(res.value.graph.tasks[spawnedId]?.execution_type).toBe(expectedType);
+      });
     });
   });
 

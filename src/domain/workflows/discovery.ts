@@ -36,13 +36,15 @@ import type {
 } from "../types";
 
 const VALID_PRIORITIES: readonly Priority[] = ["P0", "P1", "P2", "P3"];
-const VALID_EXECUTION_TYPES: readonly ExecutionType[] = [
-  "diy",
-  "outreach",
-  "purchase",
-  "vendor",
-  "discovery",
-];
+const VALID_EXECUTION_TYPE_MAP: Readonly<Record<ExecutionType, true>> = {
+  diy: true,
+  outreach: true,
+  purchase: true,
+  vendor: true,
+  coordination: true,
+  discovery: true,
+};
+const VALID_EXECUTION_TYPES: ReadonlySet<string> = new Set(Object.keys(VALID_EXECUTION_TYPE_MAP));
 const VALID_TASK_BALL_IN_COURT: readonly TaskBallInCourt[] = ["me", "external"];
 
 function isValidPriority(value: unknown): value is Priority {
@@ -50,7 +52,7 @@ function isValidPriority(value: unknown): value is Priority {
 }
 
 function isValidExecutionType(value: unknown): value is ExecutionType {
-  return typeof value === "string" && (VALID_EXECUTION_TYPES as readonly string[]).includes(value);
+  return typeof value === "string" && VALID_EXECUTION_TYPES.has(value);
 }
 
 function isValidTaskBallInCourt(value: unknown): value is TaskBallInCourt {
@@ -203,6 +205,14 @@ export function expandDiscoveryTask(
   const draftByTempKey = new Map<string, DiscoverySpawnDraft>();
   const draftEntries: Array<{ readonly draft: DiscoverySpawnDraft; readonly tempKey: string }> = [];
   for (const draft of input.items) {
+    if (typeof draft.temp_key !== "string") {
+      return err({
+        code: "INVALID_DISCOVERY_EXPANSION",
+        message: "Every spawned item must have a non-empty temp_key.",
+        entity_id: input.discovery_task_id,
+        expansion_reason: "invalid_temp_key",
+      });
+    }
     const trimmedKey = draft.temp_key.trim();
     if (trimmedKey.length === 0) {
       return err({
