@@ -46,7 +46,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/domain/**/*.ts", "!src/domain/**/*.test.ts"],
+      "includes": ["src/domain/**/*.{ts,tsx}", "!src/domain/**/*.test.{ts,tsx}"],
       "linter": {
         "rules": {
           "style": {
@@ -67,11 +67,18 @@
                     "message": "src/domain/ must remain pure and cannot import Vite/PWA virtual modules."
                   },
                   {
-                    "group": ["../storage", "../storage/*", "**/storage", "**/storage/*"],
+                    "group": [
+                      "../storage",
+                      "../storage/*",
+                      "../../storage",
+                      "../../storage/*",
+                      "**/storage",
+                      "**/storage/*"
+                    ],
                     "message": "src/domain/ cannot depend on src/storage/."
                   },
                   {
-                    "group": ["../ui", "../ui/*", "**/ui", "**/ui/*"],
+                    "group": ["../ui", "../ui/*", "../../ui", "../../ui/*", "**/ui", "**/ui/*"],
                     "message": "src/domain/ cannot depend on src/ui/."
                   },
                   {

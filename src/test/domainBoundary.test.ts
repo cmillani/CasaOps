@@ -5,26 +5,34 @@ import { describe, expect, it } from "vitest";
 const DOMAIN_DIR = resolve(process.cwd(), "src/domain");
 
 const FORBIDDEN_IMPORT_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
-  { label: "React", pattern: /from\s+["']react(?:\/|-dom)?[^"']*["']/ },
-  { label: "Vite/PWA virtual module", pattern: /from\s+["']virtual:[^"']+["']/ },
-  { label: "Node built-in", pattern: /from\s+["']node:[^"']+["']/ },
-  { label: "Storage layer", pattern: /from\s+["'][^"']*(?:\/|\.\.)storage(?:\/|["'])/ },
-  { label: "UI layer", pattern: /from\s+["'][^"']*(?:\/|\.\.)ui(?:\/|["'])/ },
+  { label: "React", pattern: /(?:from|import)\s+["']react(?:\/|-dom)?[^"']*["']/ },
+  { label: "Vite/PWA virtual module", pattern: /(?:from|import)\s+["']virtual:[^"']+["']/ },
+  { label: "Node built-in", pattern: /(?:from|import)\s+["']node:[^"']+["']/ },
+  {
+    label: "Storage layer",
+    pattern:
+      /(?:from|import)\s+["'](?:\.\.\/)+storage(?:\/|["'])|(?:from|import)\s+["'][^"']*\/storage(?:\/|["'])/,
+  },
+  {
+    label: "UI layer",
+    pattern:
+      /(?:from|import)\s+["'](?:\.\.\/)+ui(?:\/|["'])|(?:from|import)\s+["'][^"']*\/ui(?:\/|["'])/,
+  },
   {
     label: "Dynamic forbidden import",
-    pattern: /import\(\s*["'](?:react|virtual:|node:|\.\.\/(?:storage|ui))/,
+    pattern: /import\(\s*["'](?:react|virtual:|node:|(?:\.\.\/)+(?:storage|ui))/,
   },
 ];
 
-function collectDomainSourceFiles(dir: string): string[] {
+function collectAllDomainFiles(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
   const files: string[] = [];
 
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...collectDomainSourceFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+      files.push(...collectAllDomainFiles(fullPath));
+    } else if (entry.isFile()) {
       files.push(fullPath);
     }
   }
@@ -33,8 +41,18 @@ function collectDomainSourceFiles(dir: string): string[] {
 }
 
 describe("src/domain architectural boundary", () => {
+  it("forbids JSX/TSX modules under src/domain/", () => {
+    const allFiles = collectAllDomainFiles(DOMAIN_DIR);
+    const jsxFiles = allFiles.filter(
+      (filePath) => filePath.endsWith(".tsx") || filePath.endsWith(".jsx"),
+    );
+    expect(jsxFiles).toEqual([]);
+  });
+
   it("contains only pure domain modules with zero React, UI, storage, virtual, or Node imports", () => {
-    const domainFiles = collectDomainSourceFiles(DOMAIN_DIR);
+    const domainFiles = collectAllDomainFiles(DOMAIN_DIR).filter(
+      (filePath) => filePath.endsWith(".ts") && !filePath.endsWith(".test.ts"),
+    );
     expect(domainFiles.length).toBeGreaterThan(0);
 
     for (const filePath of domainFiles) {

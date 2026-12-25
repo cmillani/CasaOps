@@ -1,4 +1,11 @@
-import { err, ok, type Result, type SnapshotEnvelope, validateSnapshotEnvelope } from "../domain";
+import {
+  err,
+  ok,
+  type PayloadValidator,
+  type Result,
+  type SnapshotEnvelope,
+  validateTypedSnapshotEnvelope,
+} from "../domain";
 import type { StorageAdapter, StorageError } from "./storageAdapter";
 
 /**
@@ -7,6 +14,11 @@ import type { StorageAdapter, StorageError } from "./storageAdapter";
  */
 export class InMemoryStorageAdapter<TPayload> implements StorageAdapter<TPayload> {
   private current: SnapshotEnvelope<TPayload> | null = null;
+  private readonly validatePayload: PayloadValidator<TPayload>;
+
+  constructor(validatePayload: PayloadValidator<TPayload>) {
+    this.validatePayload = validatePayload;
+  }
 
   async load(): Promise<Result<SnapshotEnvelope<TPayload> | null, StorageError>> {
     if (this.current === null) {
@@ -46,7 +58,7 @@ export class InMemoryStorageAdapter<TPayload> implements StorageAdapter<TPayload
       });
     }
 
-    const validated = validateSnapshotEnvelope(parsed);
+    const validated = validateTypedSnapshotEnvelope(parsed, this.validatePayload);
     if (!validated.ok) {
       return err({
         code: "INVALID_SNAPSHOT",
@@ -54,8 +66,7 @@ export class InMemoryStorageAdapter<TPayload> implements StorageAdapter<TPayload
       });
     }
 
-    const typedEnvelope = validated.value as SnapshotEnvelope<TPayload>;
-    this.current = structuredClone(typedEnvelope);
-    return ok(structuredClone(typedEnvelope));
+    this.current = structuredClone(validated.value);
+    return ok(structuredClone(validated.value));
   }
 }

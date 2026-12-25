@@ -16,6 +16,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src/domain/**/*.ts"],
+  "include": ["src/domain/**/*.ts", "src/domain/**/*.tsx"],
   "exclude": ["src/domain/**/*.test.ts"]
 }

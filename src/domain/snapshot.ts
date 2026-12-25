@@ -18,15 +18,21 @@ export interface SnapshotEnvelope<TPayload> {
   readonly payload: TPayload;
 }
 
+export type PayloadValidator<TPayload> = (payload: unknown) => Result<TPayload, string>;
+
 export interface SnapshotValidationError {
   readonly code:
     | "INVALID_ENVELOPE"
     | "INVALID_SCHEMA_VERSION"
     | "UNSUPPORTED_SCHEMA_VERSION"
     | "INVALID_TIMESTAMP"
-    | "MISSING_PAYLOAD";
+    | "MISSING_PAYLOAD"
+    | "INVALID_PAYLOAD";
   readonly message: string;
 }
+
+const ISO_8601_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function hasControlCharacter(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -96,7 +102,7 @@ export function validateSnapshotEnvelope(
   const exportedAt = record.exported_at;
   if (
     typeof exportedAt !== "string" ||
-    exportedAt.trim() === "" ||
+    !ISO_8601_TIMESTAMP_PATTERN.test(exportedAt) ||
     Number.isNaN(Date.parse(exportedAt))
   ) {
     return err({
@@ -117,5 +123,29 @@ export function validateSnapshotEnvelope(
     schema_version: version,
     exported_at: exportedAt,
     payload,
+  });
+}
+
+export function validateTypedSnapshotEnvelope<TPayload>(
+  input: unknown,
+  validatePayload: PayloadValidator<TPayload>,
+): Result<SnapshotEnvelope<TPayload>, SnapshotValidationError> {
+  const envelopeResult = validateSnapshotEnvelope(input);
+  if (!envelopeResult.ok) {
+    return envelopeResult;
+  }
+
+  const payloadResult = validatePayload(envelopeResult.value.payload);
+  if (!payloadResult.ok) {
+    return err({
+      code: "INVALID_PAYLOAD",
+      message: payloadResult.error,
+    });
+  }
+
+  return ok({
+    schema_version: envelopeResult.value.schema_version,
+    exported_at: envelopeResult.value.exported_at,
+    payload: payloadResult.value,
   });
 }
