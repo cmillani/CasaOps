@@ -1,5 +1,97 @@
-export { createEmptyGraph } from "./graph";
+export {
+  computeAllTaskContactFallbacks,
+  computeTaskContactFallback,
+  deriveGraphState,
+  getContactAggregatedTimeline,
+  getNodeLineage,
+  getTaskInheritedSpaceSpecs,
+  sortActionableNow,
+} from "./derive";
+export {
+  buildPrecedenceGraph,
+  type ContainmentViolation,
+  checkContainmentConsistency,
+  checkForestCycles,
+  computeInheritDescendants,
+  detectPrecedenceCycle,
+  type ForestCycleError,
+  getEffectiveUnresolvedDependencySources,
+  type InheritDescendant,
+  type PrecedenceEdge,
+  type PrecedenceGraph,
+  topologicalSortPrecedence,
+} from "./gprec";
+export {
+  buildGraphIndex,
+  compareIds,
+  compareStringsDeterministic,
+  createEmptyGraph,
+  DELIVERY_EXECUTION_TYPES,
+  type EntityLookup,
+  type GraphIndex,
+  getCoreEntityTitle,
+  getEntity,
+  getEntityTitle,
+  getEntityType,
+  getOwnRecordValue,
+  hasEntityId,
+  isBlockableType,
+  isDeliveryExecutionType,
+  isResolvedDeliverable,
+  isResolvedGate,
+  isResolvedNode,
+  isResolvedTask,
+  PRIORITY_RANK,
+  rankPriority,
+  resolveAuxiliaryId,
+  resolveNewEntityId,
+  setOwnRecordValue,
+} from "./graph";
+export {
+  addAdvances,
+  addDependency,
+  addFulfills,
+  addHasContact,
+  addInBundle,
+  addInSpace,
+  addReferenceSpec,
+  addTimelineNote,
+  createBundle,
+  createContact,
+  createDeliverable,
+  createGate,
+  createSpace,
+  createTask,
+  deleteEntity,
+  dismissCancellationReview,
+  flipBallInCourt,
+  removeAdvances,
+  removeDependency,
+  removeFulfills,
+  removeHasContact,
+  removeInBundle,
+  removeInSpace,
+  removeReferenceSpec,
+  setParent,
+  transitionStatus,
+  updateBundle,
+  updateBundleContactRole,
+  updateContact,
+  updateDeliverable,
+  updateGate,
+  updateReferenceSpec,
+  updateSpace,
+  updateTask,
+} from "./mutations";
 export { err, isErr, isOk, ok, type Result } from "./result";
+export {
+  checkCandidateEdge,
+  type DeleteEntityOptions,
+  previewBulkWireGateToBundle,
+  simulateCancellationImpact,
+  simulateDeferralImpact,
+  simulateDeleteImpact,
+} from "./simulators";
 export {
   createSnapshotEnvelope,
   type EntityId,
@@ -14,3 +106,9 @@ export {
 } from "./snapshot";
 export { validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
 export type * from "./types";
+export {
+  createGraphPayloadValidator,
+  validateGraph,
+  validateGraphSnapshotEnvelope,
+} from "./validate";
+export { bulkWireGateToBundle, expandDiscoveryTask } from "./workflows";
