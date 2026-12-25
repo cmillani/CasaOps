@@ -58,6 +58,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 1. **Foundational specs first**: Complete and agree on `docs/domain-model.md` and `docs/ux-views.md` before scaffolding application features.
 2. **Per-feature specs**: Every feature evolution tracked in a GitHub Issue translates into a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria before writing production code.
 3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
+4. **Parallel slice delivery (`spec-delivery`)**: For non-trivial specs that benefit from smaller reviewable sub-PRs and parallel TDD execution, follow `.agents/skills/spec-delivery/SKILL.md`—decomposing the spec into a wave-ordered slice DAG on `"pro"` tier (`casaops-planner` or flagship coordinator), then implementing disjoint slices in parallel inside isolated git worktrees on `"flash"` tier (`casaops-implementer`).
 
 ### Multi-Agent Feature Validation Loop
 - Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
