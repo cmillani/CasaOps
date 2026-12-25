@@ -7,6 +7,15 @@ description: Audit a GitHub Pull Request in CasaOps against AGENTS.md guidelines
 
 Perform an independent, evidence-based review of a GitHub Pull Request in `cmillani/CasaOps` and publish the findings directly on the PR.
 
+## Model Tiering & Re-Review Policy
+
+This policy explicitly overrides `invoke_subagent`'s default `Model: "inherit"` so routine PRs review quickly while high-risk diffs keep full reasoning depth:
+
+- **`Model: "flash"` (default):** Docs, specs, chores, tests, CI/config tweaks, and small/routine UI PRs that do **not** touch `src/domain/`, hooks/scripts, storage migrations, or security-sensitive workflows.
+- **`Model: "inherit"` (or `"pro"`):** PRs touching `src/domain/`, `.agents/scripts/` or hooks/security-sensitive workflows, storage/schema migrations, or large multi-file refactors.
+- **Avoid `flash_lite` for PR reviews:** Exact right-side diff hunk line mapping for GitHub inline comments requires `flash` or higher to prevent HTTP 422 retry loops.
+- **Reuse idle reviewer for re-reviews:** When pushing follow-up commits after `CHANGES_REQUESTED` within the same conversation, send a `send_message` to the existing idle `pr-reviewer` with the previous reviewed SHA and new HEAD SHA rather than spawning a fresh subagent.
+
 ## Strict Reviewer Constraints
 
 - **Read-only on code**: Never edit source files, commit, push, or merge pull requests.
@@ -34,18 +43,47 @@ Evaluate the PR diff and related repository files against every category below:
 
 ## Step-by-Step Procedure
 
-1. **Gather PR context**:
-   ```bash
-   gh pr view <PR_NUMBER> --json number,title,body,baseRefName,headRefName,headRefOid,commits,files,reviews,comments,url
-   gh pr diff <PR_NUMBER> --name-only
-   gh pr diff <PR_NUMBER>
-   gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments --paginate --jq '.[] | {path, line, body}'
-   ```
-   Read `AGENTS.md`, any referenced specs in `docs/`, and full surrounding files whenever diff context alone is insufficient to verify correctness.
+1. **Gather PR context in a single batched command**:
+   - **Initial review:** Save the PR diff to a temp file and fetch metadata, CI status, and existing inline comments in **1 shell call** (printing the diff inline when ≤ 200 lines so stdout head-truncation never drops `headRefOid`, CI status, or existing comments):
+     ```bash
+     gh pr diff <PR_NUMBER> > /tmp/pr-<PR_NUMBER>.diff
+     printf '=== PR META ===\n'
+     gh pr view <PR_NUMBER> --json number,title,body,baseRefName,headRefName,headRefOid,commits,files,url
+     printf '\n=== PR CHECKS ===\n'
+     gh pr checks <PR_NUMBER> || true
+     printf '\n=== EXISTING INLINE COMMENTS ===\n'
+     gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments --paginate --jq '.[] | {id, path, line, body}'
+     printf '\n=== PR DIFF ===\n'
+     DIFF_LINES=$(wc -l < /tmp/pr-<PR_NUMBER>.diff)
+     if [ "$DIFF_LINES" -le 200 ]; then
+       cat /tmp/pr-<PR_NUMBER>.diff
+     else
+       printf 'Diff has %s lines; inspect /tmp/pr-%s.diff with view_file.\n' "$DIFF_LINES" "<PR_NUMBER>"
+     fi
+     ```
+   - **Follow-up re-review (reused reviewer via `send_message`):** Fetch only the latest head SHA, CI checks, existing inline comments, and incremental delta:
+     ```bash
+     gh api repos/{owner}/{repo}/compare/<PREV_SHA>...<HEAD_SHA> -H "Accept: application/vnd.github.v3.diff" > /tmp/pr-<PR_NUMBER>-delta.diff
+     printf '=== PR META ===\n'
+     gh pr view <PR_NUMBER> --json headRefOid,commits,url
+     printf '\n=== PR CHECKS ===\n'
+     gh pr checks <PR_NUMBER> || true
+     printf '\n=== EXISTING INLINE COMMENTS ===\n'
+     gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments --paginate --jq '.[] | {id, path, line, body}'
+     printf '\n=== DELTA DIFF ===\n'
+     DELTA_LINES=$(wc -l < /tmp/pr-<PR_NUMBER>-delta.diff)
+     if [ "$DELTA_LINES" -le 200 ]; then
+       cat /tmp/pr-<PR_NUMBER>-delta.diff
+     else
+       printf 'Delta diff has %s lines; inspect /tmp/pr-%s-delta.diff with view_file.\n' "$DELTA_LINES" "<PR_NUMBER>"
+     fi
+     ```
+     - *Rebase / force-push fallback:* If the PR branch was rebased or force-pushed (causing `compare` to fail or include unrelated base-sync commits), fall back to `gh pr diff <PR_NUMBER>`. Remember that GitHub inline review comments can only target lines present in the current PR diff against the base branch.
+   - Do **not** re-read `AGENTS.md` or `.agents/skills/pr-review/SKILL.md` when already loaded in your context (unless verifying a diff that edits them). Read referenced specs in `docs/` or full surrounding files only when diff context alone is insufficient.
 
 2. **Analyze thoroughly**:
    - Check every changed file against the 6 checklist categories.
-   - Verify whether any `run_command` checks (lint, typecheck, tests, script verification) are relevant and inspect CI check status via `gh pr checks <PR_NUMBER>` if workflows exist.
+   - Rely on `gh pr checks` for lint, typecheck, coverage, and build status instead of re-running local `npm run test:coverage` or `npm run build` inside the reviewer subagent; run targeted local verification only when CI is absent or a specific defect needs reproduction.
    - Classify each finding with severity (`Critical`, `High`, `Medium`, `Low`), exact `path`, exact right-side `line` number within the diff hunk, why it matters, and a concrete fix.
 
 3. **Post a single consolidated GitHub PR Review**:
