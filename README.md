@@ -34,6 +34,6 @@ See [AGENTS.md](./AGENTS.md) for the complete repository and agent guidelines.
 
 Specification phase. Immediate roadmap:
 
-1. Finalize `docs/domain-model.md` — data model, DAG semantics, and computed states.
+1. [`docs/domain-model.md`](./docs/domain-model.md) — high-level typed graph data model, DAG semantics, and computed states.
 2. Finalize `docs/ux-views.md` — primary operational views and interactions.
 3. Scaffold the TypeScript + Vite + React + Vitest + Biome + GitHub Actions/Pages baseline.
