@@ -294,4 +294,41 @@ describe("graph primitives and indexing", () => {
     expect(index.contactEntities.get("C1")).toHaveLength(1);
     expect(index.activeCancellationReviewsByDependent.get("D1")?.map((r) => r.id)).toEqual(["CR1"]);
   });
+
+  it("never resolves Object.prototype keys as entities and supports prototype-named own IDs safely", () => {
+    const empty = createEmptyGraph();
+    for (const protoKey of ["toString", "constructor", "valueOf", "__proto__"]) {
+      expect(getEntity(empty, protoKey)).toBeNull();
+      expect(hasEntityId(empty, protoKey)).toBe(false);
+      expect(isResolvedNode(empty, protoKey)).toBe(false);
+    }
+
+    const tasks: Record<string, CasaOpsGraph["tasks"][string]> = {};
+    Object.defineProperty(tasks, "toString", {
+      value: {
+        id: "toString",
+        title: "Proto Named Task",
+        description: "",
+        parent_id: null,
+        execution_type: "diy",
+        status: "done",
+        priority: "P1",
+        ball_in_court: "me",
+        follow_up_date: null,
+        created_at: NOW,
+        updated_at: NOW,
+      },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    const graphWithProtoTask: CasaOpsGraph = {
+      ...empty,
+      tasks,
+    };
+
+    const found = getEntity(graphWithProtoTask, "toString");
+    expect(found?.type).toBe("task");
+    expect(isResolvedNode(graphWithProtoTask, "toString")).toBe(true);
+  });
 });

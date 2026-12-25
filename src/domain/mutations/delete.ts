@@ -3,8 +3,10 @@ import {
   compareIds,
   type EntityLookup,
   getEntity,
+  getOwnRecordValue,
   isResolvedGate,
   isResolvedTask,
+  setOwnRecordValue,
 } from "../graph";
 import { err, ok, type Result } from "../result";
 import { validateIsoTimestamp } from "../temporal";
@@ -164,18 +166,18 @@ function findReparentContainmentViolations(
   }
 
   if (found.type === "task") {
-    const grandparent = graph.tasks[parentId];
+    const grandparent = getOwnRecordValue(graph.tasks, parentId);
     if (grandparent !== undefined && grandparent.status === "done") {
       return directChildIds.filter((childId) => {
-        const child = graph.tasks[childId];
+        const child = getOwnRecordValue(graph.tasks, childId);
         return child !== undefined && !isResolvedTask(child);
       });
     }
   } else if (found.type === "gate") {
-    const grandparent = graph.gates[parentId];
+    const grandparent = getOwnRecordValue(graph.gates, parentId);
     if (grandparent !== undefined && grandparent.status === "unlocked") {
       return directChildIds.filter((childId) => {
-        const child = graph.gates[childId];
+        const child = getOwnRecordValue(graph.gates, childId);
         return child !== undefined && !isResolvedGate(child);
       });
     }
@@ -319,13 +321,13 @@ function omitAndReparent<
       continue;
     }
     if (reparentSet.has(id)) {
-      next[id] = {
+      setOwnRecordValue(next, id, {
         ...entity,
         parent_id: nextParentId,
         updated_at: now,
-      };
+      });
     } else {
-      next[id] = entity;
+      setOwnRecordValue(next, id, entity);
     }
   }
   return next;
@@ -338,7 +340,7 @@ function omitDeleted<T>(
   const next: Record<EntityId, T> = {};
   for (const [id, entity] of Object.entries(map)) {
     if (!deletedSet.has(id)) {
-      next[id] = entity;
+      setOwnRecordValue(next, id, entity);
     }
   }
   return next;

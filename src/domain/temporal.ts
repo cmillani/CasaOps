@@ -184,11 +184,13 @@ export function validateHttpUrl(raw: string): Result<string, DomainError> {
     }
     host = hostPort.slice(1, closeBracket);
     const afterBracket = hostPort.slice(closeBracket + 1);
-    if (afterBracket.length > 0 && !/^:\d{1,5}$/.test(afterBracket)) {
-      return err({
-        code: "INVALID_URL",
-        message: `URL "${trimmed}" contains an invalid port.`,
-      });
+    if (afterBracket.length > 0) {
+      if (!/^:\d{1,5}$/.test(afterBracket) || Number(afterBracket.slice(1)) > 65535) {
+        return err({
+          code: "INVALID_URL",
+          message: `URL "${trimmed}" contains an invalid port.`,
+        });
+      }
     }
   } else {
     const colonIndex = hostPort.indexOf(":");

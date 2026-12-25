@@ -6,11 +6,13 @@ import {
 import {
   compareIds,
   type GraphIndex,
+  getOwnRecordValue,
   isDeliveryExecutionType,
   isResolvedDeliverable,
   isResolvedGate,
   isResolvedTask,
   rankPriority,
+  setOwnRecordValue,
 } from "../graph";
 import type {
   BlastRadius,
@@ -187,7 +189,7 @@ function computeResolutionAndDeferral(
   }
 
   for (const taskId of taskTopDownOrder) {
-    const task = graph.tasks[taskId];
+    const task = getOwnRecordValue(graph.tasks, taskId);
     if (task === undefined || resolvedIds.has(taskId)) {
       deferredViaById.set(taskId, []);
       continue;
@@ -196,7 +198,7 @@ function computeResolutionAndDeferral(
     const causeSet = new Set<EntityId>();
 
     if (task.parent_id !== null) {
-      const parent = graph.tasks[task.parent_id];
+      const parent = getOwnRecordValue(graph.tasks, task.parent_id);
       if (
         parent !== undefined &&
         !resolvedIds.has(parent.id) &&
@@ -214,7 +216,7 @@ function computeResolutionAndDeferral(
     let hasActiveDeliverable = false;
     const deferredDeliverableIds: EntityId[] = [];
     for (const deliverableId of new Set(index.fulfillsDeliverables.get(taskId))) {
-      const deliverable = graph.deliverables[deliverableId];
+      const deliverable = getOwnRecordValue(graph.deliverables, deliverableId);
       if (deliverable === undefined) {
         continue;
       }
@@ -297,7 +299,7 @@ function computeBlocking(
   }
 
   for (const taskId of taskTopDownOrder) {
-    const task = graph.tasks[taskId];
+    const task = getOwnRecordValue(graph.tasks, taskId);
     if (task === undefined || resolvedIds.has(taskId)) {
       blockingReasonsById.set(taskId, []);
       continue;
@@ -310,7 +312,7 @@ function computeBlocking(
     let ancestorId = task.parent_id;
     while (ancestorId !== null && !visitedAncestors.has(ancestorId)) {
       visitedAncestors.add(ancestorId);
-      const ancestor = graph.tasks[ancestorId];
+      const ancestor = getOwnRecordValue(graph.tasks, ancestorId);
       if (ancestor === undefined) {
         break;
       }
@@ -336,15 +338,15 @@ function computeBlocking(
 }
 
 function getOwnPriority(graph: CasaOpsGraph, nodeId: EntityId): Priority | null {
-  const gate = graph.gates[nodeId];
+  const gate = getOwnRecordValue(graph.gates, nodeId);
   if (gate !== undefined) {
     return gate.priority;
   }
-  const deliverable = graph.deliverables[nodeId];
+  const deliverable = getOwnRecordValue(graph.deliverables, nodeId);
   if (deliverable !== undefined) {
     return deliverable.priority;
   }
-  const task = graph.tasks[nodeId];
+  const task = getOwnRecordValue(graph.tasks, nodeId);
   return task !== undefined ? task.priority : null;
 }
 
@@ -521,7 +523,7 @@ function computeRootBlockers(
       }
     };
 
-    const selfGate = graph.gates[nodeId];
+    const selfGate = getOwnRecordValue(graph.gates, nodeId);
     if (selfGate !== undefined && selfGate.unlock_date !== null && selfGate.unlock_date > today) {
       emit(nodeId, "gate", "unlock_date", selfGate.unlock_date);
     }
@@ -533,9 +535,12 @@ function computeRootBlockers(
       }
       visited.add(u);
 
-      const gate = graph.gates[u];
-      const deliverable = gate === undefined ? graph.deliverables[u] : undefined;
-      const task = gate === undefined && deliverable === undefined ? graph.tasks[u] : undefined;
+      const gate = getOwnRecordValue(graph.gates, u);
+      const deliverable = gate === undefined ? getOwnRecordValue(graph.deliverables, u) : undefined;
+      const task =
+        gate === undefined && deliverable === undefined
+          ? getOwnRecordValue(graph.tasks, u)
+          : undefined;
       const entityType: BlockableEntityType | null =
         gate !== undefined
           ? "gate"
@@ -723,11 +728,11 @@ function computeBlastRadiusMap(
       }
 
       if (!blocked) {
-        const gate = graph.gates[targetId];
+        const gate = getOwnRecordValue(graph.gates, targetId);
         if (gate !== undefined) {
           blocked = gate.unlock_date !== null && gate.unlock_date > today;
         } else {
-          const task = graph.tasks[targetId];
+          const task = getOwnRecordValue(graph.tasks, targetId);
           if (task !== undefined) {
             for (const deliverableId of index.fulfillsDeliverables.get(targetId) ?? []) {
               if (isBlockedWithoutNode(deliverableId)) {
@@ -740,7 +745,7 @@ function computeBlastRadiusMap(
               let ancestorId = task.parent_id;
               while (ancestorId !== null && !visitedAncestors.has(ancestorId)) {
                 visitedAncestors.add(ancestorId);
-                const ancestor = graph.tasks[ancestorId];
+                const ancestor = getOwnRecordValue(graph.tasks, ancestorId);
                 if (ancestor === undefined) {
                   break;
                 }
@@ -843,7 +848,7 @@ export function deriveCoreState(
   });
 
   const isActiveUnblockedTask = (taskId: EntityId): boolean => {
-    const task = graph.tasks[taskId];
+    const task = getOwnRecordValue(graph.tasks, taskId);
     return (
       task !== undefined &&
       (task.status === "todo" || task.status === "in_progress") &&
@@ -860,7 +865,7 @@ export function deriveCoreState(
     let unlockedSubGateCount = 0;
     let lockedSubGateCount = 0;
     for (const childId of new Set(index.gateChildren.get(gate.id))) {
-      const childGate = graph.gates[childId];
+      const childGate = getOwnRecordValue(graph.gates, childId);
       if (childGate === undefined) {
         continue;
       }
@@ -891,7 +896,8 @@ export function deriveCoreState(
           delegatedSet.add(taskId);
         }
       }
-      const parentId: EntityId | null = graph.gates[currentGateId]?.parent_id ?? null;
+      const parentId: EntityId | null =
+        getOwnRecordValue(graph.gates, currentGateId)?.parent_id ?? null;
       currentGateId = parentId !== null && Object.hasOwn(graph.gates, parentId) ? parentId : null;
     }
     const delegatedToTaskIds = [...delegatedSet].sort(compareIds);
@@ -903,7 +909,7 @@ export function deriveCoreState(
       !isReadyToUnlock &&
       delegatedToTaskIds.length > 0;
 
-    gates[gate.id] = {
+    setOwnRecordValue(gates, gate.id, {
       ...base,
       unlocked_sub_gate_count: unlockedSubGateCount,
       locked_sub_gate_count: lockedSubGateCount,
@@ -911,7 +917,7 @@ export function deriveCoreState(
       is_delegated: isDelegated,
       is_ready_to_unlock: isReadyToUnlock,
       is_rollup_umbrella: isRollupUmbrella,
-    };
+    });
   }
 
   // Assemble DerivedDeliverableState
@@ -928,7 +934,7 @@ export function deriveCoreState(
     const deferredFulfillsSet = new Set<EntityId>();
 
     for (const taskId of new Set(index.fulfillsTasks.get(deliverable.id))) {
-      const task = graph.tasks[taskId];
+      const task = getOwnRecordValue(graph.tasks, taskId);
       if (task === undefined) {
         continue;
       }
@@ -955,7 +961,7 @@ export function deriveCoreState(
       unresolvedFulfillsCount === 0 &&
       doneDeliveryTaskCount >= 1;
 
-    deliverables[deliverable.id] = {
+    setOwnRecordValue(deliverables, deliverable.id, {
       ...base,
       done_delivery_task_count: doneDeliveryTaskCount,
       done_prep_task_count: donePrepTaskCount,
@@ -963,7 +969,7 @@ export function deriveCoreState(
       unresolved_fulfills_count: unresolvedFulfillsCount,
       deferred_fulfills_ids: [...deferredFulfillsSet].sort(compareIds),
       is_ready_to_complete: isReadyToComplete,
-    };
+    });
   }
 
   // Assemble DerivedTaskState
@@ -977,7 +983,7 @@ export function deriveCoreState(
     const deferredChildSet = new Set<EntityId>();
 
     for (const childId of new Set(index.taskChildren.get(task.id))) {
-      const child = graph.tasks[childId];
+      const child = getOwnRecordValue(graph.tasks, childId);
       if (child === undefined) {
         continue;
       }
@@ -1000,7 +1006,7 @@ export function deriveCoreState(
       const queue: EntityId[] = [];
 
       for (const gateId of index.advancesGates.get(task.id) ?? []) {
-        const gate = graph.gates[gateId];
+        const gate = getOwnRecordValue(graph.gates, gateId);
         if (gate !== undefined && gate.status === "locked" && !visitedGates.has(gateId)) {
           visitedGates.add(gateId);
           queue.push(gateId);
@@ -1012,7 +1018,7 @@ export function deriveCoreState(
         currentGateId !== undefined;
         currentGateId = queue.shift()
       ) {
-        const currentGate = graph.gates[currentGateId];
+        const currentGate = getOwnRecordValue(graph.gates, currentGateId);
         if (currentGate === undefined) {
           continue;
         }
@@ -1020,7 +1026,7 @@ export function deriveCoreState(
           overdueSet.add(currentGateId);
         }
         for (const subGateId of index.gateChildren.get(currentGateId) ?? []) {
-          const subGate = graph.gates[subGateId];
+          const subGate = getOwnRecordValue(graph.gates, subGateId);
           if (
             subGate !== undefined &&
             subGate.status === "locked" &&
@@ -1042,7 +1048,7 @@ export function deriveCoreState(
       unresolvedChildCount === 0 &&
       doneChildCount >= 1;
 
-    tasks[task.id] = {
+    setOwnRecordValue(tasks, task.id, {
       ...base,
       done_child_count: doneChildCount,
       canceled_child_count: canceledChildCount,
@@ -1050,7 +1056,7 @@ export function deriveCoreState(
       deferred_child_ids: [...deferredChildSet].sort(compareIds),
       overdue_pushed_gate_ids: overduePushedGateIds,
       is_ready_to_complete: isReadyToComplete,
-    };
+    });
   }
 
   return { gates, deliverables, tasks };

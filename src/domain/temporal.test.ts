@@ -113,6 +113,7 @@ describe("temporal and URL validators", () => {
         "https://example.com:abc",
         "https://[]/path",
         "https://[::1]bad/path",
+        "https://[::1]:99999/path",
         "   ",
       ]) {
         const res = validateHttpUrl(bad);

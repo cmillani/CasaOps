@@ -75,6 +75,22 @@ export function createEmptyGraph(): CasaOpsGraph {
   };
 }
 
+export function getOwnRecordValue<T>(
+  record: Readonly<Record<EntityId, T>>,
+  id: EntityId,
+): T | undefined {
+  return Object.hasOwn(record, id) ? record[id] : undefined;
+}
+
+export function setOwnRecordValue<T>(record: Record<EntityId, T>, id: EntityId, value: T): void {
+  Object.defineProperty(record, id, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 export type EntityLookup =
   | { readonly type: "space"; readonly entity: CasaOpsGraph["spaces"][EntityId] }
   | { readonly type: "gate"; readonly entity: Gate }
@@ -84,27 +100,27 @@ export type EntityLookup =
   | { readonly type: "contact"; readonly entity: CasaOpsGraph["contacts"][EntityId] };
 
 export function getEntity(graph: CasaOpsGraph, id: EntityId): EntityLookup | null {
-  const space = graph.spaces[id];
+  const space = getOwnRecordValue(graph.spaces, id);
   if (space !== undefined) {
     return { type: "space", entity: space };
   }
-  const gate = graph.gates[id];
+  const gate = getOwnRecordValue(graph.gates, id);
   if (gate !== undefined) {
     return { type: "gate", entity: gate };
   }
-  const deliverable = graph.deliverables[id];
+  const deliverable = getOwnRecordValue(graph.deliverables, id);
   if (deliverable !== undefined) {
     return { type: "deliverable", entity: deliverable };
   }
-  const task = graph.tasks[id];
+  const task = getOwnRecordValue(graph.tasks, id);
   if (task !== undefined) {
     return { type: "task", entity: task };
   }
-  const bundle = graph.bundles[id];
+  const bundle = getOwnRecordValue(graph.bundles, id);
   if (bundle !== undefined) {
     return { type: "bundle", entity: bundle };
   }
-  const contact = graph.contacts[id];
+  const contact = getOwnRecordValue(graph.contacts, id);
   if (contact !== undefined) {
     return { type: "contact", entity: contact };
   }
@@ -124,10 +140,8 @@ export function getEntityTitle(graph: CasaOpsGraph, id: EntityId): string | null
   return found.type === "contact" ? found.entity.name : found.entity.title;
 }
 
-export function getCoreEntityTitle(type: EntityType, entity: CoreEntity): string {
-  return type === "contact"
-    ? (entity as { readonly name: string }).name
-    : (entity as { readonly title: string }).title;
+export function getCoreEntityTitle(_type: EntityType, entity: CoreEntity): string {
+  return "name" in entity ? entity.name : entity.title;
 }
 
 export function hasEntityId(graph: CasaOpsGraph, id: EntityId): boolean {
@@ -151,15 +165,15 @@ export function isResolvedTask(task: Task): boolean {
 }
 
 export function isResolvedNode(graph: CasaOpsGraph, id: EntityId): boolean {
-  const gate = graph.gates[id];
+  const gate = getOwnRecordValue(graph.gates, id);
   if (gate !== undefined) {
     return isResolvedGate(gate);
   }
-  const deliverable = graph.deliverables[id];
+  const deliverable = getOwnRecordValue(graph.deliverables, id);
   if (deliverable !== undefined) {
     return isResolvedDeliverable(deliverable);
   }
-  const task = graph.tasks[id];
+  const task = getOwnRecordValue(graph.tasks, id);
   if (task !== undefined) {
     return isResolvedTask(task);
   }

@@ -3,6 +3,7 @@ import {
   compareIds,
   type GraphIndex,
   getEntityTitle,
+  getOwnRecordValue,
   isResolvedGate,
   isResolvedNode,
   isResolvedTask,
@@ -496,7 +497,7 @@ export function checkContainmentConsistency(
     }
     const lockedChildren = new Set<EntityId>();
     for (const childId of idx.gateChildren.get(gate.id) ?? []) {
-      const childGate = graph.gates[childId];
+      const childGate = getOwnRecordValue(graph.gates, childId);
       if (childGate !== undefined && !isResolvedGate(childGate)) {
         lockedChildren.add(childId);
       }
@@ -520,7 +521,7 @@ export function checkContainmentConsistency(
     }
     const unresolvedTasks = new Set<EntityId>();
     for (const taskId of idx.fulfillsTasks.get(deliverable.id) ?? []) {
-      const task = graph.tasks[taskId];
+      const task = getOwnRecordValue(graph.tasks, taskId);
       if (task !== undefined && !isResolvedTask(task)) {
         unresolvedTasks.add(taskId);
       }
@@ -542,7 +543,7 @@ export function checkContainmentConsistency(
     }
     const unresolvedChildren = new Set<EntityId>();
     for (const childId of idx.taskChildren.get(task.id) ?? []) {
-      const childTask = graph.tasks[childId];
+      const childTask = getOwnRecordValue(graph.tasks, childId);
       if (childTask !== undefined && !isResolvedTask(childTask)) {
         unresolvedChildren.add(childId);
       }
@@ -606,7 +607,8 @@ export function getEffectiveUnresolvedDependencySources(
         }
       }
 
-      const parentId: EntityId | null = graph.tasks[currentTaskId]?.parent_id ?? null;
+      const parentId: EntityId | null =
+        getOwnRecordValue(graph.tasks, currentTaskId)?.parent_id ?? null;
       currentTaskId = parentId !== null && Object.hasOwn(graph.tasks, parentId) ? parentId : null;
     }
   }

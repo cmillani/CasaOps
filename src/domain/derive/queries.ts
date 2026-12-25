@@ -3,6 +3,8 @@ import {
   compareIds,
   compareStringsDeterministic,
   type GraphIndex,
+  getOwnRecordValue,
+  setOwnRecordValue,
 } from "../graph";
 import { err, ok, type Result } from "../result";
 import { compareTimestamps } from "../temporal";
@@ -102,7 +104,7 @@ export function computeTaskContactFallback(
   index: GraphIndex,
   taskId: EntityId,
 ): TaskContactFallback {
-  if (graph.tasks[taskId] === undefined) {
+  if (getOwnRecordValue(graph.tasks, taskId) === undefined) {
     return { kind: "none" };
   }
 
@@ -160,7 +162,7 @@ export function computeAllTaskContactFallbacks(
   const result: Record<EntityId, TaskContactFallback> = {};
   const taskIds = Object.keys(graph.tasks).sort(compareIds);
   for (const taskId of taskIds) {
-    result[taskId] = computeTaskContactFallback(graph, index, taskId);
+    setOwnRecordValue(result, taskId, computeTaskContactFallback(graph, index, taskId));
   }
   return result;
 }
@@ -182,7 +184,7 @@ export function getContactAggregatedTimeline(
   contactId: EntityId,
   mode: "all_linked" | "direct_only",
 ): Result<readonly AggregatedTimelineItem[], DomainError> {
-  const contact = graph.contacts[contactId];
+  const contact = getOwnRecordValue(graph.contacts, contactId);
   if (contact === undefined) {
     return err({
       code: "ENTITY_NOT_FOUND",
@@ -204,7 +206,7 @@ export function getContactAggregatedTimeline(
         continue;
       }
 
-      const linkedTask = graph.tasks[edge.entity_id];
+      const linkedTask = getOwnRecordValue(graph.tasks, edge.entity_id);
       if (linkedTask !== undefined) {
         sourcesByEntityId.set(edge.entity_id, {
           type: "task",
@@ -214,7 +216,7 @@ export function getContactAggregatedTimeline(
         continue;
       }
 
-      const linkedGate = graph.gates[edge.entity_id];
+      const linkedGate = getOwnRecordValue(graph.gates, edge.entity_id);
       if (linkedGate !== undefined) {
         sourcesByEntityId.set(edge.entity_id, {
           type: "gate",
@@ -224,7 +226,7 @@ export function getContactAggregatedTimeline(
         continue;
       }
 
-      const linkedBundle = graph.bundles[edge.entity_id];
+      const linkedBundle = getOwnRecordValue(graph.bundles, edge.entity_id);
       if (linkedBundle !== undefined) {
         sourcesByEntityId.set(edge.entity_id, {
           type: "bundle",
@@ -278,7 +280,7 @@ export function getTaskInheritedSpaceSpecs(
   graph: CasaOpsGraph,
   taskId: EntityId,
 ): Result<readonly InheritedSpaceSpec[], DomainError> {
-  const task = graph.tasks[taskId];
+  const task = getOwnRecordValue(graph.tasks, taskId);
   if (task === undefined) {
     return err({
       code: "ENTITY_NOT_FOUND",
@@ -294,7 +296,7 @@ export function getTaskInheritedSpaceSpecs(
   >();
 
   const recordSpace = (spaceId: EntityId, source: SpaceSpecSource): void => {
-    const space = graph.spaces[spaceId];
+    const space = getOwnRecordValue(graph.spaces, spaceId);
     if (space !== undefined && !resolvedSpaceById.has(spaceId)) {
       resolvedSpaceById.set(spaceId, { space, source });
     }
@@ -318,7 +320,7 @@ export function getTaskInheritedSpaceSpecs(
   let currentParentId = task.parent_id;
   while (currentParentId !== null && !visitedTasks.has(currentParentId)) {
     visitedTasks.add(currentParentId);
-    const parentTask = graph.tasks[currentParentId];
+    const parentTask = getOwnRecordValue(graph.tasks, currentParentId);
     if (parentTask === undefined) {
       break;
     }
@@ -330,7 +332,7 @@ export function getTaskInheritedSpaceSpecs(
   const fulfilledDeliverables = index.fulfillsDeliverables.get(taskId);
   if (fulfilledDeliverables !== undefined) {
     for (const deliverableId of fulfilledDeliverables) {
-      const deliverable = graph.deliverables[deliverableId];
+      const deliverable = getOwnRecordValue(graph.deliverables, deliverableId);
       if (deliverable === undefined || deliverable.status === "canceled") {
         continue;
       }
@@ -345,7 +347,7 @@ export function getTaskInheritedSpaceSpecs(
   const dependentIds = index.dependsOnDependents.get(taskId);
   if (dependentIds !== undefined) {
     for (const dependentId of dependentIds) {
-      const deliverable = graph.deliverables[dependentId];
+      const deliverable = getOwnRecordValue(graph.deliverables, dependentId);
       if (deliverable === undefined || deliverable.status === "canceled") {
         continue;
       }
@@ -360,7 +362,7 @@ export function getTaskInheritedSpaceSpecs(
       for (const bundleId of taskBundles) {
         const memberIds = index.bundleEntities.get(bundleId) ?? [];
         for (const memberId of memberIds) {
-          const deliverable = graph.deliverables[memberId];
+          const deliverable = getOwnRecordValue(graph.deliverables, memberId);
           if (deliverable === undefined || deliverable.status === "canceled") {
             continue;
           }
