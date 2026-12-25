@@ -67,7 +67,7 @@ Represents concrete work someone performs—either tied to a `Deliverable`, adva
   - `ball_in_court`: `me | external`
   - `waiting_on` *(optional)*: reference to a `Contact` entity when `ball_in_court = external`
   - `follow_up_date` *(optional)*: check-in / reminder date
-  - `unlock_date` *(optional)*: lightweight personal defer ("start not before") date for a single task without creating a full `Gate` (e.g., *"Call electrician back next Monday"*)
+- **Calendar blockers:** Any date-based delay or window is modeled via a `Gate` (`Task --DEPENDS_ON--> Gate`) to keep date locking in a single concept.
 
 ### 3.5 `Bundle` (Vendor / Work-Window Combo)
 Represents a cross-cutting grouping used to consolidate quotes, purchases, or disruptive work windows across rooms and tracks (e.g., `Glazing Combo`, `Ground Floor Rough-In Window`).
@@ -124,7 +124,7 @@ Blocking is **always computed**, never manually toggled:
 
 1. **Direct blocking:** A node (`Gate`, `Deliverable`, or `Task`) is directly blocked if:
    - Any target of its `DEPENDS_ON` edges is **not resolved**, OR
-   - (`Gate` or `Task`) It has an `unlock_date > today`.
+   - (`Gate` only) It has an `unlock_date > today`.
 2. **Inherited blocking:**
    - A `Task` inherits blocking from any blocked `Task` ancestor (`PARENT_OF`).
    - A `Task` with `FULFILLS` edge(s) inherits blocking if any fulfilled `Deliverable` is blocked.
