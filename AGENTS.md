@@ -107,3 +107,13 @@ Once application code is scaffolded, GitHub Actions workflows must enforce:
   - Run full verification and automatically deploy the static PWA to **GitHub Pages**.
 - **Branch protection invariant**:
   - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset so pull requests cannot merge without passing it.
+
+### Automated PR Review Subagent Gate
+Every Pull Request created in this repository must be audited by an independent reviewer subagent before the turn finishes:
+
+1. **Trigger**: Immediately after creating a Pull Request (via `gh pr create` or `gh api -X POST repos/.../pulls`)—or after pushing follow-up commits requested during review—spawn an isolated PR reviewer subagent (enforced both by this rule across all Antigravity surfaces and deterministically via `.agents/hooks.json` where lifecycle hooks run).
+2. **How to invoke**:
+   - Prefer the repository's custom subagent `.agents/agents/pr-reviewer.md` (`pr-reviewer`) via `invoke_subagent` when available.
+   - Otherwise, define one via `define_subagent` using a distinct runtime name (e.g., `casaops-pr-reviewer`, with `enable_write_tools: true` so it can run `gh` read/review commands, and a strict prompt prohibiting file edits, commits, pushes, or merges) and launch it via `invoke_subagent`.
+3. **Review protocol**: The subagent must follow `.agents/skills/pr-review/SKILL.md` to audit the diff against this `AGENTS.md` (privacy hygiene, English-only policy, `src/domain/` purity, strict typing, spec/TDD alignment, correctness/security, and Conventional Commits), post a single consolidated GitHub PR review (`event: "COMMENT"`) with inline diff comments for actionable findings, and return its verdict (`APPROVE_READY` or `CHANGES_REQUESTED`) plus the review URL.
+4. **Blocking behavior**: Any `Critical` or `High` finding results in `CHANGES_REQUESTED`, and every inline review thread posted on GitHub blocks merge under the `main` ruleset's `required_review_thread_resolution` check until resolved. Do not merge while blocking findings remain unresolved.
