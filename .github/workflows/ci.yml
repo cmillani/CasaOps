@@ -38,7 +38,5 @@ jobs:
       - name: Unit and component tests with coverage gates
         run: npm run test:coverage
 
-      - name: Production PWA build (GitHub Pages base path)
-        env:
-          VITE_BASE_PATH: /CasaOps/
+      - name: Production PWA build
         run: npm run build
