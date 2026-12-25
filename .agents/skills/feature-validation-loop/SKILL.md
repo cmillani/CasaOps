@@ -1,17 +1,19 @@
 ---
 name: feature-validation-loop
 description: >-
-  Runs an iterative multi-agent validation loop (5+ blind, isolated User agents,
-  1 Product Manager, 1 Designer, and 1 Engineer) to stress-test foundational
-  specs, major feature specs, and significant UI or workflow deliveries until
-  100% of User agents give a green light. Use this skill whenever validating
-  foundational docs (`docs/domain-model.md`, `docs/ux-views.md`), major specs
-  under `docs/specs/`, or significant UI/workflow deliverables before merging.
+  Runs an iterative multi-agent validation loop (3–6 blind, isolated User agents
+  sized to scope with contrasting archetypes, plus 1 fresh blind User on
+  re-test, paired with 1 Product Manager, 1 Designer, and 1 Engineer) to
+  stress-test foundational specs, major feature specs, and significant UI or
+  workflow deliveries until 100% of User agents give a green light. Use this
+  skill whenever validating foundational docs (`docs/domain-model.md`,
+  `docs/ux-views.md`), major specs under `docs/specs/`, or significant
+  UI/workflow deliverables before merging.
 ---
 
 # Feature Validation Loop (Users → PM → Designer + Engineer → Blind Re-Test)
 
-This skill defines CasaOps's mandatory multi-agent validation ritual for major deliveries. It ensures every non-trivial spec or user-facing feature is battle-tested against realistic household scenarios without biasing the simulated users, and iterates until **100% of User agents give a green light**.
+This skill defines CasaOps's mandatory multi-agent validation ritual for major deliveries. It ensures every non-trivial spec or user-facing feature is battle-tested against diverse, realistic household scenarios without biasing the simulated users—and without exploding agent count—iterating until **100% of active User agents give a green light**.
 
 ## When to Run (and When to Skip)
 
@@ -24,10 +26,12 @@ This skill defines CasaOps's mandatory multi-agent validation ritual for major d
 
 ## Roles & Strict Isolation Rules
 
-See [references/personas.md](./references/personas.md) for full reusable system-prompt templates and output formats for all 4 roles:
+See [references/personas.md](./references/personas.md) for full reusable system-prompt templates, the User Archetype Pool, and output formats for all 4 roles:
 
-1. **5+ Independent User Agents (`casaops_user`)**
-   - Each User receives **only** the artifact under test (spec, prototype, or running UI) and one distinct household scenario.
+1. **3–6 Independent User Agents (`casaops_user`)** *(hard floor: 3; Iteration 1 cap: 6)*
+   - Sized flexibly to the delivery's scope and risk surface (see Step 1)—never dropping to 1–2 and staying capped at 6 in Iteration 1 (at most 7 total with the single fresh blind User on Iteration 2+) so agent count never explodes.
+   - Each User combines **one unique User Archetype** (no duplicate archetype within a run) with **one artifact-specific scenario** covering a distinct coverage lens, maximizing variability without multiplying subagents.
+   - Each User receives **only** the artifact under test (spec, prototype, or running UI), their archetype brief, and their single scenario.
    - **Hard anti-bias rule:** Neither the PM, Designer, Engineer, nor coordinator may coach, hint, defend design decisions, or tell Users what changed between iterations.
 2. **1 Product Manager (`casaops_pm`)**
    - Reads raw, unfiltered User reports stored in private conversation scratch (never committed to Git).
@@ -42,14 +46,28 @@ See [references/personas.md](./references/personas.md) for full reusable system-
 
 ## Step-by-Step Procedure
 
-### Step 1 — Prepare Scenarios & Baseline Artifact
-1. Select **at least 5 distinct scenarios** covering orthogonal household dimensions (e.g., cross-room vendor combos, critical-path dependencies, external gates/calendar windows, recurring/backlog items, multi-person coordination/discovery, or phased approvals).
-2. If real user reference materials are used during the session, keep them strictly in private conversation scratch (`<artifact_dir>/scratch/`)—**never** inside the Git repository.
-3. Ensure the baseline artifact under test (spec markdown, HTML prototype, or running app build) is readable by the User agents.
+### Step 1 — Size the Cohort & Prepare Scenarios
+1. **Choose cohort size `N` deliberately (never default blindly to one fixed number):**
+   - **Hard floor:** **3 Users** (never fewer, to avoid single-perspective blindness).
+   - **Iteration 1 cap:** **6 Users** (so even with 1 fresh blind User on re-test, total User agents stay ≤ 7 and never explode).
+   - **Sizing guide:**
+     - **3–4 Users** — Focused delivery (single view, filter, or localized workflow/rule).
+     - **4–5 Users** — Standard feature (multiple states, derived rules, and UI interactions).
+     - **5–6 Users** — Foundational spec or cross-cutting/high-risk delivery (domain model, import/export/sync, multi-view redesign).
+2. **Maximize variability within `N` by pairing `Archetype × Coverage Lens` (1-to-1, not multiplicative):**
+   - Pick `N` **distinct User Archetypes** from [references/personas.md](./references/personas.md) (never repeat an archetype in the same run).
+   - Tailor `N` **artifact-specific scenarios** (avoid reusing the same boilerplate scenarios across features) so the cohort covers at least:
+     1. **Realistic happy path**
+     2. **Ambiguity / edge case**
+     3. **Change of plan / error / recovery**
+     - For `N ≥ 4`, assign remaining Users to artifact-relevant lenses such as **first-time / empty state**, **high-volume / dense backlog**, **cross-branch dependencies / external gates**, or **interrupted / handoff context**.
+   - Record the short `N`-row **Sizing & Coverage Plan** (`User | Archetype | Coverage Lens | Scenario`) in `<artifact_dir>/scratch/iteration-1-plan.md` before spawning agents so every User earns its slot.
+3. If real user reference materials are used during the session, keep them strictly in private conversation scratch (`<artifact_dir>/scratch/`)—**never** inside the Git repository.
+4. Ensure the baseline artifact under test (spec markdown, HTML prototype, or running app build) is readable by the User agents.
 
 ### Step 2 — Iteration 1: Blind User Stress-Test
-1. Define and invoke all 5+ `casaops_user` subagents **in parallel** (`Workspace: "inherit"`).
-2. Give each User only the artifact path/target and their single scenario—zero leading questions or hints.
+1. Define and invoke all `N` `casaops_user` subagents **in parallel** (`Workspace: "inherit"`).
+2. Give each User only the artifact path/target, their assigned archetype, and their single scenario—zero leading questions or hints.
 3. Wait for all User agents to finish, then save their raw reports to `<artifact_dir>/scratch/iteration-1-user-reports.md`.
 
 ### Step 3 — PM Triage & Designer + Engineer Alignment
@@ -59,14 +77,18 @@ See [references/personas.md](./references/personas.md) for full reusable system-
    - **For UI implementation deliveries:** Designer also visually inspects the HTML prototype or live running app (via screenshots / `browser` subagent) to verify visual polish, layout, states, and affordances before approving the candidate.
 3. Save the aligned candidate revision to `<artifact_dir>/scratch/candidate-v2.*` (or update the working branch for live UI re-testing).
 
-### Step 4 — Iteration N+1: Blind Re-Test Until 100% Green Light
-1. Send a strictly neutral re-test prompt (`send_message`) to the User agents pointing **only** at the updated candidate—**never** revealing what changed or why.
-2. Collect verdicts from every User agent:
+### Step 4 — Iteration N+1: Blind Re-Test + Cold-Eyes Check Until 100% Green Light
+1. Send a strictly neutral re-test prompt (`send_message`) to all non-green-light Users (or all Iteration 1 Users if the revision is cross-cutting) pointing **only** at the updated candidate—**never** revealing what changed or why.
+2. **Fresh Blind User (Cold-Eyes Check, bounded to 1 per run):**
+   - On the primary re-test pass after substantive fixes (typically Iteration 2), spawn **1 fresh blind `casaops_user`** who has **never seen Iteration 1**, using an unused archetype from [references/personas.md](./references/personas.md) and a fresh scenario exercising the revised areas.
+   - This catches confirmation bias (returning Users rubber-stamping v2 because their own v1 complaint was fixed) and newly introduced friction.
+   - **Anti-explosion guard:** Spawn **at most 1 fresh blind User per validation run**—do not keep adding new fresh Users on subsequent surgical follow-up passes (Iteration 3+).
+3. Collect verdicts from every active User agent (returning re-test Users + the fresh blind User):
    - **Green Light criterion:** Zero High-severity blockers remain AND the User explicitly confirms the artifact is clean and ready for their scenario.
-   - If **all Users give Green Light** (and no new subtle domain/UX bugs were spotted), proceed to Step 5.
+   - If **all active Users give Green Light** (and no new subtle domain/UX bugs were spotted), proceed to Step 5.
    - If **any Users do not give Green Light** (or spot new edge-case bugs), route the new blind findings back to **PM → Designer + Engineer**, apply surgical refinements, and re-run a blind re-test on at least all non-green-light Users (or all Users if the change is cross-cutting). Repeat until **100% Green Light** is achieved.
 
 ### Step 5 — Privacy Verification & Commit
 1. Apply the final aligned, 100% English, 100% anonymized revision to the repository (never committing `<artifact_dir>/scratch/`).
 2. Run a privacy check across modified repository files to confirm zero real personal data (names, addresses, dates, brands, ISPs, vendor contacts, budgets, or private URLs) leaked into Git.
-3. Commit on a short-lived branch using Conventional Commits, push, and include a concise English summary of the validation iterations and key improvements in the Pull Request.
+3. Commit on a short-lived branch using Conventional Commits, push, and include a concise English summary of the validation cohort, iterations, and key improvements in the Pull Request.

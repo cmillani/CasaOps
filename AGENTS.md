@@ -61,7 +61,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 
 ### Multi-Agent Feature Validation Loop
 - Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
-- The loop pairs **5+ independent, blind User agents** (zero coaching or bias) with **1 PM**, **1 Designer** (covering UX flows and visual/interactive validation on UI deliveries), and **1 Engineer**, iterating until **100% of User agents give a green light**.
+- The loop pairs **3–6 independent, blind User agents** (hard floor of **3**, Iteration 1 cap of **6**, sized to scope with distinct user archetypes and coverage lenses, plus **at most 1 fresh blind User** on re-test for cold-eyes validation—zero coaching or bias) with **1 PM**, **1 Designer** (covering UX flows and visual/interactive validation on UI deliveries), and **1 Engineer**, iterating until **100% of active User agents give a green light**.
 - Small bug fixes (`fix:`), internal refactors (`refactor:`) with no user-facing change, and minor maintenance (`chore:`) are exempt.
 
 ### Test-Driven Development (TDD)
