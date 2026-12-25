@@ -360,9 +360,17 @@ export function simulateCancellationImpact(
   const deferredDirectDependentIds: EntityId[] = [];
 
   for (const dependentId of directDependentIds) {
+    if (dependentId === entityId) {
+      continue;
+    }
     const beforeDep = getBlockableDerived(before, dependentId);
     const afterDep = getBlockableDerived(after, dependentId);
-    if (beforeDep === undefined || afterDep === undefined || beforeDep.is_resolved) {
+    if (
+      beforeDep === undefined ||
+      afterDep === undefined ||
+      beforeDep.is_resolved ||
+      afterDep.is_resolved
+    ) {
       continue;
     }
     if (beforeDep.is_effectively_deferred) {
@@ -394,7 +402,11 @@ export function simulateCancellationImpact(
         doneSiblingCount = afterParent.done_child_count;
         canceledSiblingCount = afterParent.canceled_child_count;
         if (afterParent.unresolved_child_count === 0) {
-          parentTaskOutcome = doneSiblingCount > 0 ? "ready_to_complete" : "returned_to_leaf";
+          if (afterParent.is_ready_to_complete) {
+            parentTaskOutcome = "ready_to_complete";
+          } else if (doneSiblingCount === 0 && !afterParent.is_effectively_deferred) {
+            parentTaskOutcome = "returned_to_leaf";
+          }
         }
       }
     }

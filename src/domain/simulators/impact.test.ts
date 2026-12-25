@@ -721,5 +721,89 @@ describe("simulateCancellationImpact", () => {
         expect(result.value.canceled_sibling_count).toBe(1);
       }
     });
+
+    it("returns none for a blocked parent task when canceling its last unresolved child even with done siblings", () => {
+      const graph = buildTestGraph({
+        gates: [makeGate("G_BLOCKER", { status: "locked" })],
+        tasks: [
+          makeTask("T_BLOCKED_PARENT", { status: "in_progress" }),
+          makeTask("T_DONE_SIB", { status: "done", parent_id: "T_BLOCKED_PARENT" }),
+          makeTask("T_LAST_OPEN", { status: "todo", parent_id: "T_BLOCKED_PARENT" }),
+        ],
+        edges: {
+          depends_on: [{ from_id: "T_BLOCKED_PARENT", to_id: "G_BLOCKER" }],
+        },
+      });
+
+      const result = simulateCancellationImpact(graph, "T_LAST_OPEN", DEFAULT_TODAY);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.parent_task_outcome).toBe("none");
+        expect(result.value.parent_task_id).toBe("T_BLOCKED_PARENT");
+        expect(result.value.done_sibling_count).toBe(1);
+        expect(result.value.canceled_sibling_count).toBe(1);
+      }
+    });
+
+    it("returns none for an effectively deferred parent task with done siblings", () => {
+      const graph = buildTestGraph({
+        deliverables: [makeDeliverable("D_DEF", { status: "deferred" })],
+        tasks: [
+          makeTask("T_DEF_PARENT", { status: "todo" }),
+          makeTask("T_DONE_SIB", { status: "done", parent_id: "T_DEF_PARENT" }),
+          makeTask("T_LAST_OPEN", { status: "todo", parent_id: "T_DEF_PARENT" }),
+        ],
+        edges: {
+          fulfills: [{ task_id: "T_DEF_PARENT", deliverable_id: "D_DEF" }],
+        },
+      });
+
+      const result = simulateCancellationImpact(graph, "T_LAST_OPEN", DEFAULT_TODAY);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.parent_task_outcome).toBe("none");
+        expect(result.value.parent_task_id).toBe("T_DEF_PARENT");
+        expect(result.value.done_sibling_count).toBe(1);
+        expect(result.value.canceled_sibling_count).toBe(1);
+      }
+    });
+
+    it("returns none for an effectively deferred parent task with zero done siblings", () => {
+      const graph = buildTestGraph({
+        tasks: [
+          makeTask("T_DEF_PARENT", { status: "deferred" }),
+          makeTask("T_LAST_OPEN", { status: "todo", parent_id: "T_DEF_PARENT" }),
+        ],
+      });
+
+      const result = simulateCancellationImpact(graph, "T_LAST_OPEN", DEFAULT_TODAY);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.parent_task_outcome).toBe("none");
+        expect(result.value.parent_task_id).toBe("T_DEF_PARENT");
+        expect(result.value.done_sibling_count).toBe(0);
+        expect(result.value.canceled_sibling_count).toBe(1);
+      }
+    });
+
+    it("ignores malformed self-loop DEPENDS_ON edges on the canceled entity", () => {
+      const graph = buildTestGraph({
+        tasks: [makeTask("T_SELF", { status: "todo" }), makeTask("T_OTHER", { status: "todo" })],
+        edges: {
+          depends_on: [
+            { from_id: "T_SELF", to_id: "T_SELF" },
+            { from_id: "T_OTHER", to_id: "T_SELF" },
+          ],
+        },
+      });
+
+      const result = simulateCancellationImpact(graph, "T_SELF", DEFAULT_TODAY);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.direct_dependents_becoming_unblocked_ids).toEqual(["T_OTHER"]);
+        expect(result.value.direct_dependents_remaining_blocked_ids).toEqual([]);
+        expect(result.value.deferred_direct_dependent_ids).toEqual([]);
+      }
+    });
   });
 });
