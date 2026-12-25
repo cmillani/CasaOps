@@ -1,7 +1,7 @@
 # CasaOps — Interactive Dependency Graph Visualizer Specification (`src/ui/graph/`)
 
 - **Originating Issue:** `#12` (`feat(ui): build interactive dependency graph visualizer`)
-- **Foundational & Companion Specs:** [`docs/domain-model.md`](../domain-model.md), [`docs/ux-views.md`](../ux-views.md) (§2, §3, §5.2, §7, §9 Walkthrough C, §10.1), [`docs/specs/domain-engine.md`](./domain-engine.md) (§4, §5.1–§5.6, `getNodeLineage`, `blast_radius`, `root_blockers`), [`docs/specs/operational-queues-ui.md`](./operational-queues-ui.md) (§2, §5, §6, §7.3, §8.1, §9)
+- **Foundational & Companion Specs:** [`docs/domain-model.md`](../domain-model.md), [`docs/ux-views.md`](../ux-views.md) (§2, §3, §5.2, §7, §9 Walkthrough C, §10.1), [`docs/specs/domain-engine.md`](./domain-engine.md) (§4, §5.1–§5.6, `getNodeLineage`, `blast_radius`, `root_blockers`), [`docs/specs/operational-queues-ui.md`](./operational-queues-ui.md) (§2, §5, §6, §7.3, §8.1, §9), [`docs/specs/entity-explorer-ui.md`](./entity-explorer-ui.md) (§2.1, §5, §7.2)
 - **Target Module Boundary:** `src/ui/graph/` (pure graph projection, Focus Mode subgraph & bottleneck derivation, deterministic `@dagrejs/dagre` layout engine, `@xyflow/react` interactive Map Canvas, 3-band Mobile Chain / Lineage Navigator, Scope/Display Filter controls, and lazy-loaded `GraphViewSlot` integration) plus minimal hash-router query support in `src/ui/routing/hashRouter.ts` and `"View in Graph"` wiring in `EntityInspectionDrawer`.
 
 > **Privacy note:** All examples, sample household fixtures, room names, tasks, gates, bundles, contacts, and dates in this specification are strictly synthetic and anonymized. Real household data stays exclusively in local browser storage (or private user-controlled JSON backups outside Git).
@@ -19,7 +19,7 @@ The `Graph` view makes dependency chains, root blockers, high-leverage bottlenec
 ### In Scope (`#12`)
 1. **Hash Routing & Seamless `GraphViewSlot` Integration:**
    - Registers the lazy-loaded `GraphView` into `#10`'s `GraphViewSlot` (`#/graph`) and wires `onViewInGraph(entityId)` in `EntityInspectionDrawer` (and `#11` `Explore` cards) for all 6 entities (`Gate`, `Deliverable`, `Task`, `Space`, `Bundle`, `Contact`).
-   - Extends `#10`'s lightweight hash router (`src/ui/routing/hashRouter.ts`) with optional `?focus=<entityId>` and `?mode=canvas|lineage` query parameters (accepting `map`/`chain` aliases and normalizing cleanly) alongside `?inspect=<entityId>` so Focus Mode and Entity Inspection Drawer stay decoupled and deep-linkable.
+   - Extends `#10`/`#11`'s lightweight hash router (`src/ui/routing/hashRouter.ts`) with optional `?focus=<entityId>` and `?mode=canvas|lineage` query parameters (accepting `map`/`chain` aliases and normalizing cleanly) alongside `?inspect=<entityId>` so Focus Mode and Entity Inspection Drawer stay decoupled and deep-linkable.
 2. **Pure Graph Projection, Scope Filtering & Cross-Room Boundary Preservation (`src/ui/graph/projection.ts`):**
    - Projects strictly blockable entities (`Gate`, `Deliverable`, `Task`) and all 4 precedence/structural domain edge types (`DEPENDS_ON`, `FULFILLS`, `ADVANCES`, `PARENT_OF`) strictly oriented in $G_{\text{prec}}$ precedence direction (**`Prerequisite → Dependent`**).
    - Evaluates Scope filters (`Space` with spatial subtree expansion, `Bundle` with full `Space`-parity ancestor/`ADVANCES` matching, `Gate`, `Contact`) and Display toggles (`Active Only` default, reversible `Show Paused`, `Show Resolved`, and `Show Standalone`) while **preserving 1-hop cross-room boundary nodes** (muted, tagged with their room and `+K upstream outside filter` when deeper blockers lie outside) and **always keeping active-conflict paused blockers visible**.
@@ -33,9 +33,9 @@ The `Graph` view makes dependency chains, root blockers, high-leverage bottlenec
 5. **Mobile-First 3-Band `Chain` Navigator (`LineageView`) & Mobile `Map` Parity:**
    - 1-row sticky bar (`← Back`, `Focus…`, `Map`, `⋯` Display sheet holding `Show Resolved` and `Show Paused`), plus a compact expandable `Blocked by N` upstream strip so the **Focused Card and `Details & Links` CTA always stay visible above the fold on 360px screens**.
    - **Focus… Bottom Sheet** includes instant search, **Top Bottlenecks**, and combined **`Space` + `Bundle`** filtering; **Mobile `Map`** auto-fits the active chain when opened focused, keeps a persistent **`← Chain`** exit button and full `Filters (N)` / `Bottlenecks` / `Display & Legend` sheets clear of the bottom preview bar.
-6. **Completion Pinning & External-Deletion Recovery:**
+6. **Completion Pinning & Deletion Recovery:**
    - Ephemeral `pinnedCompletedId` pins a newly completed/unlocked/canceled focused node in place when `Show Resolved` is off (zero relayout jump, `Completed — pinned` badge, `#10` Refinement Bar 1-tap `[Undo]` + `Show resolved` link) until focus changes, `Show Resolved` turns on, or the item is deleted.
-   - External deletions close stale Drawers, pop Mobile `Chain` back-history cleanly to the topmost surviving item (else `#1` Top Bottleneck or empty state), prune deleted Scope filters, and toast the exact removed item/filter names.
+   - Local deletions (`#11` `DeleteEntityDialog`, including post-delete `[Undo]` restore) and external deletions (multi-tab sync / import) cleanly prune stale Drawers, Mobile `Chain` back-history, and deleted Scope filters—showing named external-deletion toasts without duplicating `#11`'s local `[Undo]` bar.
 
 ### Out of Scope (`#12`) & Clean Boundaries
 - **No direct canvas edge editing or drag-to-connect:** Creating/removing `DEPENDS_ON`, `FULFILLS`, `ADVANCES`, or `PARENT_OF` links stays strictly inside intent-labeled pickers in Entity Detail / Quick Capture / Guided Discovery Expansion (`#10`, `#11`, `#13`, per `docs/ux-views.md` §3.2).
@@ -47,7 +47,7 @@ The `Graph` view makes dependency chains, root blockers, high-leverage bottlenec
 1. **Zero Domain Logic Duplication:** Blocking state (`is_blocked`, `blocking_reasons`, `root_blockers`, `is_date_only_wait`), `effective_priority`, `blast_radius` (`total`, `downstream_ids`, `immediately_unblocks_ids`, `partially_unblocks_ids`), `task_contact_fallbacks`, `is_effectively_deferred`, `is_resolved`, and `getNodeLineage` **must** be consumed verbatim from `src/domain/`. `src/ui/graph/` computes only visual projection, filter visibility, focus highlight sets, and `(x, y)` coordinates.
 2. **Strict `src/domain/` Purity:** `@xyflow/react` and `@dagrejs/dagre` live exclusively under `src/ui/graph/` (never imported by `src/domain/` or `src/storage/`).
 3. **Code-Split & 100% Offline-First:** The `@xyflow/react` + `@dagrejs/dagre` canvas chunk is dynamically imported via `React.lazy` so initial `Focus` boot stays lean, while Vite PWA precaching guarantees full offline availability once installed.
-4. **Plain-English Vocabulary Consistent with `#10` & `docs/ux-views.md`:** Never expose raw graph jargon (`G_prec`, `DAG`, `DEPENDS_ON`, `FULFILLS`, `ADVANCES`, `PARENT_OF`, `blast_radius`, `Room-agnostic`) in primary UI copy. Retain shared CasaOps vocabulary (`Gate`, `Deliverable`, `Task`, `Space`, `Bundle`, `Contact`, `Pushes Gate`, `P1 · raised`, `Passive Watch`) paired with plain-English tooltips, and use `Map` / `Chain`, `Paused · Blocking work`, `Waiting on <Contact>`, `Wait date`, and `Any room`. Every visual state pairs color with distinct stroke patterns, icons, and text labels meeting WCAG AA (`>= 4.5:1`) in both light and dark modes.
+4. **Plain-English Vocabulary Consistent with `#10`, `#11` & `docs/ux-views.md`:** Never expose raw graph jargon (`G_prec`, `DAG`, `DEPENDS_ON`, `FULFILLS`, `ADVANCES`, `PARENT_OF`, `blast_radius`, `Room-agnostic`) in primary UI copy. Retain shared CasaOps vocabulary (`Gate`, `Deliverable`, `Task`, `Space`, `Bundle`, `Contact`, `Pushes Gate`, `P1 · raised`, `Passive Watch`) paired with plain-English tooltips, and use `Map` / `Chain`, `Paused · Blocking work`, `Waiting on <Contact>`, `Wait date`, and `Any room`. Every visual state pairs color with distinct stroke patterns, icons, and text labels meeting WCAG AA (`>= 4.5:1`) in both light and dark modes.
 5. **Deterministic Testability:** Pure projection, filtering, focus traversal, bottleneck ranking, and dagre layout modules run synchronously in Vitest with zero DOM dependency; React Flow canvas components use a minimal `ResizeObserver`/`DOMMatrixReadOnly` test stub so full RTL interaction tests remain fast and flake-free.
 
 ---
@@ -56,17 +56,18 @@ The `Graph` view makes dependency chains, root blockers, high-leverage bottlenec
 
 ### 2.1 Hash Router Extension (`src/ui/routing/hashRouter.ts`)
 
-Extends `#10`'s `AppRoute` cleanly without breaking any existing `#/focus/*` or `#/explore` URLs:
+Extends `#10`/`#11`'s `AppRoute` cleanly without breaking any existing `#/focus/*` or `#/explore/*` URLs:
 
 ```ts
 export type GraphViewMode = "canvas" | "lineage";
 
 export interface AppRoute {
-  readonly pillar: PrimaryPillar;           // "focus" | "explore" | "graph"
-  readonly focusSegment: FocusSegment;      // active when pillar === "focus"
-  readonly inspectId: EntityId | null;      // ?inspect=<entityId> (EntityInspectionDrawer)
-  readonly graphFocusId: EntityId | null;   // ?focus=<entityId> (active when pillar === "graph")
-  readonly graphMode: GraphViewMode | null; // ?mode=canvas|lineage (null => responsive default)
+  readonly pillar: PrimaryPillar;                  // "focus" | "explore" | "graph"
+  readonly focusSegment: FocusSegment;             // active when pillar === "focus"
+  readonly explorePerspective: ExplorePerspective; // active when pillar === "explore" (#11)
+  readonly inspectId: EntityId | null;             // ?inspect=<entityId> (EntityInspectionDrawer)
+  readonly graphFocusId: EntityId | null;          // ?focus=<entityId> (active when pillar === "graph")
+  readonly graphMode: GraphViewMode | null;        // ?mode=canvas|lineage (null => responsive default)
 }
 ```
 
@@ -83,14 +84,15 @@ export interface AppRoute {
     - Clicking a node in Single-Node Focus (or with no focus active) sets `graphFocusId = node.id` and opens `inspectId = node.id` in the side drawer.
     - Clicking a member node **while in Group Focus Mode** (`Space` / `Bundle` / `Contact`) updates **only `inspectId`** so the user can inspect members in the side drawer without losing Group Focus! (A **`Focus only this item`** button inside the Drawer / Preview Bar switches to Single-Node Focus when desired.)
     - Following entity links *inside* `EntityInspectionDrawer` updates only `inspectId`, leaving `graphFocusId` and canvas pan/zoom untouched unless the user clicks **`View in Graph`**.
+    - Closing `EntityInspectionDrawer` (`×` or `Escape`) honors `#11` §2.1 & §5.1 (confirming if any free-text draft has unsaved changes, clearing the drawer back-stack, and stripping `?inspect=` via `history.replaceState`).
 
 ### 2.2 `EntityInspectionDrawer` Handoff (`onViewInGraph`)
 
-- `#10` §8.1 prepared the `onViewInGraph(entityId: EntityId)` hook inside `EntityInspectionDrawer`.
+- `#10` §8.1 prepared—and `#11` §1 preserves—the `onViewInGraph(entityId: EntityId)` hook inside the unified `EntityInspectionDrawer`.
 - Once `#12` mounts `GraphViewSlot`, `EntityInspectionDrawer` enables **`View in Graph`** (labeled **`Focus only this item`** when the drawer is already open alongside `#/graph` in a different focus or Group Focus) for all 6 entities:
   - `Gate`, `Deliverable`, `Task` → navigates to `#/graph?focus=<entityId>` (Single-Node Focus on Desktop `Map`; centered 3-Band `Chain` on Mobile) and closes the mobile full-screen drawer so the graph is immediately visible (keeping Desktop's side drawer open).
   - `Space`, `Bundle`, `Contact` → navigates to `#/graph?focus=<entityId>` (Group Focus on Desktop `Map`; Group Chain Summary on Mobile) and closes the mobile full-screen drawer.
-- Because `#10`'s Drawer provides inspection and operational actions (with full link editing landing in `#11`/`#13`), Focus Context Bars and Mobile Preview Bars label the drawer trigger **`Details & Links`** so users immediately understand where to inspect details, take actions, or view/manage relationships.
+- Focus Context Bars and Mobile Preview Bars label the drawer trigger **`Details & Links`** so users immediately understand where to inspect details, take operational actions, or edit relationships (`#11` §5.2's unified intent-labeled relationship editors).
 
 ---
 
@@ -346,7 +348,7 @@ export interface GraphLayoutResult {
 - **Click a node (no Group Focus active):** Sets `graphFocusId = node.id` AND opens `EntityInspectionDrawer` (`inspectId = node.id`) without resetting pan/zoom (smoothly nudging only if mostly off-screen).
 - **Click a member node (Group Focus active):** Opens `EntityInspectionDrawer` (`inspectId = node.id`) **without exiting Group Focus** so the user can inspect multiple items inside a `Space` or `Bundle` effortlessly. Clicking a *dimmed non-member* node switches Focus Mode to that node and opens its Drawer.
 - **Double-click a node:** Focuses the node (exiting Group Focus if needed) and smoothly fits the viewport onto its focused subgraph (`fitView`, `duration: 250`, `padding: 0.2`).
-- **Click empty canvas background:** Exits Focus Mode (`graphFocusId = null`) AND closes a single-step canvas-opened side Drawer (keeping the Drawer open only if the user manually navigated deeper in its internal back-stack, where `×` or `Escape` always closes it cleanly).
+- **Click empty canvas background:** Exits Focus Mode (`graphFocusId = null`) AND closes a single-step canvas-opened side Drawer **only when no free-text editor inside `EntityInspectionDrawer` has unsaved dirty changes** (otherwise leaves the Drawer open or triggers `#11` §5.1's unsaved-changes confirmation so accidental canvas clicks never drop text drafts; also keeps the Drawer open if the user navigated deeper in its internal back-stack, where `×` or `Escape` closes cleanly).
 - **Keyboard Navigation (inactive inside inputs/modals):**
   - `Tab` / `Shift+Tab`: cycles toolbar controls and visible nodes.
   - `ArrowRight`: moves focus to the first downstream dependent along outgoing plotted edges (`source → target`).
@@ -438,13 +440,14 @@ When a mobile user taps **`Map`** (`?mode=canvas`):
      1. Sets `pinnedCompletedId = nodeId` so `projectGraphCanvas` force-includes the node in place (zero connected-DAG relayout jump!) and Mobile `Chain` keeps it centered without losing the user's trace.
      2. Displays a **`Completed — pinned`** pill in the Focus Context Bar / Center Card alongside `#10`'s `RefinementBar` **`[Undo]`** button and a 1-tap **`Show resolved`** link (plus **`← Back to <Prev>`** in Mobile `Chain`).
      3. Automatically clears `pinnedCompletedId` when the user focuses a different node, exits Focus Mode, toggles `Show Resolved` ON, or deletes the node.
-2. **External Deletion / Multi-Tab Sync / JSON Import Recovery:**
+2. **Local (`#11` `DeleteEntityDialog`) & External Deletion / Multi-Tab Sync / JSON Import Recovery:**
    - `GraphView` caches a lightweight `lastKnownTitlesRef: Map<EntityId, string>` across renders so recovery notices name exact removed items.
-   - Whenever `graph` updates and previously referenced IDs disappear:
-     1. **Scope Filters:** `pruneGraphFilters` removes deleted `spaceIds`/`bundleIds`/`gateIds`/`contactIds` and toasts removed filter names (e.g., *"Removed deleted filter: `Bath 1`"*).
-     2. **Entity Inspection Drawer:** Removes deleted IDs from the drawer back-stack, popping to the topmost surviving ID or closing the Drawer cleanly if none remain (matching `#10` §2.2).
-     3. **Mobile `Chain` Back-Stack:** Removes deleted IDs from the internal back-history stack; if `graphFocusId` was deleted, pops to the topmost surviving entry in history (falling back to `#1` Top Bottleneck or empty state if history is empty) via `replaceState` **and** shows the specific calm toast: **`“<Title>” was deleted — view updated`**.
-     4. **Desktop `Map` Focus:** If `graphFocusId` was deleted, clears `?focus=` via `replaceState` and shows the same specific calm toast: **`“<Title>” was deleted — view updated`**.
+   - Whenever `graph` updates and previously referenced IDs disappear (whether via `#11`'s local `DeleteEntityDialog` or an external multi-tab sync / JSON import):
+     1. **Scope Filters:** `pruneGraphFilters` removes deleted `spaceIds`/`bundleIds`/`gateIds`/`contactIds` (and for external deletions, toasts removed filter names, e.g., *"Removed deleted filter: `Bath 1`"*).
+     2. **Entity Inspection Drawer:** Removes deleted IDs from the drawer back-stack, popping to the topmost surviving ID or closing the Drawer cleanly if none remain (matching `#10` §2.2 & `#11` §7.2).
+     3. **Mobile `Chain` Back-Stack:** Removes deleted IDs from the internal back-history stack; if `graphFocusId` was deleted, pops to the topmost surviving entry in history (falling back to `#1` Top Bottleneck or empty state if history is empty) via `replaceState`.
+     4. **Desktop `Map` Focus:** If `graphFocusId` was deleted, clears `?focus=` via `replaceState`.
+     5. **Non-Duplicate Recovery Notice & Post-Delete `[Undo]`:** For **external** deletions (multi-tab sync / import), shows the specific calm toast **`“<Title>” was deleted — view updated`** on both Desktop `Map` and Mobile `Chain`. For **local** deletions triggered from `#11`'s `DeleteEntityDialog`, defers to `#11`'s `"Deleted <Title> · [Undo]"` Refinement Bar (avoiding duplicate toasts), and if the user clicks **`[Undo]`**, `GraphView` reactively restores the node (matching `#11` §7.2's post-delete drawer reopen).
 3. **Additional Edge Cases:**
    - **Empty household (`0` blockable nodes):** Calm empty state (`"No items to map yet"` + **`+ Capture First Item`** + **`Back to Focus`**); skips loading React Flow.
    - **Items exist, `0` edges:** Desktop auto-enables `showStandalone` shelf with tip (*"No dependency links yet — open any item's Details & Links to connect blockers"*); adding the first link triggers the calm **`M unlinked items hidden · Show standalone`** toast.
