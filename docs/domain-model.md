@@ -12,9 +12,9 @@ Implementation-level details for individual capabilities—such as offline image
 
 ## 2. Core Mental Model: A Typed Property Graph
 
-Home renovation and operations span orthogonal dimensions (**where** something goes, **what** physical outcome is desired, **what actions** must happen, **which external blockers** gate progress, and **which vendor/work-window combos** group items across rooms).
+Home renovation and operations span orthogonal dimensions (**where** something goes, **what** physical outcome is desired, **what actions** must happen, **which external blockers** gate progress, **which vendor/work-window combos** group items across rooms, and **who** you are coordinating with).
 
-Forcing all of these into a single hierarchy breaks blocking propagation and cross-room views. Instead, CasaOps models the household as a **typed graph** with **5 first-class entities** and **6 explicit edge types**.
+Forcing all of these into a single hierarchy breaks blocking propagation and cross-room views. Instead, CasaOps models the household as a **typed graph** with **6 first-class entities** and **explicit typed edges**.
 
 ---
 
@@ -33,9 +33,9 @@ Represents a macro blocker or event whose final resolution is external or calend
 - **Key fields:**
   - `title`, `description`
   - `status`: `locked | unlocked`
-  - `unlock_date` *(optional)*: calendar date before which the gate remains locked
+  - `unlock_date` *(optional)*: calendar date before which the gate remains locked (e.g., a `Delivery / Purchase Window` locked until returning from a trip, or a `Warranty Expiration` date before modifying an installation—blocking multiple downstream items at once)
   - `ball_in_court`: `me | external`
-  - `waiting_on` *(optional)*: external party name/role
+  - `waiting_on` *(optional)*: reference to a `Contact` entity when `ball_in_court = external`
   - `follow_up_date` *(optional)*: next check-in / reminder target date
   - `priority` *(optional)*: `P0 | P1 | P2 | P3`
 - **Rich context:** Supports a chronological timeline of comments, status updates, and photo attachments (see Section 7).
@@ -47,8 +47,8 @@ Represents a concrete physical item or capability tracked in the house (e.g., `B
   - `title`, `description`
   - `status`: `planned | in_progress | done | canceled`
   - `priority`: `P0 | P1 | P2 | P3`
-  - `unlock_date` *(optional)*
 - **Role in the graph:** Separates *"what should exist in a room"* from *"the actions required to get there"*. Multiple deliverables in the same room (e.g., shower enclosure + mirror) are tracked independently while sharing upstream tasks or vendor bundles.
+- **Calendar blockers:** When a `Deliverable` cannot start until a specific date or window, model that blocker as a named `Gate` with `unlock_date` and connect `Deliverable --DEPENDS_ON--> Gate` so the reason for waiting is explicit and reusable.
 
 ### 3.4 `Task` (Executable Action)
 Represents concrete work someone performs—either tied to a `Deliverable`, advancing a `Gate`, standalone in a `Space` (e.g., routine maintenance like `Mow Lawn` without requiring an artificial `Deliverable`), or room-agnostic across multiple rooms (e.g., `Request Glazing Quotes`).
@@ -65,14 +65,21 @@ Represents concrete work someone performs—either tied to a `Deliverable`, adva
   - `status`: `todo | in_progress | done | canceled`
   - `priority`: `P0 | P1 | P2 | P3`
   - `ball_in_court`: `me | external`
-  - `waiting_on` *(optional)*: external party when `ball_in_court = external`
+  - `waiting_on` *(optional)*: reference to a `Contact` entity when `ball_in_court = external`
   - `follow_up_date` *(optional)*: check-in / reminder date
-  - `unlock_date` *(optional)*
+  - `unlock_date` *(optional)*: lightweight personal defer ("start not before") date for a single task without creating a full `Gate` (e.g., *"Call electrician back next Monday"*)
 
 ### 3.5 `Bundle` (Vendor / Work-Window Combo)
 Represents a cross-cutting grouping used to consolidate quotes, purchases, or disruptive work windows across rooms and tracks (e.g., `Glazing Combo`, `Ground Floor Rough-In Window`).
 
-- **Key fields:** `title`, `description`, `kind` (e.g., `vendor_quote | work_window | purchase_batch`), `notes`, optional quote/execution metadata.
+- **Key fields:** `title`, `description`, `kind` (e.g., `vendor_quote | work_window | purchase_batch`), `notes`, optional quote/execution metadata, and optional linked `Contact`(s) (candidate or selected vendors).
+- **Never propagates blocking.**
+
+### 3.6 `Contact` (External Party / Vendor / Provider)
+Represents a person, contractor, vendor, or service provider you coordinate with (e.g., `Architect Studio A`, `Glazier A`, `Electrician B`, `Utility Provider`).
+
+- **Key fields:** `name`, `role` / `trade` *(optional)*, contact details (`phone`, `email`, `notes` — stored strictly in local/private storage, never in Git).
+- **Rich context:** Maintains its own chronological conversation/activity timeline (notes, quotes, attachments), and lets you inspect every `Gate`, `Task`, and `Bundle` associated with that contact in one place.
 - **Never propagates blocking.**
 
 ---
@@ -87,6 +94,8 @@ Represents a cross-cutting grouping used to consolidate quotes, purchases, or di
 | `ADVANCES` | `Task → Gate` | N:N (typically N:1) | Task pushes an external `Gate` toward unlocking (e.g., following up on a ticket) | **No** (a locked `Gate` never blocks its `ADVANCES` tasks) |
 | `DEPENDS_ON` | `Gate \| Deliverable \| Task → Gate \| Deliverable \| Task` | N:N (DAG) | Hard precedence: source cannot proceed until target is resolved | Yes (target → source) |
 | `IN_BUNDLE` | `Task \| Deliverable → Bundle` | N:N | Groups items for quoting, procurement, or shared work windows | No |
+| `WAITING_ON` | `Gate \| Task → Contact` | N:1 (optional) | Identifies which `Contact` holds the ball when `ball_in_court = external` | No |
+| `HAS_CONTACT` | `Bundle → Contact` | N:N (optional) | Associates candidate or selected vendor `Contact`s with a `Bundle` | No |
 
 ### Why `FULFILLS` and `ADVANCES` Are Distinct
 - **`FULFILLS` (`Task → Deliverable`):** When the `Deliverable` is blocked, its fulfilling tasks inherit the block. When all active fulfilling tasks finish, the `Deliverable` is ready to be marked `done`.
@@ -115,12 +124,12 @@ Blocking is **always computed**, never manually toggled:
 
 1. **Direct blocking:** A node (`Gate`, `Deliverable`, or `Task`) is directly blocked if:
    - Any target of its `DEPENDS_ON` edges is **not resolved**, OR
-   - It has an `unlock_date > today`.
+   - (`Gate` or `Task`) It has an `unlock_date > today`.
 2. **Inherited blocking:**
    - A `Task` inherits blocking from any blocked `Task` ancestor (`PARENT_OF`).
    - A `Task` with `FULFILLS` edge(s) inherits blocking if any fulfilled `Deliverable` is blocked.
    - A `Task` with `ADVANCES` edge(s) does **not** inherit blocking from the `Gate`'s `locked` status (any real prerequisite for that task must be modeled via `DEPENDS_ON` on the task itself).
-   - `IN_SPACE` and `IN_BUNDLE` never propagate blocking.
+   - `IN_SPACE`, `IN_BUNDLE`, `WAITING_ON`, and `HAS_CONTACT` never propagate blocking.
 3. **Explainability:** The domain engine must return the exact `blocking_reasons` (root blockers, unresolved dependencies, inherited source, or future `unlock_date`) so the UI can always explain *why* an item is blocked.
 
 ### 5.4 Safe Hybrid Completion
@@ -139,7 +148,7 @@ Every blockable node (`Task`, `Deliverable`, `Gate`) computes an **`effective_pr
 ### 5.6 Operational Actionability & Ball-in-Court
 Once a `Task` is unblocked (`is_blocked === false`) and active (`status ∈ {"todo", "in_progress"}`), `ball_in_court` separates:
 - **Actionable Now (`ball_in_court === "me"`):** Ready for the user to act on immediately, filterable by `execution_type` (e.g., *Unblocked + Me + DIY* or *Unblocked + Me + Outreach*).
-- **Waiting on Third Parties (`ball_in_court === "external"`):** Unblocked work (or locked `Gate`s) awaiting someone else (`waiting_on`), highlighting overdue items when `follow_up_date <= today`.
+- **Waiting on Third Parties (`ball_in_court === "external"`):** Unblocked work (or locked `Gate`s) linked to a `Contact` via `WAITING_ON`, highlighting overdue items when `follow_up_date <= today`.
 
 ---
 
@@ -150,6 +159,11 @@ flowchart LR
   %% Spaces
   S_BATH1["Space: Bath 1"]
   S_GARAGE["Space: Garage"]
+
+  %% Contacts
+  C_ARCH["Contact: Architect Studio A"]
+  C_GLAZIER["Contact: Glazier A"]
+  C_ISP["Contact: Fiber Provider"]
 
   %% Gates
   G_PLAN["Gate: Architectural Plan (locked)"]
@@ -175,11 +189,14 @@ flowchart LR
   D_SKYLIGHT -. IN_SPACE .-> S_GARAGE
   D_GUTTER -. IN_SPACE .-> S_GARAGE
 
-  %% Bundle membership
+  %% Bundle & Contact links
   T_QUOTE -. IN_BUNDLE .-> B_GLAZING
   D_SHOWER -. IN_BUNDLE .-> B_GLAZING
   D_MIRROR -. IN_BUNDLE .-> B_GLAZING
   D_SKYLIGHT -. IN_BUNDLE .-> B_GLAZING
+  B_GLAZING -. HAS_CONTACT .-> C_GLAZIER
+  G_PLAN -. WAITING_ON .-> C_ARCH
+  G_FIBER -. WAITING_ON .-> C_ISP
 
   %% Precedence (DEPENDS_ON)
   D_SHOWER == DEPENDS_ON ==> T_QUOTE
@@ -198,7 +215,7 @@ In this synthetic graph:
 - `Install Shower Enclosure` inherits blocking from `Shower Enclosure` (via `FULFILLS`) until `Request Glazing Quotes` completes.
 - `Rain Gutter` is transitively blocked by `Skylight Glass` ← `Request Glazing Quotes`.
 - `Follow Up on Service Ticket` is **unblocked** even though `Fiber Availability` is `locked` (because it connects via `ADVANCES`, not `FULFILLS`).
-- Opening `Space: Bath 1` immediately reveals both `Shower Enclosure` and `Mirror` and lets you traverse upstream to their blockers (`Request Glazing Quotes` and `Architectural Plan`).
+- Opening `Contact: Glazier A` surfaces `Bundle: Glazing Combo`, all linked items, and the conversation log in one place; opening `Contact: Architect Studio A` surfaces `Gate: Architectural Plan` and everything it blocks.
 
 ---
 
@@ -206,7 +223,7 @@ In this synthetic graph:
 
 The following cross-cutting capabilities are accounted for conceptually in the model and will be specified in detail under `docs/specs/` prior to implementation:
 
-1. **Activity Timeline & Attachments:** Every core entity (`Gate`, `Deliverable`, `Task`, `Bundle`, `Space`) supports chronological status updates/comments and references to locally stored compressed photo attachments (separate IndexedDB store; lightweight JSON export plus full `.zip` backup with media).
+1. **Activity Timeline & Attachments:** Every core entity (`Gate`, `Deliverable`, `Task`, `Bundle`, `Space`, `Contact`) supports chronological status updates/comments and references to locally stored compressed photo attachments (separate IndexedDB store; lightweight JSON export plus full `.zip` backup with media).
 2. **Follow-Up Reminders:** Optional reminder triggers derived from `follow_up_date` and `unlock_date`.
 3. **Dynamic `discovery` Expansion:** Guided workflow to spawn child `Task`s, new `Deliverable`s, and `DEPENDS_ON` edges when researching an open-ended scope.
 4. **Schema Versioning & Sync:** Versioned snapshot schema for JSON export/import and a pluggable Phase 2 client-side `SyncAdapter`.
