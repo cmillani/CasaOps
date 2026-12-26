@@ -99,6 +99,23 @@ async function findRefinementBar(): Promise<HTMLElement> {
   });
 }
 
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+/**
+ * Yields to the real event loop (without advancing Vitest fake timers) until
+ * `predicate()` holds, so real WebCrypto SHA-256 checksums inside storage saves
+ * settle deterministically under CPU load.
+ */
+async function flushUntil(predicate: () => boolean, maxAttempts = 100): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts && !predicate(); attempt += 1) {
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        realSetTimeout(resolve, 10);
+      });
+    });
+  }
+}
+
 describe("Quick Capture, Operational Parity, Timeline & Discovery Expansion integration (#13)", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -398,11 +415,8 @@ describe("Quick Capture, Operational Parity, Timeline & Discovery Expansion inte
 
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const myTurnBtn = within(contactDrawer).getByRole("button", { name: /^My Turn$/i });
-    await act(async () => {
-      fireEvent.click(myTurnBtn);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    fireEvent.click(myTurnBtn);
+    await flushUntil(() => within(contactDrawer).queryByText(/Moved to My Turn/i) !== null);
 
     // Held in Waiting on Them for 4000ms with "Moved to My Turn" badge (no teleport!)
     expect(within(contactDrawer).getByText(/Moved to My Turn/i)).toBeInTheDocument();
@@ -557,12 +571,8 @@ describe("Quick Capture, Operational Parity, Timeline & Discovery Expansion inte
 
     // Trigger Layer 3 RefinementBar via 1-tap Start inside Layer 2 drawer
     vi.useFakeTimers({ shouldAdvanceTime: false });
-    await act(async () => {
-      fireEvent.click(within(layer2Drawer).getByRole("button", { name: /^Start$/i }));
-      for (let i = 0; i < 6; i += 1) {
-        await Promise.resolve();
-      }
-    });
+    fireEvent.click(within(layer2Drawer).getByRole("button", { name: /^Start$/i }));
+    await flushUntil(() => queryRefinementBar() !== null);
 
     expect(queryRefinementBar()).not.toBeNull();
     expect(layer2Drawer.innerHTML).toContain("bodyWithRefinement");
