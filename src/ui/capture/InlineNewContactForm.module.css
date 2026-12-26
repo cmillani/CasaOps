@@ -1,0 +1,197 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.closeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink-muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.closeButton:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.requiredMark {
+  color: var(--color-status-overdue-ink);
+  margin-left: var(--space-1);
+}
+
+.input,
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--touch-target-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+}
+
+.textarea {
+  resize: vertical;
+  min-height: 3.75rem;
+}
+
+.input:focus,
+.textarea:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-color: var(--color-accent-strong);
+}
+
+.errorAlert {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-status-overdue-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  font-size: 0.875rem;
+}
+
+.duplicateNudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-status-nudge-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.875rem;
+}
+
+.duplicateAction {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-status-nudge-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.duplicateAction:hover {
+  background: var(--color-surface-subtle);
+}
+
+.discardGuard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-status-nudge-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+}
+
+.discardTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.discardActions,
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.secondaryButton,
+.primaryButton,
+.dangerButton {
+  min-height: var(--touch-target-min);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondaryButton {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.secondaryButton:hover {
+  background: var(--color-surface-subtle);
+}
+
+.primaryButton {
+  border: 1px solid var(--color-accent-strong);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.primaryButton:hover {
+  background: var(--color-accent-strong);
+}
+
+.dangerButton {
+  border: 1px solid var(--color-status-overdue-border);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+}

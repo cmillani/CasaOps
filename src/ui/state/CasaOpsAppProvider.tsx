@@ -100,6 +100,8 @@ import {
 import { BALL_IN_COURT_LABELS, BUNDLE_CONTACT_ROLE_LABELS } from "../format/labels";
 import { useHashRouter } from "../routing/hashRouter";
 import {
+  type AtomicCommitFeedback,
+  type AtomicCommitResult,
   type BootStatus,
   type BulkWireModalState,
   type CaptureContext,
@@ -112,6 +114,8 @@ import {
   type QuickSearchOpenOptions,
   type RefinementPromotionAction,
   type RefinementState,
+  type RestoredRefinementNote,
+  type RestoredTimelineDraft,
   type SpecsPreviewTarget,
   type UnsavedState,
   useIsDesktop,
@@ -133,6 +137,13 @@ interface UndoSnapshot {
   readonly previousGraph: CasaOpsGraph;
   readonly label: string;
   readonly reopenEntityIdOnUndo?: EntityId;
+  readonly suppressRefinementBarOnUndo?: boolean;
+  readonly restoredTimelineDraftOnUndo?: {
+    readonly entityId: EntityId;
+    readonly text: string;
+  };
+  readonly preNoteGraph?: CasaOpsGraph;
+  readonly undoneNoteText?: string;
 }
 
 const DEFAULT_REFINEMENT_AUTO_DISMISS_MS = 8000;
@@ -386,12 +397,18 @@ export function CasaOpsAppProvider({
   const [quickSearchOptions, setQuickSearchOptions] = useState<QuickSearchOpenOptions>({});
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
   const [captureContext, setCaptureContext] = useState<CaptureContext | null>(null);
+  const [discoveryExpansionTaskId, setDiscoveryExpansionTaskId] = useState<EntityId | null>(null);
   const [bulkWireModal, setBulkWireModal] = useState<BulkWireModalState | null>(null);
   const [deleteEntityModalId, setDeleteEntityModalId] = useState<EntityId | null>(null);
   const [createModal, setCreateModal] = useState<CreateEntityModalState | null>(null);
   const [specsPreviewTarget, setSpecsPreviewTarget] = useState<SpecsPreviewTarget | null>(null);
   const [refinement, setRefinement] = useState<RefinementState | null>(null);
   const [isRefinementNoteFocused, setIsRefinementNoteFocused] = useState<boolean>(false);
+  const [restoredTimelineDraft, setRestoredTimelineDraft] = useState<RestoredTimelineDraft | null>(
+    null,
+  );
+  const [restoredRefinementNote, setRestoredRefinementNote] =
+    useState<RestoredRefinementNote | null>(null);
   const [pendingDialog, setPendingDialog] = useState<PendingDialogState | null>(null);
 
   // Sync refs so async callbacks and subscription listeners always see current state
@@ -443,6 +460,8 @@ export function CasaOpsAppProvider({
 
   const undoSnapshotRef = useRef<UndoSnapshot | null>(null);
   const refinementSeqRef = useRef<number>(0);
+  const restoredTimelineSeqRef = useRef<number>(0);
+  const restoredRefinementNoteSeqRef = useRef<number>(0);
   const loadSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
   const pruneInspectIdsRef = useRef(router.pruneInspectIds);
@@ -579,6 +598,8 @@ export function CasaOpsAppProvider({
             ...activeRefinement,
             canUndo: false,
             undoLabel: null,
+            canUndoNote: false,
+            flipUndoLabel: null,
           };
           refinementRef.current = preserved;
           setRefinement(preserved);
@@ -592,6 +613,8 @@ export function CasaOpsAppProvider({
             showNoteAction: false,
             canUndo: false,
             undoLabel: null,
+            canUndoNote: false,
+            flipUndoLabel: null,
             promotions: [],
           };
           refinementRef.current = notice;
@@ -682,19 +705,30 @@ export function CasaOpsAppProvider({
       ) => {
         readonly undoLabel: string | null;
         readonly preserveRefinementChain?: boolean;
+        readonly suppressRefinementBar?: boolean;
         readonly reopenEntityIdOnUndo?: EntityId;
+        readonly restoredTimelineDraftOnUndo?: {
+          readonly entityId: EntityId;
+          readonly text: string;
+        };
+        readonly noteUndoSlot?: {
+          readonly preNoteGraph: CasaOpsGraph;
+          readonly undoneNoteText: string;
+        };
+        readonly clearNoteUndoSlot?: boolean;
         readonly localDeletedIds?: readonly EntityId[];
         readonly refinement: Omit<RefinementState, "id" | "canUndo" | "undoLabel"> | null;
       },
-    ): Promise<{ readonly ok: true; readonly output: TOutput } | { readonly ok: false }> => {
+      options?: { readonly suppressDomainErrorNotice?: boolean },
+    ): Promise<AtomicCommitResult<TOutput>> => {
       if (databaseVersionChangedRef.current) {
         setErrorNotice(DATABASE_VERSION_CHANGE_MESSAGE);
-        return { ok: false };
+        return { ok: false, message: DATABASE_VERSION_CHANGE_MESSAGE };
       }
 
       if (bootStatusRef.current === "recovery_unsupported") {
         setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
-        return { ok: false };
+        return { ok: false, message: UNSUPPORTED_SCHEMA_WRITE_MESSAGE };
       }
 
       const now = clockRef.current();
@@ -704,8 +738,11 @@ export function CasaOpsAppProvider({
       const mutated = mutate(previousGraph, ctx, currentToday);
 
       if (!mutated.ok) {
-        setErrorNotice(formatDomainError(mutated.error));
-        return { ok: false };
+        const message = formatDomainError(mutated.error);
+        if (options?.suppressDomainErrorNotice !== true) {
+          setErrorNotice(message);
+        }
+        return { ok: false, domainError: mutated.error, message };
       }
 
       const nextGraph = mutated.value.graph;
@@ -716,7 +753,7 @@ export function CasaOpsAppProvider({
       });
 
       if (!mountedRef.current) {
-        return { ok: false };
+        return { ok: false, message: "Operation aborted." };
       }
 
       if (!saved.ok) {
@@ -731,12 +768,12 @@ export function CasaOpsAppProvider({
           const nextStatus = resolveLoadedBootStatus(nextGraph, adapter.persistence_mode);
           bootStatusRef.current = nextStatus;
           setBootStatus(nextStatus);
-          setErrorNotice(
+          const storageMessage =
             saved.error.code === "QUOTA_EXCEEDED"
               ? "Browser storage is full — your latest change is not saved locally."
-              : "Browser storage is unavailable — download an unsaved backup to keep your latest change.",
-          );
-          return { ok: false };
+              : "Browser storage is unavailable — download an unsaved backup to keep your latest change.";
+          setErrorNotice(storageMessage);
+          return { ok: false, message: storageMessage };
         }
 
         if (saved.error.code === "REVISION_CONFLICT") {
@@ -746,6 +783,8 @@ export function CasaOpsAppProvider({
               ...refinementRef.current,
               canUndo: false,
               undoLabel: null,
+              canUndoNote: false,
+              flipUndoLabel: null,
             };
             refinementRef.current = clearedUndo;
             setRefinement(clearedUndo);
@@ -761,16 +800,16 @@ export function CasaOpsAppProvider({
             effectiveGraphRef.current = nextGraph;
             setUnsavedState(nextUnsaved);
             setErrorNotice(UNSAVED_REMOTE_CONFLICT_MESSAGE);
-            return { ok: false };
+            return { ok: false, message: UNSAVED_REMOTE_CONFLICT_MESSAGE };
           }
 
           await loadFromAdapter(adapter);
           setErrorNotice(REVISION_CONFLICT_MESSAGE);
-          return { ok: false };
+          return { ok: false, message: REVISION_CONFLICT_MESSAGE };
         }
 
         setErrorNotice(saved.error.message);
-        return { ok: false };
+        return { ok: false, message: saved.error.message };
       }
 
       unsavedStateRef.current = null;
@@ -798,37 +837,69 @@ export function CasaOpsAppProvider({
       const shouldPreserveChain =
         feedback.preserveRefinementChain === true && undoSnapshotRef.current !== null;
 
-      if (!shouldPreserveChain) {
-        if (feedback.undoLabel !== null) {
+      if (shouldPreserveChain && undoSnapshotRef.current !== null) {
+        if (feedback.noteUndoSlot !== undefined) {
           undoSnapshotRef.current = {
-            previousGraph,
-            label: feedback.undoLabel,
-            ...(feedback.reopenEntityIdOnUndo !== undefined
-              ? { reopenEntityIdOnUndo: feedback.reopenEntityIdOnUndo }
-              : {}),
+            ...undoSnapshotRef.current,
+            preNoteGraph: feedback.noteUndoSlot.preNoteGraph,
+            undoneNoteText: feedback.noteUndoSlot.undoneNoteText,
           };
-        } else {
-          undoSnapshotRef.current = null;
+        } else if (feedback.clearNoteUndoSlot === true) {
+          const {
+            preNoteGraph: _unusedPreNote,
+            undoneNoteText: _unusedNoteText,
+            ...baseSnapshot
+          } = undoSnapshotRef.current;
+          undoSnapshotRef.current = baseSnapshot;
         }
+      } else if (feedback.undoLabel !== null) {
+        undoSnapshotRef.current = {
+          previousGraph,
+          label: feedback.undoLabel,
+          ...(feedback.reopenEntityIdOnUndo !== undefined
+            ? { reopenEntityIdOnUndo: feedback.reopenEntityIdOnUndo }
+            : {}),
+          ...(feedback.suppressRefinementBar === true ? { suppressRefinementBarOnUndo: true } : {}),
+          ...(feedback.restoredTimelineDraftOnUndo !== undefined
+            ? { restoredTimelineDraftOnUndo: feedback.restoredTimelineDraftOnUndo }
+            : {}),
+        };
+      } else {
+        undoSnapshotRef.current = null;
       }
 
-      if (feedback.refinement !== null) {
-        const nextRefinement: RefinementState = {
-          ...feedback.refinement,
-          id: nextRefinementId(),
-          canUndo: undoSnapshotRef.current !== null,
-          undoLabel: undoSnapshotRef.current?.label ?? null,
-        };
-        refinementRef.current = nextRefinement;
-        setRefinement(nextRefinement);
-      } else {
-        refinementRef.current = null;
-        setRefinement(null);
+      if (feedback.suppressRefinementBar !== true) {
+        if (feedback.refinement !== null) {
+          const nextRefinement: RefinementState = {
+            ...feedback.refinement,
+            id: nextRefinementId(),
+            canUndo: undoSnapshotRef.current !== null,
+            undoLabel: undoSnapshotRef.current?.label ?? null,
+          };
+          refinementRef.current = nextRefinement;
+          setRefinement(nextRefinement);
+        } else {
+          refinementRef.current = null;
+          setRefinement(null);
+        }
       }
 
       return { ok: true, output: mutated.value };
     },
     [loadFromAdapter, makeMutationContext, nextRefinementId, pruneForGraph],
+  );
+
+  const commitAtomicGraphChange = useCallback(
+    <TOutput extends { readonly graph: CasaOpsGraph }>(
+      mutate: (
+        graph: CasaOpsGraph,
+        ctx: MutationContext,
+        currentToday: IsoDate,
+      ) => Result<TOutput, DomainError>,
+      buildFeedback: (output: TOutput, previousGraph: CasaOpsGraph) => AtomicCommitFeedback,
+    ): Promise<AtomicCommitResult<TOutput>> =>
+      commitGraphMutation(mutate, buildFeedback, { suppressDomainErrorNotice: true }),
+    [commitGraphMutation],
   );
 
   // Navigation & Drawer wrappers
@@ -920,6 +991,10 @@ export function CasaOpsAppProvider({
     setCaptureContext(context ?? {});
   }, []);
   const closeCapture = useCallback(() => setCaptureContext(null), []);
+  const openDiscoveryExpansion = useCallback((taskId: EntityId) => {
+    setDiscoveryExpansionTaskId(taskId);
+  }, []);
+  const closeDiscoveryExpansion = useCallback(() => setDiscoveryExpansionTaskId(null), []);
   const openBulkWireModal = useCallback((state?: BulkWireModalState) => {
     setBulkWireModal(state ?? {});
   }, []);
@@ -936,13 +1011,18 @@ export function CasaOpsAppProvider({
     setSpecsPreviewTarget(target);
   }, []);
   const closeSpecsPreview = useCallback(() => setSpecsPreviewTarget(null), []);
+  const clearRestoredTimelineDraft = useCallback(() => setRestoredTimelineDraft(null), []);
+  const clearRestoredRefinementNote = useCallback(() => setRestoredRefinementNote(null), []);
   const dismissRefinement = useCallback(() => {
     refinementRef.current = null;
     setRefinement(null);
     setIsRefinementNoteFocused(false);
+    setRestoredRefinementNote(null);
   }, []);
   const closePendingDialog = useCallback(() => setPendingDialog(null), []);
   const copyText = useCallback((text: string) => copyTextRef.current(text), []);
+  const getClock = useCallback((): IsoTimestamp => clockRef.current(), []);
+  const getNextId = useCallback((): EntityId => idGeneratorRef.current(), []);
 
   // 1-Tap & Drawer Mutations
   const completeOrUnlock = useCallback(
@@ -992,6 +1072,47 @@ export function CasaOpsAppProvider({
             },
           };
         },
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const setTaskOrDeliverableInProgress = useCallback(
+    async (entityId: EntityId, inProgress: boolean): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const entityType = getEntityType(currentGraph, entityId);
+      if (entityType !== "task" && entityType !== "deliverable") {
+        return false;
+      }
+      const title = getEntityTitle(currentGraph, entityId) ?? entityId;
+      const nextStatus: AnyNodeStatus = inProgress
+        ? "in_progress"
+        : entityType === "task"
+          ? "todo"
+          : "planned";
+      const summary = inProgress
+        ? `Started "${title}"`
+        : entityType === "task"
+          ? `Moved "${title}" back to To Do`
+          : `Moved "${title}" back to Planned`;
+      const undoLabel = inProgress
+        ? `Start ${title}`
+        : `Move ${title} back to ${entityType === "task" ? "To Do" : "Planned"}`;
+
+      const result = await commitGraphMutation(
+        (g, ctx, currentToday) => transitionStatus(g, entityId, nextStatus, ctx, currentToday),
+        () => ({
+          undoLabel,
+          refinement: {
+            summary,
+            targetEntityId: entityId,
+            targetEntityType: entityType,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
       );
       return result.ok;
     },
@@ -1057,6 +1178,9 @@ export function CasaOpsAppProvider({
             targetEntityType: entityType,
             showDatePresets: true,
             showNoteAction: true,
+            noteActionLabel: `+ Note on "${title}"`,
+            canUndoNote: false,
+            flipUndoLabel: "Undo Flip",
             promotions: [],
           },
         }),
@@ -1076,18 +1200,45 @@ export function CasaOpsAppProvider({
       const title = getEntityTitle(currentGraph, entityId) ?? entityId;
 
       const result = await commitGraphMutation(
-        (g, ctx) => flipBallInCourt(g, entityId, "me", ctx),
-        () => ({
-          undoLabel: `Move ${title} to My Turn`,
-          refinement: {
-            summary: `Moved ${title} to My Turn`,
-            targetEntityId: entityId,
-            targetEntityType: entityType,
-            showDatePresets: false,
-            showNoteAction: true,
-            promotions: [],
-          },
-        }),
+        (g, ctx) => {
+          if (entityType === "gate") {
+            const gate = g.gates[entityId];
+            if (gate !== undefined && gate.ball_in_court === "none") {
+              return flipBallInCourt(g, entityId, "me", ctx, {
+                follow_up_date: gate.follow_up_date,
+              });
+            }
+          }
+          return flipBallInCourt(g, entityId, "me", ctx);
+        },
+        (output, previousGraph) => {
+          const prevFollowUpDate =
+            entityType === "gate"
+              ? (previousGraph.gates[entityId]?.follow_up_date ?? null)
+              : (previousGraph.tasks[entityId]?.follow_up_date ?? null);
+          const nextFollowUpDate =
+            entityType === "gate"
+              ? (output.graph.gates[entityId]?.follow_up_date ?? null)
+              : (output.graph.tasks[entityId]?.follow_up_date ?? null);
+          const followUpCleared = prevFollowUpDate !== null && nextFollowUpDate === null;
+
+          return {
+            undoLabel: `Move ${title} to My Turn`,
+            refinement: {
+              summary: followUpCleared
+                ? `Moved "${title}" to My Turn (check-in cleared)`
+                : `Moved "${title}" to My Turn`,
+              targetEntityId: entityId,
+              targetEntityType: entityType,
+              showDatePresets: false,
+              showNoteAction: true,
+              noteActionLabel: `+ Note on "${title}"`,
+              canUndoNote: false,
+              flipUndoLabel: "Undo Flip",
+              promotions: [],
+            },
+          };
+        },
       );
       return result.ok;
     },
@@ -1149,12 +1300,20 @@ export function CasaOpsAppProvider({
             return {
               undoLabel: undoSnapshotRef.current?.label ?? "Update check-in",
               preserveRefinementChain: true,
+              clearNoteUndoSlot: true,
               refinement: {
                 summary,
                 targetEntityId: activeRefinement.targetEntityId,
                 targetEntityType: activeRefinement.targetEntityType,
                 showDatePresets: activeRefinement.showDatePresets,
                 showNoteAction: activeRefinement.showNoteAction,
+                ...(activeRefinement.noteActionLabel !== undefined
+                  ? { noteActionLabel: activeRefinement.noteActionLabel }
+                  : {}),
+                canUndoNote: false,
+                ...(activeRefinement.flipUndoLabel !== undefined
+                  ? { flipUndoLabel: activeRefinement.flipUndoLabel }
+                  : {}),
                 promotions: activeRefinement.promotions,
               },
             };
@@ -1181,7 +1340,11 @@ export function CasaOpsAppProvider({
   );
 
   const addNoteToEntity = useCallback(
-    async (entityId: EntityId, text: string): Promise<boolean> => {
+    async (
+      entityId: EntityId,
+      text: string,
+      options?: { readonly source?: "timeline" | "refinement_bar" },
+    ): Promise<boolean> => {
       const trimmed = text.trim();
       if (trimmed.length === 0) {
         return false;
@@ -1189,38 +1352,53 @@ export function CasaOpsAppProvider({
 
       const currentGraph = effectiveGraphRef.current;
       const title = getEntityTitle(currentGraph, entityId) ?? entityId;
+      const source = options?.source;
       const activeRefinement = refinementRef.current;
-      const isSameRefinementChain =
-        activeRefinement !== null &&
-        activeRefinement.targetEntityId === entityId &&
-        undoSnapshotRef.current !== null;
+      const isRefinementBarChain =
+        (source === "refinement_bar" && undoSnapshotRef.current !== null) ||
+        (source === undefined &&
+          activeRefinement !== null &&
+          activeRefinement.targetEntityId === entityId &&
+          undoSnapshotRef.current !== null);
 
       const result = await commitGraphMutation(
         (g, ctx) => addTimelineNote(g, entityId, trimmed, ctx),
-        () => {
-          if (isSameRefinementChain && activeRefinement !== null) {
+        (_output, previousGraph) => {
+          if (isRefinementBarChain) {
             return {
               undoLabel: undoSnapshotRef.current?.label ?? `Add note to ${title}`,
               preserveRefinementChain: true,
+              noteUndoSlot: {
+                preNoteGraph: previousGraph,
+                undoneNoteText: trimmed,
+              },
               refinement: {
-                summary: `Note added · ${title}`,
-                targetEntityId: activeRefinement.targetEntityId,
-                targetEntityType: activeRefinement.targetEntityType,
-                showDatePresets: activeRefinement.showDatePresets,
-                showNoteAction: activeRefinement.showNoteAction,
-                promotions: activeRefinement.promotions,
+                summary: `Note added to "${title}"`,
+                targetEntityId: activeRefinement?.targetEntityId ?? entityId,
+                targetEntityType: activeRefinement?.targetEntityType ?? null,
+                showDatePresets: activeRefinement?.showDatePresets ?? false,
+                showNoteAction: false,
+                noteActionLabel: activeRefinement?.noteActionLabel ?? `+ Note on "${title}"`,
+                canUndoNote: true,
+                flipUndoLabel: activeRefinement?.flipUndoLabel ?? null,
+                promotions: activeRefinement?.promotions ?? [],
               },
             };
           }
 
           return {
             undoLabel: `Add note to ${title}`,
+            ...(source === "timeline"
+              ? { restoredTimelineDraftOnUndo: { entityId, text: trimmed } }
+              : {}),
             refinement: {
-              summary: `Note added · ${title}`,
+              summary: `Note added to "${title}"`,
               targetEntityId: entityId,
               targetEntityType: null,
               showDatePresets: false,
               showNoteAction: false,
+              canUndoNote: false,
+              flipUndoLabel: null,
               promotions: [],
             },
           };
@@ -1230,6 +1408,46 @@ export function CasaOpsAppProvider({
     },
     [commitGraphMutation],
   );
+
+  const undoRefinementNote = useCallback(async (): Promise<boolean> => {
+    const snapshot = undoSnapshotRef.current;
+    if (snapshot === null || snapshot.preNoteGraph === undefined) {
+      return false;
+    }
+
+    const preNoteGraph = snapshot.preNoteGraph;
+    const restoredText = snapshot.undoneNoteText ?? "";
+    const activeRefinement = refinementRef.current;
+
+    const result = await commitGraphMutation(
+      () => ok({ graph: preNoteGraph }),
+      () => ({
+        undoLabel: snapshot.label,
+        preserveRefinementChain: true,
+        clearNoteUndoSlot: true,
+        refinement: {
+          summary: "Note undone",
+          targetEntityId: activeRefinement?.targetEntityId ?? null,
+          targetEntityType: activeRefinement?.targetEntityType ?? null,
+          showDatePresets: activeRefinement?.showDatePresets ?? false,
+          showNoteAction: true,
+          noteActionLabel: activeRefinement?.noteActionLabel ?? null,
+          canUndoNote: false,
+          flipUndoLabel: activeRefinement?.flipUndoLabel ?? null,
+          promotions: activeRefinement?.promotions ?? [],
+        },
+      }),
+    );
+
+    if (result.ok) {
+      restoredRefinementNoteSeqRef.current += 1;
+      setRestoredRefinementNote({
+        text: restoredText,
+        seq: restoredRefinementNoteSeqRef.current,
+      });
+    }
+    return result.ok;
+  }, [commitGraphMutation]);
 
   const dismissCancellationReviewItem = useCallback(
     async (entityId: EntityId, canceledPrereqId: EntityId): Promise<boolean> => {
@@ -1475,7 +1693,14 @@ export function CasaOpsAppProvider({
   );
 
   const setEntityBallInCourt = useCallback(
-    async (entityId: EntityId, owner: GateBallInCourt): Promise<boolean> => {
+    async (
+      entityId: EntityId,
+      owner: GateBallInCourt,
+      options?: {
+        readonly preserveFollowUpDate?: boolean;
+        readonly preserveRefinementChain?: boolean;
+      },
+    ): Promise<boolean> => {
       const currentGraph = effectiveGraphRef.current;
       const entityType = getEntityType(currentGraph, entityId);
       if (entityType !== "task" && entityType !== "gate") {
@@ -1483,24 +1708,223 @@ export function CasaOpsAppProvider({
       }
       const title = getEntityTitle(currentGraph, entityId) ?? entityId;
       const ownerLabel = BALL_IN_COURT_LABELS[owner];
+      const preserveChain = options?.preserveRefinementChain === true;
 
       const result = await commitGraphMutation(
-        (g, ctx) => flipBallInCourt(g, entityId, owner, ctx),
-        () => ({
-          undoLabel: `Set ${title} to ${ownerLabel}`,
-          refinement: {
-            summary: `Set ${title} to ${ownerLabel}`,
-            targetEntityId: entityId,
-            targetEntityType: entityType,
-            showDatePresets: owner === "external",
-            showNoteAction: owner !== "none",
-            promotions: [],
-          },
-        }),
+        (g, ctx) => {
+          const currentFollowUpDate =
+            entityType === "gate"
+              ? (g.gates[entityId]?.follow_up_date ?? null)
+              : (g.tasks[entityId]?.follow_up_date ?? null);
+          const prevOwner =
+            entityType === "gate"
+              ? (g.gates[entityId]?.ball_in_court ?? null)
+              : (g.tasks[entityId]?.ball_in_court ?? null);
+          const isGateMeNone =
+            entityType === "gate" &&
+            ((prevOwner === "me" && owner === "none") || (prevOwner === "none" && owner === "me"));
+
+          if (isGateMeNone || options?.preserveFollowUpDate === true) {
+            return flipBallInCourt(g, entityId, owner, ctx, {
+              follow_up_date: currentFollowUpDate,
+            });
+          }
+          return flipBallInCourt(g, entityId, owner, ctx);
+        },
+        (output, previousGraph) => {
+          const prevFollowUpDate =
+            entityType === "gate"
+              ? (previousGraph.gates[entityId]?.follow_up_date ?? null)
+              : (previousGraph.tasks[entityId]?.follow_up_date ?? null);
+          const nextFollowUpDate =
+            entityType === "gate"
+              ? (output.graph.gates[entityId]?.follow_up_date ?? null)
+              : (output.graph.tasks[entityId]?.follow_up_date ?? null);
+          const followUpCleared = prevFollowUpDate !== null && nextFollowUpDate === null;
+          const summary = followUpCleared
+            ? `Moved "${title}" to ${ownerLabel} (check-in cleared)`
+            : `Moved "${title}" to ${ownerLabel}`;
+
+          return {
+            undoLabel:
+              preserveChain && undoSnapshotRef.current !== null
+                ? undoSnapshotRef.current.label
+                : `Set ${title} to ${ownerLabel}`,
+            ...(preserveChain ? { preserveRefinementChain: true, clearNoteUndoSlot: true } : {}),
+            refinement: {
+              summary,
+              targetEntityId: entityId,
+              targetEntityType: entityType,
+              showDatePresets: owner === "external",
+              showNoteAction: true,
+              noteActionLabel: `+ Note on "${title}"`,
+              canUndoNote: false,
+              flipUndoLabel: "Undo Flip",
+              promotions: [],
+            },
+          };
+        },
       );
       return result.ok;
     },
     [commitGraphMutation],
+  );
+
+  const updateGateUnlockDate = useCallback(
+    async (gateId: EntityId, unlockDate: IsoDate | null): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const gate = currentGraph.gates[gateId];
+      if (gate === undefined) {
+        return false;
+      }
+      const title = gate.title;
+
+      const result = await commitGraphMutation(
+        (g, ctx) => updateGate(g, gateId, { unlock_date: unlockDate }, ctx),
+        (output) => {
+          const updatedGate = output.graph.gates[gateId];
+          const currentTurn = updatedGate?.ball_in_court ?? gate.ball_in_court;
+          const currentToday = todayRef.current;
+
+          if (unlockDate !== null && unlockDate > currentToday && currentTurn !== "none") {
+            return {
+              undoLabel: `Update unlock date for ${title}`,
+              refinement: {
+                summary: `Updated unlock date for "${title}"`,
+                targetEntityId: gateId,
+                targetEntityType: "gate",
+                showDatePresets: false,
+                showNoteAction: false,
+                promotions: [
+                  {
+                    kind: "set_gate_turn",
+                    entityId: gateId,
+                    gateTurn: "none",
+                    label: "Switch to Passive / Date-Driven",
+                  },
+                ],
+              },
+            };
+          }
+
+          if (unlockDate === null && currentTurn === "none") {
+            return {
+              undoLabel: `Update unlock date for ${title}`,
+              refinement: {
+                summary: "Unlock date cleared — gate is now in Passive Watch",
+                targetEntityId: gateId,
+                targetEntityType: "gate",
+                showDatePresets: false,
+                showNoteAction: false,
+                promotions: [
+                  {
+                    kind: "set_gate_turn",
+                    entityId: gateId,
+                    gateTurn: "me",
+                    label: "Switch to My Turn",
+                  },
+                ],
+              },
+            };
+          }
+
+          return {
+            undoLabel: `Update unlock date for ${title}`,
+            refinement: {
+              summary:
+                unlockDate !== null
+                  ? `Updated unlock date for "${title}"`
+                  : `Cleared unlock date for "${title}"`,
+              targetEntityId: gateId,
+              targetEntityType: "gate",
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          };
+        },
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const switchDiscoveryFulfillsToPrerequisite = useCallback(
+    async (
+      discoveryTaskId: EntityId,
+      deliverableId: EntityId,
+      options?: { readonly suppressRefinementBar?: boolean },
+    ): Promise<AtomicCommitResult<{ readonly graph: CasaOpsGraph }>> =>
+      commitAtomicGraphChange(
+        (g) => {
+          const removed = removeFulfills(g, discoveryTaskId, deliverableId);
+          if (!removed.ok) {
+            return removed;
+          }
+          const added = addDependency(removed.value.graph, deliverableId, discoveryTaskId);
+          if (!added.ok) {
+            return added;
+          }
+          return ok({ graph: added.value.graph });
+        },
+        (_output, previousGraph) => {
+          const discoveryTitle = getEntityTitle(previousGraph, discoveryTaskId) ?? discoveryTaskId;
+          const deliverableTitle = getEntityTitle(previousGraph, deliverableId) ?? deliverableId;
+          const suppressBar = options?.suppressRefinementBar === true;
+          return {
+            undoLabel: `Switch "${discoveryTitle}" to prerequisite for "${deliverableTitle}"`,
+            ...(suppressBar ? { suppressRefinementBar: true } : {}),
+            refinement: suppressBar
+              ? null
+              : {
+                  summary: `Switched "${discoveryTitle}" to prerequisite for "${deliverableTitle}"`,
+                  targetEntityId: discoveryTaskId,
+                  targetEntityType: "task",
+                  showDatePresets: false,
+                  showNoteAction: false,
+                  promotions: [],
+                },
+          };
+        },
+      ),
+    [commitAtomicGraphChange],
+  );
+
+  const unlinkDiscoveryFulfills = useCallback(
+    async (
+      discoveryTaskId: EntityId,
+      deliverableId: EntityId,
+      options?: { readonly suppressRefinementBar?: boolean },
+    ): Promise<AtomicCommitResult<{ readonly graph: CasaOpsGraph }>> =>
+      commitAtomicGraphChange(
+        (g) => {
+          const removed = removeFulfills(g, discoveryTaskId, deliverableId);
+          if (!removed.ok) {
+            return removed;
+          }
+          return ok({ graph: removed.value.graph });
+        },
+        (_output, previousGraph) => {
+          const discoveryTitle = getEntityTitle(previousGraph, discoveryTaskId) ?? discoveryTaskId;
+          const deliverableTitle = getEntityTitle(previousGraph, deliverableId) ?? deliverableId;
+          const suppressBar = options?.suppressRefinementBar === true;
+          return {
+            undoLabel: `Unlink "${discoveryTitle}" from "${deliverableTitle}"`,
+            ...(suppressBar ? { suppressRefinementBar: true } : {}),
+            refinement: suppressBar
+              ? null
+              : {
+                  summary: `Unlinked "${discoveryTitle}" from "${deliverableTitle}"`,
+                  targetEntityId: discoveryTaskId,
+                  targetEntityType: "task",
+                  showDatePresets: false,
+                  showNoteAction: false,
+                  promotions: [],
+                },
+          };
+        },
+      ),
+    [commitAtomicGraphChange],
   );
 
   const setEntityParent = useCallback(
@@ -2636,22 +3060,36 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    const suppressBar = snapshot.suppressRefinementBarOnUndo === true;
     const result = await commitGraphMutation(
       () => ok({ graph: snapshot.previousGraph }),
       () => ({
         undoLabel: null,
-        refinement: {
-          summary: "Undone",
-          targetEntityId: null,
-          targetEntityType: null,
-          showDatePresets: false,
-          showNoteAction: false,
-          promotions: [],
-        },
+        ...(suppressBar ? { suppressRefinementBar: true } : {}),
+        refinement: suppressBar
+          ? null
+          : {
+              summary: "Undone",
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
       }),
     );
-    if (result.ok && snapshot.reopenEntityIdOnUndo !== undefined) {
-      router.openInspect(snapshot.reopenEntityIdOnUndo);
+    if (result.ok) {
+      if (snapshot.reopenEntityIdOnUndo !== undefined) {
+        router.openInspect(snapshot.reopenEntityIdOnUndo);
+      }
+      if (snapshot.restoredTimelineDraftOnUndo !== undefined) {
+        restoredTimelineSeqRef.current += 1;
+        setRestoredTimelineDraft({
+          entityId: snapshot.restoredTimelineDraftOnUndo.entityId,
+          text: snapshot.restoredTimelineDraftOnUndo.text,
+          seq: restoredTimelineSeqRef.current,
+        });
+      }
     }
     return result.ok;
   }, [commitGraphMutation, router]);
@@ -3229,6 +3667,9 @@ export function CasaOpsAppProvider({
     };
   }, [meta, persistenceMode, today]);
 
+  const hasLayer4ModalOpen = captureContext !== null || discoveryExpansionTaskId !== null;
+  const resolvedOnExpandDiscovery = dependencies.onExpandDiscovery ?? openDiscoveryExpansion;
+
   const contextValue = useMemo<CasaOpsAppContextValue>(
     () => ({
       bootStatus,
@@ -3236,6 +3677,8 @@ export function CasaOpsAppProvider({
       graph: effectiveGraph,
       derived,
       today,
+      clock: getClock,
+      idGenerator: getNextId,
       revision,
       meta,
       freshness,
@@ -3287,6 +3730,10 @@ export function CasaOpsAppProvider({
       captureContext,
       openCapture,
       closeCapture,
+      discoveryExpansionTaskId,
+      openDiscoveryExpansion,
+      closeDiscoveryExpansion,
+      hasLayer4ModalOpen,
       bulkWireModal,
       openBulkWireModal,
       closeBulkWireModal,
@@ -3304,23 +3751,31 @@ export function CasaOpsAppProvider({
       dismissRefinement,
       isRefinementNoteFocused,
       setRefinementNoteFocused: setIsRefinementNoteFocused,
+      restoredTimelineDraft,
+      clearRestoredTimelineDraft,
+      restoredRefinementNote,
+      clearRestoredRefinementNote,
       pendingDialog,
       closePendingDialog,
       copyText,
       ...(dependencies.onViewInGraph !== undefined
         ? { onViewInGraph: dependencies.onViewInGraph }
         : {}),
-      ...(dependencies.onExpandDiscovery !== undefined
-        ? { onExpandDiscovery: dependencies.onExpandDiscovery }
-        : {}),
+      onExpandDiscovery: resolvedOnExpandDiscovery,
+      commitAtomicGraphChange,
       completeOrUnlock,
+      setTaskOrDeliverableInProgress,
       reopenEntity,
       handOffEntity,
       takeTurnEntity,
       setEntityBallInCourt,
       setEntityParent,
       updateCheckInDates,
+      updateGateUnlockDate,
+      switchDiscoveryFulfillsToPrerequisite,
+      unlinkDiscoveryFulfills,
       addNoteToEntity,
+      undoRefinementNote,
       dismissCancellationReviewItem,
       dismissAllCancellationReviews,
       resumeDeferredTargets,
@@ -3389,16 +3844,20 @@ export function CasaOpsAppProvider({
       bulkWireModal,
       captureContext,
       clearDrawerScrollTarget,
+      clearRestoredRefinementNote,
+      clearRestoredTimelineDraft,
       clearSampleData,
       closeBulkWireModal,
       closeCapture,
       closeCreateModal,
       closeDeleteEntityModal,
+      closeDiscoveryExpansion,
       closeImportModal,
       closeInspectEntity,
       closePendingDialog,
       closeQuickSearch,
       closeSpecsPreview,
+      commitAtomicGraphChange,
       commitBulkWireGateToBundle,
       commitImportJson,
       completeOrUnlock,
@@ -3416,9 +3875,9 @@ export function CasaOpsAppProvider({
       databaseVersionChanged,
       deleteEntityModalId,
       deleteEntityWithPolicy,
-      dependencies.onExpandDiscovery,
       dependencies.onViewInGraph,
       derived,
+      discoveryExpansionTaskId,
       dismissAllCancellationReviews,
       dismissBackupNudge,
       dismissCancellationReviewItem,
@@ -3435,7 +3894,10 @@ export function CasaOpsAppProvider({
       filterFocusToSpace,
       focusSession,
       freshness,
+      getClock,
+      getNextId,
       handOffEntity,
+      hasLayer4ModalOpen,
       importModalOpen,
       inspectEntity,
       isDemoActive,
@@ -3453,6 +3915,7 @@ export function CasaOpsAppProvider({
       openCapture,
       openCreateModal,
       openDeleteEntityModal,
+      openDiscoveryExpansion,
       openImportModal,
       openQuickSearch,
       openSpecsPreview,
@@ -3480,6 +3943,9 @@ export function CasaOpsAppProvider({
       requestDeferEntity,
       requestDiscardUnsaved,
       requestRestorePreImportBackup,
+      resolvedOnExpandDiscovery,
+      restoredRefinementNote,
+      restoredTimelineDraft,
       resumeDeferredTargets,
       retrySaveUnsaved,
       revision,
@@ -3497,11 +3963,15 @@ export function CasaOpsAppProvider({
       router.setGraphMode,
       setEntityBallInCourt,
       setEntityParent,
+      setTaskOrDeliverableInProgress,
       specsPreviewTarget,
+      switchDiscoveryFulfillsToPrerequisite,
       takeTurnEntity,
       today,
       undoLastAction,
+      undoRefinementNote,
       unlinkContactFromEntity,
+      unlinkDiscoveryFulfills,
       unsavedState,
       updateBundleFields,
       updateBundleVendorRole,
@@ -3512,6 +3982,7 @@ export function CasaOpsAppProvider({
       updateExploreSession,
       updateFocusSession,
       updateGateFields,
+      updateGateUnlockDate,
       updateSpaceFields,
       updateSpaceSpec,
       updateTaskFields,
