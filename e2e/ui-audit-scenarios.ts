@@ -14,6 +14,8 @@ export interface UiAuditScenario {
   readonly label: string;
   /** Whether to load the synthetic Sample Household stress fixture before navigating. */
   readonly loadSampleHousehold: boolean;
+  /** Optional hook executed before `page.goto("/")` (e.g., to inject localhost-only E2E harnesses). */
+  readonly beforeGoto?: (page: Page, viewport: AuditViewportId) => Promise<void>;
   /** Navigates the page to the scenario's target view/segment/state and awaits its landmark. */
   readonly navigate: (page: Page, viewport: AuditViewportId) => Promise<void>;
   /** Whether this view renders a segmented `[role="tablist"]` that must maintain equal tab heights. */
@@ -93,6 +95,83 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       } else {
         await expect(page.locator("h2").first()).toBeVisible();
       }
+    },
+  },
+  {
+    id: "sync-data-menu-open",
+    label: "Cloud Sync — Data & Sync Popover (Offline Pending + 80% Size Warning)",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        (
+          window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: string }
+        ).__CASAOPS_E2E_SYNC_SCENARIO__ = "offline_pending_warning";
+      });
+    },
+    navigate: async (page) => {
+      // Wait for initial pull of the populated Sample Household from the fake sync harness
+      await page.getByRole("tablist").waitFor({ state: "visible" });
+
+      // Trigger one local edit via Quick Capture so SyncCoordinator pushes and hits OFFLINE
+      await page.getByRole("button", { name: /^Capture( new item)?$/i }).click();
+      const captureDialog = page.getByRole("dialog", { name: /Quick Capture/i });
+      await expect(captureDialog).toBeVisible();
+      await captureDialog.getByLabel(/^Title/i).fill("Check Utility Meter Photo");
+      await captureDialog.getByRole("button", { name: /^Save$/i }).click();
+      await expect(captureDialog).toBeHidden();
+
+      // Dismiss transient RefinementBar so it does not overlap the dropdown menu
+      const refinementToast = page
+        .locator('[role="status"]')
+        .filter({ hasText: /Added "Check Utility Meter Photo"/i });
+      if (await refinementToast.isVisible()) {
+        await refinementToast.getByRole("button", { name: /^Dismiss$/i }).click();
+        await expect(refinementToast).toBeHidden();
+      }
+
+      // Wait for Saved Offline header trigger and open Data & Sync popover
+      const syncTrigger = page.getByRole("button", { name: /Saved offline/i });
+      await expect(syncTrigger).toBeVisible({ timeout: 5_000 });
+      await syncTrigger.click();
+
+      const popover = page.getByRole("dialog", { name: /Data and Sync/i });
+      await expect(popover).toBeVisible();
+      await expect(popover.getByText(/North House/i)).toBeVisible();
+      await expect(popover.getByText(/80% of the cloud sync size limit/i)).toBeVisible();
+    },
+  },
+  {
+    id: "sync-conflict-modal",
+    label: "Cloud Sync — Conflict Review Modal (Two Versions Found)",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        (
+          window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: string }
+        ).__CASAOPS_E2E_SYNC_SCENARIO__ = "conflict_modal";
+      });
+    },
+    navigate: async (page) => {
+      // Wait for initial pull of rev 2 Sample Household from the fake sync harness
+      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
+        timeout: 5_000,
+      });
+
+      // Create one local synthetic task -> debounced push hits REMOTE_CONFLICT against Sam's rev 3
+      await page.getByRole("button", { name: /^Capture( new item)?$/i }).click();
+      const captureDialog = page.getByRole("dialog", { name: /Quick Capture/i });
+      await expect(captureDialog).toBeVisible();
+      await captureDialog.getByLabel(/^Title/i).fill("Measure Attic Hatch Opening");
+      await captureDialog.getByRole("button", { name: /^Save$/i }).click();
+      await expect(captureDialog).toBeHidden();
+
+      const conflictDialog = page.getByRole("dialog", { name: /Two Versions Found/i });
+      await expect(conflictDialog).toBeVisible({ timeout: 5_000 });
+      await expect(conflictDialog.getByRole("heading", { name: /^This Device$/i })).toBeVisible();
+      await expect(conflictDialog.getByRole("heading", { name: /Cloud Household/i })).toBeVisible();
+      await expect(conflictDialog.getByText(/Confirm Roof Flashing Quote/i)).toBeVisible();
+      await expect(conflictDialog.getByText(/Measure Attic Hatch Opening/i)).toBeVisible();
     },
   },
 ];

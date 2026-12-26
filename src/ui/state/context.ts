@@ -34,6 +34,8 @@ import type {
   PreImportBackupSummary,
   StorageAdapter,
   StorageError,
+  SyncAdapter,
+  SyncCoordinatorOptions,
 } from "../../storage";
 import type {
   CaptureContext,
@@ -175,6 +177,11 @@ export interface QuickSearchOpenOptions {
 export interface CasaOpsRuntimeDependencies {
   readonly storage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
   readonly fallbackStorageFactory?: () => StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
+  readonly syncAdapter?: SyncAdapter<CasaOpsGraph>;
+  readonly syncCoordinatorOptions?: Pick<
+    SyncCoordinatorOptions,
+    "debounceMs" | "requestTimeoutMs" | "retryBackoffMs" | "cloudSizeThresholds"
+  >;
   readonly clock?: () => IsoTimestamp;
   readonly localDateClock?: () => IsoDate;
   readonly idGenerator?: () => EntityId;
@@ -188,6 +195,8 @@ export interface CasaOpsRuntimeDependencies {
 export interface CasaOpsAppContextValue {
   readonly bootStatus: BootStatus;
   readonly bootError: StorageError | null;
+  readonly activeStorage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary> | null;
+  readonly localEditSeq: number;
   readonly graph: CasaOpsGraph;
   readonly derived: DerivedGraphState;
   readonly today: IsoDate;
@@ -475,7 +484,9 @@ export interface CasaOpsAppContextValue {
     | { readonly ok: true; readonly preImportBackupSaved: boolean }
     | { readonly ok: false; readonly error: StorageError }
   >;
-  readonly requestRestorePreImportBackup: () => Promise<boolean>;
+  readonly requestRestorePreImportBackup: (options?: {
+    readonly forceConfirm?: boolean;
+  }) => Promise<boolean>;
   readonly confirmRestorePreImportBackup: () => Promise<boolean>;
   readonly clearSampleData: () => Promise<boolean>;
   readonly requestClearLocalData: () => void;
@@ -484,7 +495,12 @@ export interface CasaOpsAppContextValue {
   readonly downloadUnsavedBackup: () => boolean;
   readonly requestDiscardUnsaved: () => void;
   readonly confirmDiscardUnsaved: () => Promise<boolean>;
-  readonly reloadFromStorage: () => Promise<void>;
+  readonly reloadFromStorage: (options?: {
+    readonly metadataOnly?: boolean;
+    readonly clearDemoFlag?: boolean;
+    readonly isExternalSync?: boolean;
+    readonly suppressExternalSyncToast?: boolean;
+  }) => Promise<void>;
 }
 
 export const CasaOpsAppContext = createContext<CasaOpsAppContextValue | null>(null);

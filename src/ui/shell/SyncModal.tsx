@@ -7,6 +7,7 @@ import {
   LogOut,
   RefreshCw,
   Users,
+  X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -46,29 +47,42 @@ function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
   );
 }
 
-function formatUploadSummary(summary: CasaOpsPayloadSummary): string {
+function formatSummaryParts(summary: CasaOpsPayloadSummary): string {
   const total = countSummaryEntities(summary);
-  const itemNoun = total === 1 ? "item" : "items";
   const taskNoun = summary.tasks === 1 ? "task" : "tasks";
   const spaceNoun = summary.spaces === 1 ? "space" : "spaces";
   const contactNoun = summary.contacts === 1 ? "contact" : "contacts";
-  return `${total} ${itemNoun}: ${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun}`;
+  const other = total - (summary.tasks + summary.spaces + summary.contacts);
+  const base = `${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun}`;
+  return other > 0 ? `${base}, ${other} other` : base;
+}
+
+function formatUploadSummary(summary: CasaOpsPayloadSummary): string {
+  const total = countSummaryEntities(summary);
+  const itemNoun = total === 1 ? "item" : "items";
+  return `${total} ${itemNoun}: ${formatSummaryParts(summary)}`;
 }
 
 function formatCompactCountSummary(summary: CasaOpsPayloadSummary): string {
   const total = countSummaryEntities(summary);
   const itemNoun = total === 1 ? "item" : "items";
-  const taskNoun = summary.tasks === 1 ? "task" : "tasks";
-  const spaceNoun = summary.spaces === 1 ? "space" : "spaces";
-  const contactNoun = summary.contacts === 1 ? "contact" : "contacts";
-  return `${total} ${itemNoun} (${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun})`;
+  return `${total} ${itemNoun} (${formatSummaryParts(summary)})`;
 }
 
 function formatShortTimestamp(isoTimestamp: string | null): string {
-  if (isoTimestamp === null || isoTimestamp.length < 16) {
+  if (isoTimestamp === null) {
     return "Not recorded";
   }
-  return isoTimestamp.slice(0, 16).replace("T", " ");
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return isoTimestamp.length >= 16 ? isoTimestamp.slice(0, 16).replace("T", " ") : "Not recorded";
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 function formatMemberCount(count: number): string {
@@ -189,11 +203,14 @@ export function SyncModal(): React.JSX.Element | null {
 
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const [eraseLocal, setEraseLocal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [stillPendingNotice, setStillPendingNotice] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   const resolvedView = isSyncModalOpen
@@ -209,6 +226,8 @@ export function SyncModal(): React.JSX.Element | null {
       setEraseLocal(false);
     }
     setCopyStatus("idle");
+    setCheckingAccess(false);
+    setStillPendingNotice(false);
   }, [resolvedMode]);
 
   // Cleanup clipboard feedback timer on unmount
@@ -249,21 +268,17 @@ export function SyncModal(): React.JSX.Element | null {
     };
   }, [isVisible]);
 
-  // Move focus to the first focusable control whenever the modal opens or switches modes
+  // Focus dialog container with preventScroll and reset body scrollTop to 0 so mobile never pre-scrolls
   useEffect(() => {
     if (!isVisible || resolvedMode === null) {
       return;
     }
     const dialogEl = dialogRef.current;
-    if (dialogEl === null) {
-      return;
+    if (dialogEl !== null) {
+      dialogEl.focus({ preventScroll: true });
     }
-    const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    const firstFocusable = focusables[0];
-    if (firstFocusable !== undefined) {
-      firstFocusable.focus();
-    } else {
-      dialogEl.focus();
+    if (bodyRef.current !== null) {
+      bodyRef.current.scrollTop = 0;
     }
   }, [isVisible, resolvedMode]);
 
@@ -299,7 +314,7 @@ export function SyncModal(): React.JSX.Element | null {
       }
       const current = document.activeElement;
       if (event.shiftKey) {
-        if (current === first || !dialogEl.contains(current)) {
+        if (current === first || current === dialogEl || !dialogEl.contains(current)) {
           event.preventDefault();
           last.focus();
         }
@@ -324,6 +339,21 @@ export function SyncModal(): React.JSX.Element | null {
     try {
       await action();
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckAccessAgain = async (): Promise<void> => {
+    setBusy(true);
+    setCheckingAccess(true);
+    setStillPendingNotice(false);
+    try {
+      const okRes = await checkSyncAccessAgain();
+      if (okRes) {
+        setStillPendingNotice(true);
+      }
+    } finally {
+      setCheckingAccess(false);
       setBusy(false);
     }
   };
@@ -361,6 +391,43 @@ export function SyncModal(): React.JSX.Element | null {
   const isCompact = resolvedView.mode !== "compare";
   const accountLabel = sync.user?.display_name || sync.user?.email || "your account";
 
+  const sharedNotices = (
+    <>
+      {errorNotice !== null ? (
+        <div className={styles.alertNotice} role="alert">
+          <p className={styles.alertText}>{errorNotice}</p>
+          <button
+            type="button"
+            className={styles.alertDismissButton}
+            aria-label="Dismiss notice"
+            onClick={dismissErrorNotice}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {inlineSyncError !== null ? (
+        <div className={styles.alertNotice} role="alert">
+          <p className={styles.alertText}>{inlineSyncError}</p>
+        </div>
+      ) : null}
+    </>
+  );
+
+  let signOutLeadText: string;
+  if (sync.active_household === null) {
+    signOutLeadText = eraseLocal
+      ? "You haven't connected a household yet. Signing out will permanently erase all local data on this device."
+      : "You haven't connected a household yet. Signing out keeps all local data on this device.";
+  } else if (eraseLocal) {
+    signOutLeadText =
+      "Signing out will erase household data from this device. Your Cloud copy remains safe in your household cloud account.";
+  } else {
+    signOutLeadText =
+      "Your household data stays saved on this device. Your Cloud copy also remains in your household cloud account.";
+  }
+
   return (
     <div className={styles.backdrop}>
       <div
@@ -371,26 +438,6 @@ export function SyncModal(): React.JSX.Element | null {
         tabIndex={-1}
         className={`${styles.dialog} ${isCompact ? styles.dialogCompact : ""}`}
       >
-        {errorNotice !== null ? (
-          <div className={styles.alertNotice} role="alert">
-            <p className={styles.alertText}>{errorNotice}</p>
-            <button
-              type="button"
-              className={styles.alertDismissButton}
-              aria-label="Dismiss notice"
-              onClick={dismissErrorNotice}
-            >
-              Dismiss
-            </button>
-          </div>
-        ) : null}
-
-        {inlineSyncError !== null ? (
-          <div className={styles.alertNotice} role="alert">
-            <p className={styles.alertText}>{inlineSyncError}</p>
-          </div>
-        ) : null}
-
         {resolvedView.mode === "sign_out" ? (
           <>
             <div className={styles.header}>
@@ -399,56 +446,59 @@ export function SyncModal(): React.JSX.Element | null {
               </h2>
             </div>
 
-            <p className={styles.intro}>
-              Your household data stays saved on this device. Your Cloud copy also remains in your
-              Firebase household (you can delete it anytime in Firebase Console).
-            </p>
+            <div ref={bodyRef} className={styles.body}>
+              {sharedNotices}
 
-            <label className={styles.checkboxLabel}>
-              <input
-                type="checkbox"
-                className={styles.checkboxInput}
-                checked={eraseLocal}
-                disabled={busy}
-                onChange={(event) => setEraseLocal(event.target.checked)}
-              />
-              <span>Also erase household data from this device (for shared computers)</span>
-            </label>
+              <p className={styles.intro}>{signOutLeadText}</p>
 
-            {hasUnsyncedLocalChanges ? (
-              <div
-                className={`${styles.alertNotice} ${eraseLocal ? "" : styles.alertNoticeWarning}`}
-                role="alert"
-              >
-                <AlertTriangle size={18} aria-hidden="true" />
-                <p className={styles.alertText}>
-                  {eraseLocal
-                    ? "Warning: you have unsynced changes on this device that will be permanently deleted if you erase this device."
-                    : "You have unsynced changes on this device — they will stay only on this device until you sign in again."}
-                </p>
+              <label className={styles.checkboxLabel}>
+                <input
+                  type="checkbox"
+                  className={styles.checkboxInput}
+                  checked={eraseLocal}
+                  disabled={busy}
+                  onChange={(event) => setEraseLocal(event.target.checked)}
+                />
+                <span>Also erase household data from this device (for shared computers)</span>
+              </label>
+
+              {hasUnsyncedLocalChanges ? (
+                <div
+                  className={`${styles.alertNotice} ${eraseLocal ? "" : styles.alertNoticeWarning}`}
+                  role="alert"
+                >
+                  <AlertTriangle size={18} aria-hidden="true" />
+                  <p className={styles.alertText}>
+                    {eraseLocal
+                      ? "Warning: you have unsynced changes on this device that will be permanently deleted if you erase this device."
+                      : "You have unsynced changes on this device — they will stay only on this device until you sign in again."}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+
+            <div className={styles.footer}>
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => closeSyncModal()}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.button} ${eraseLocal ? styles.buttonDanger : styles.buttonPrimary}`}
+                  disabled={busy}
+                  onClick={() => {
+                    void runAsync(() => confirmSignOutSync({ eraseLocalDevice: eraseLocal }));
+                  }}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>{eraseLocal ? "Sign Out & Erase Device" : "Sign Out"}</span>
+                </button>
               </div>
-            ) : null}
-
-            <div className={styles.actionRow}>
-              <button
-                type="button"
-                className={styles.button}
-                disabled={busy}
-                onClick={() => closeSyncModal()}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${eraseLocal ? styles.buttonDanger : styles.buttonPrimary}`}
-                disabled={busy}
-                onClick={() => {
-                  void runAsync(() => confirmSignOutSync({ eraseLocalDevice: eraseLocal }));
-                }}
-              >
-                <LogOut size={16} aria-hidden="true" />
-                <span>{eraseLocal ? "Sign Out & Erase Device" : "Sign Out"}</span>
-              </button>
             </div>
           </>
         ) : null}
@@ -459,76 +509,113 @@ export function SyncModal(): React.JSX.Element | null {
               <h2 id={headingId} className={styles.heading}>
                 Connect Your Account to a Household
               </h2>
+              <button
+                type="button"
+                className={styles.closeButton}
+                aria-label="Close dialog"
+                disabled={busy}
+                onClick={() => closeSyncModal()}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
             </div>
 
-            <p className={styles.intro}>
-              Signed in as {accountLabel}. Send your Account ID below to your household owner so
-              they can add you, then tap Check Again.
-            </p>
+            <div ref={bodyRef} className={styles.body}>
+              {sharedNotices}
 
-            <div className={styles.accountChipRow}>
-              <p className={styles.accountChipLabel}>Account ID</p>
-              <div className={styles.accountChipBox}>
-                <span className={styles.accountIdValue} title={sync.user?.uid ?? ""}>
-                  {sync.user?.uid ?? ""}
-                </span>
+              <p className={styles.intro}>
+                Signed in as {accountLabel}. Send your Account ID below to your household owner so
+                they can add you, then tap Check Again.
+              </p>
+
+              <div className={styles.accountChipRow}>
+                <p className={styles.accountChipLabel}>Account ID</p>
+                <div className={styles.accountChipBox}>
+                  <span className={styles.accountIdValue} title={sync.user?.uid ?? ""}>
+                    {sync.user?.uid ?? ""}
+                  </span>
+                  <button
+                    type="button"
+                    className={`${styles.button} ${styles.buttonInline}`}
+                    disabled={busy || !sync.user?.uid}
+                    onClick={() => {
+                      if (sync.user?.uid) {
+                        void handleCopyUid(sync.user.uid);
+                      }
+                    }}
+                  >
+                    {copyStatus === "copied" ? (
+                      <Check size={16} aria-hidden="true" />
+                    ) : (
+                      <Copy size={16} aria-hidden="true" />
+                    )}
+                    <span>{copyStatus === "copied" ? "Copied" : "Copy Account ID"}</span>
+                  </button>
+                </div>
+                {copyStatus === "copied" ? (
+                  <p className={styles.copyFeedback} role="status">
+                    Account ID copied to clipboard.
+                  </p>
+                ) : null}
+                {copyStatus === "failed" ? (
+                  <p
+                    className={`${styles.copyFeedback} ${styles.copyFeedbackWarning}`}
+                    role="status"
+                  >
+                    Could not copy automatically — select the Account ID above to copy it manually.
+                  </p>
+                ) : null}
+              </div>
+
+              {stillPendingNotice && sync.last_error === null ? (
+                <p className={styles.statusNotice} role="status">
+                  Still waiting for access — once your household owner adds your Account ID, tap
+                  Check Again.
+                </p>
+              ) : null}
+
+              <details className={styles.ownerDetails}>
+                <summary className={styles.ownerSummary}>
+                  Setting up your own household for the first time?
+                </summary>
+                <p className={styles.mutedNote}>
+                  Add this Account ID to your household&apos;s member list in your cloud setup, then
+                  tap Check Again.
+                </p>
+              </details>
+            </div>
+
+            <div className={styles.footer}>
+              <div className={styles.actionRow}>
                 <button
                   type="button"
-                  className={`${styles.button} ${styles.buttonInline}`}
-                  disabled={busy || !sync.user?.uid}
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => openSyncModal("sign_out")}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => closeSyncModal()}
+                >
+                  <span>Use Offline for Now</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.button} ${styles.buttonPrimary}`}
+                  disabled={busy}
                   onClick={() => {
-                    if (sync.user?.uid) {
-                      void handleCopyUid(sync.user.uid);
-                    }
+                    void handleCheckAccessAgain();
                   }}
                 >
-                  {copyStatus === "copied" ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  <span>{copyStatus === "copied" ? "Copied" : "Copy Account ID"}</span>
+                  <RefreshCw size={16} aria-hidden="true" />
+                  <span>{checkingAccess ? "Checking…" : "Check Again"}</span>
                 </button>
               </div>
-              {copyStatus === "copied" ? (
-                <p className={styles.copyFeedback} role="status">
-                  Account ID copied to clipboard.
-                </p>
-              ) : null}
-              {copyStatus === "failed" ? (
-                <p className={`${styles.copyFeedback} ${styles.copyFeedbackWarning}`} role="status">
-                  Could not copy automatically — select the Account ID above to copy it manually.
-                </p>
-              ) : null}
-            </div>
-
-            <p className={styles.mutedNote}>
-              Setting up your own household for the first time? Add this Account ID to your
-              household&apos;s <code className={styles.inlineCode}>member_uids</code> list in
-              Firebase Console, then tap Check Again.
-            </p>
-
-            <div className={styles.actionRow}>
-              <button
-                type="button"
-                className={styles.button}
-                disabled={busy}
-                onClick={() => openSyncModal("sign_out")}
-              >
-                <LogOut size={16} aria-hidden="true" />
-                <span>Sign Out</span>
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.buttonPrimary}`}
-                disabled={busy}
-                onClick={() => {
-                  void runAsync(checkSyncAccessAgain);
-                }}
-              >
-                <RefreshCw size={16} aria-hidden="true" />
-                <span>Check Again</span>
-              </button>
             </div>
           </>
         ) : null}
@@ -539,45 +626,68 @@ export function SyncModal(): React.JSX.Element | null {
               <h2 id={headingId} className={styles.heading}>
                 Choose a Household
               </h2>
-            </div>
-
-            <p className={styles.intro}>
-              Your account has access to multiple households. Choose which one to sync on this
-              device.
-            </p>
-
-            <div className={styles.householdList}>
-              {sync.available_households.map((household) => (
-                <button
-                  key={household.household_id}
-                  type="button"
-                  className={styles.householdCard}
-                  disabled={busy}
-                  onClick={() => {
-                    void runAsync(() => selectSyncHousehold(household.household_id));
-                  }}
-                >
-                  <Users size={18} aria-hidden="true" />
-                  <span className={styles.householdName} title={household.name}>
-                    {household.name}
-                  </span>
-                  <span className={styles.householdMeta}>
-                    {formatMemberCount(household.member_count)}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className={styles.actionRow}>
               <button
                 type="button"
-                className={styles.button}
+                className={styles.closeButton}
+                aria-label="Close dialog"
                 disabled={busy}
-                onClick={() => openSyncModal("sign_out")}
+                onClick={() => closeSyncModal()}
               >
-                <LogOut size={16} aria-hidden="true" />
-                <span>Sign Out</span>
+                <X size={18} aria-hidden="true" />
               </button>
+            </div>
+
+            <div ref={bodyRef} className={styles.body}>
+              {sharedNotices}
+
+              <p className={styles.intro}>
+                Your account has access to multiple households. Choose which one to sync on this
+                device.
+              </p>
+
+              <div className={styles.householdList}>
+                {sync.available_households.map((household) => (
+                  <button
+                    key={household.household_id}
+                    type="button"
+                    className={styles.householdCard}
+                    disabled={busy}
+                    onClick={() => {
+                      void runAsync(() => selectSyncHousehold(household.household_id));
+                    }}
+                  >
+                    <Users size={18} aria-hidden="true" />
+                    <span className={styles.householdName} title={household.name}>
+                      {household.name}
+                    </span>
+                    <span className={styles.householdMeta}>
+                      {formatMemberCount(household.member_count)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className={styles.footer}>
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => closeSyncModal()}
+                >
+                  <span>Use Offline for Now</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => openSyncModal("sign_out")}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </div>
           </>
         ) : null}
@@ -592,70 +702,79 @@ export function SyncModal(): React.JSX.Element | null {
               </h2>
             </div>
 
-            <p className={styles.intro}>
-              {resolvedView.conflict.kind === "remote_reset_upload"
-                ? `No remote snapshot currently exists for ${resolvedView.conflict.household_name}. Re-upload the household plan on this device to restore Cloud Sync?`
-                : `Your Cloud household ${resolvedView.conflict.household_name} is currently empty. Upload the household plan from this device to start syncing?`}
-            </p>
+            <div ref={bodyRef} className={styles.body}>
+              {sharedNotices}
 
-            <div className={styles.summaryCard}>
-              <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>Target household</span>
-                <span className={styles.summaryValue} title={resolvedView.conflict.household_name}>
-                  {resolvedView.conflict.household_name}
-                </span>
+              <p className={styles.intro}>
+                {resolvedView.conflict.kind === "remote_reset_upload"
+                  ? `No cloud copy currently exists for this household (${resolvedView.conflict.household_name}). Re-upload the household plan on this device to restore Cloud Sync?`
+                  : `Your Cloud household ${resolvedView.conflict.household_name} is currently empty. Upload the household plan from this device to start syncing?`}
+              </p>
+
+              <div className={styles.summaryCard}>
+                <div className={styles.summaryRow}>
+                  <span className={styles.summaryLabel}>Target household</span>
+                  <span
+                    className={styles.summaryValue}
+                    title={resolvedView.conflict.household_name}
+                  >
+                    {resolvedView.conflict.household_name}
+                  </span>
+                </div>
+                <div className={styles.summaryRow}>
+                  <span className={styles.summaryLabel}>On this device</span>
+                  <span
+                    className={styles.summaryValue}
+                    title={formatUploadSummary(resolvedView.conflict.local.summary)}
+                  >
+                    {formatUploadSummary(resolvedView.conflict.local.summary)}
+                  </span>
+                </div>
               </div>
-              <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>On this device</span>
-                <span
-                  className={styles.summaryValue}
-                  title={formatUploadSummary(resolvedView.conflict.local.summary)}
-                >
-                  {formatUploadSummary(resolvedView.conflict.local.summary)}
-                </span>
-              </div>
+
+              {resolvedView.conflict.local_exceeds_cloud_limit ? (
+                <div className={styles.alertNotice} role="alert">
+                  <AlertTriangle size={18} aria-hidden="true" />
+                  <p className={styles.alertText}>
+                    This device&apos;s household plan exceeds the cloud sync size limit (900 KB) and
+                    cannot be uploaded yet. Trim old notes or archive completed items, or save a
+                    local backup file.
+                  </p>
+                </div>
+              ) : null}
             </div>
 
-            {resolvedView.conflict.local_exceeds_cloud_limit ? (
-              <div className={styles.alertNotice} role="alert">
-                <AlertTriangle size={18} aria-hidden="true" />
-                <p className={styles.alertText}>
-                  This device&apos;s household plan exceeds the cloud sync size limit (900 KB) and
-                  cannot be uploaded yet. Trim old notes or archive completed items, or save a local
-                  backup file.
-                </p>
+            <div className={styles.footer}>
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => openSyncModal("sign_out")}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy}
+                  onClick={() => decideLaterSyncConflict()}
+                >
+                  Decide Later
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.button} ${styles.buttonPrimary}`}
+                  disabled={busy || resolvedView.conflict.local_exceeds_cloud_limit}
+                  onClick={() => {
+                    void runAsync(resolveSyncWithLocal);
+                  }}
+                >
+                  <CloudUpload size={16} aria-hidden="true" />
+                  <span>Upload to Cloud</span>
+                </button>
               </div>
-            ) : null}
-
-            <div className={styles.actionRow}>
-              <button
-                type="button"
-                className={styles.button}
-                disabled={busy}
-                onClick={() => openSyncModal("sign_out")}
-              >
-                <LogOut size={16} aria-hidden="true" />
-                <span>Sign Out</span>
-              </button>
-              <button
-                type="button"
-                className={styles.button}
-                disabled={busy}
-                onClick={() => decideLaterSyncConflict()}
-              >
-                Decide Later
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.buttonPrimary}`}
-                disabled={busy || resolvedView.conflict.local_exceeds_cloud_limit}
-                onClick={() => {
-                  void runAsync(resolveSyncWithLocal);
-                }}
-              >
-                <CloudUpload size={16} aria-hidden="true" />
-                <span>Upload to Cloud</span>
-              </button>
             </div>
           </>
         ) : null}
@@ -663,8 +782,10 @@ export function SyncModal(): React.JSX.Element | null {
         {resolvedView.mode === "compare" ? (
           <ConflictComparisonContent
             headingId={headingId}
+            bodyRef={bodyRef}
             conflict={resolvedView.conflict}
             busy={busy}
+            sharedNotices={sharedNotices}
             onDownloadBoth={downloadBothSyncBackups}
             onUseCloud={() => {
               void runAsync(resolveSyncWithCloud);
@@ -684,8 +805,10 @@ export function SyncModal(): React.JSX.Element | null {
 
 interface ConflictComparisonContentProps {
   readonly headingId: string;
+  readonly bodyRef: React.RefObject<HTMLDivElement | null>;
   readonly conflict: SyncConflictState;
   readonly busy: boolean;
+  readonly sharedNotices: React.ReactNode;
   readonly onDownloadBoth: () => void;
   readonly onUseCloud: () => void;
   readonly onKeepLocal: () => void;
@@ -696,8 +819,10 @@ interface ConflictComparisonContentProps {
 
 function ConflictComparisonContent({
   headingId,
+  bodyRef,
   conflict,
   busy,
+  sharedNotices,
   onDownloadBoth,
   onUseCloud,
   onKeepLocal,
@@ -705,6 +830,14 @@ function ConflictComparisonContent({
   onSignOut,
   onReloadApp,
 }: ConflictComparisonContentProps): React.JSX.Element {
+  const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
+  const conflictRevisionKey = `${conflict.local.revision}:${conflict.remote?.revision ?? 0}`;
+
+  useEffect(() => {
+    void conflictRevisionKey;
+    setDownloadStatus(null);
+  }, [conflictRevisionKey]);
+
   const localDiff = buildSideDiffRows(conflict.diff, "local");
   const remoteDiff = buildSideDiffRows(conflict.diff, "remote");
   const useCloudDisabled = busy || conflict.remote === null || conflict.remote_schema_unsupported;
@@ -721,185 +854,202 @@ function ConflictComparisonContent({
         </h2>
       </div>
 
-      <p className={styles.intro}>
-        Both this device and {conflict.household_name} have changes. Review the differences below —
-        nothing is overwritten until you choose.
-      </p>
+      <div ref={bodyRef} className={styles.body} data-testid="sync-modal-body">
+        {sharedNotices}
 
-      <div className={styles.comparisonGrid}>
-        <section className={styles.compareCard} data-testid="sync-compare-local">
-          <div className={styles.compareHeader}>
-            <h3 className={styles.compareTitle} title="This Device">
-              This Device
-            </h3>
-          </div>
-          <p className={styles.compareMeta}>
-            Last edited: {formatShortTimestamp(conflict.local.last_modified_at)}
-          </p>
-          <p className={styles.compareMeta}>{formatCompactCountSummary(conflict.local.summary)}</p>
+        <p className={styles.intro}>
+          Both this device and {conflict.household_name} have changes. Review the differences below
+          — nothing is overwritten until you choose.
+        </p>
 
-          <p className={styles.diffSectionTitle}>Differences</p>
-          {localDiff.rows.length > 0 ? (
-            <ul className={styles.diffList}>
-              {localDiff.rows.map((row) => (
-                <li key={row.key} className={styles.diffRow}>
-                  <span
-                    className={row.pill === "only" ? styles.diffPillOnly : styles.diffPillEdited}
-                  >
-                    {row.pillLabel}
-                  </span>
-                  <span className={styles.diffItemTitle} title={row.title}>
-                    {row.title}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.diffExtra}>
-              {conflict.diff?.has_non_entity_changes
-                ? "Notes, links, or metadata differ on this device."
-                : "No item-level differences highlighted on this side."}
-            </p>
-          )}
-
-          {localDiff.remainingCount > 0 ? (
-            <p className={styles.diffExtra}>+{localDiff.remainingCount} more</p>
-          ) : null}
-          {localDiff.nonEntitySummary !== null ? (
-            <p className={styles.diffExtra}>{localDiff.nonEntitySummary}</p>
-          ) : null}
-        </section>
-
-        <section className={styles.compareCard} data-testid="sync-compare-remote">
-          <div className={styles.compareHeader}>
-            <h3
-              className={styles.compareTitle}
-              title={`Cloud Household (${conflict.household_name})`}
-            >
-              Cloud Household ({conflict.household_name})
-            </h3>
-          </div>
-          <p className={styles.compareMeta}>
-            Last updated: {formatShortTimestamp(conflict.remote?.last_modified_at ?? null)}
-            {conflict.remote?.updated_by_label ? ` · by ${conflict.remote.updated_by_label}` : ""}
-          </p>
-          {conflict.remote !== null ? (
+        <div className={styles.comparisonGrid}>
+          <section className={styles.compareCard} data-testid="sync-compare-local">
+            <div className={styles.compareHeader}>
+              <h3 className={styles.compareTitle} title="This Device">
+                This Device
+              </h3>
+            </div>
             <p className={styles.compareMeta}>
-              {formatCompactCountSummary(conflict.remote.summary)}
+              Last edited: {formatShortTimestamp(conflict.local.last_modified_at)}
             </p>
-          ) : null}
-
-          <p className={styles.diffSectionTitle}>Differences</p>
-          {remoteDiff.rows.length > 0 ? (
-            <ul className={styles.diffList}>
-              {remoteDiff.rows.map((row) => (
-                <li key={row.key} className={styles.diffRow}>
-                  <span
-                    className={row.pill === "only" ? styles.diffPillOnly : styles.diffPillEdited}
-                  >
-                    {row.pillLabel}
-                  </span>
-                  <span className={styles.diffItemTitle} title={row.title}>
-                    {row.title}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.diffExtra}>
-              {conflict.diff?.has_non_entity_changes
-                ? "Notes, links, or metadata differ in Cloud."
-                : "No item-level differences highlighted on this side."}
+            <p className={styles.compareMeta}>
+              {formatCompactCountSummary(conflict.local.summary)}
             </p>
-          )}
 
-          {remoteDiff.remainingCount > 0 ? (
-            <p className={styles.diffExtra}>+{remoteDiff.remainingCount} more</p>
-          ) : null}
-          {remoteDiff.nonEntitySummary !== null ? (
-            <p className={styles.diffExtra}>{remoteDiff.nonEntitySummary}</p>
-          ) : null}
-        </section>
-      </div>
+            <p className={styles.diffSectionTitle}>Differences</p>
+            {localDiff.rows.length > 0 ? (
+              <ul className={styles.diffList}>
+                {localDiff.rows.map((row) => (
+                  <li key={row.key} className={styles.diffRow}>
+                    <span
+                      className={row.pill === "only" ? styles.diffPillOnly : styles.diffPillEdited}
+                    >
+                      {row.pillLabel}
+                    </span>
+                    <span className={styles.diffItemTitle} title={row.title}>
+                      {row.title}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={styles.diffExtra}>
+                {conflict.diff?.has_non_entity_changes
+                  ? "Notes, links, or metadata differ on this device."
+                  : "No item-level differences highlighted on this side."}
+              </p>
+            )}
 
-      <div>
-        <button type="button" className={styles.button} disabled={busy} onClick={onDownloadBoth}>
-          <Download size={16} aria-hidden="true" />
-          <span>Download Both Copies</span>
-        </button>
-      </div>
+            {localDiff.remainingCount > 0 ? (
+              <p className={styles.diffExtra}>+{localDiff.remainingCount} more</p>
+            ) : null}
+            {localDiff.nonEntitySummary !== null ? (
+              <p className={styles.diffExtra}>{localDiff.nonEntitySummary}</p>
+            ) : null}
+          </section>
 
-      {conflict.remote_schema_unsupported ? (
-        <div className={styles.alertNotice} role="alert">
-          <AlertTriangle size={18} aria-hidden="true" />
-          <p className={styles.alertText}>
-            Cloud uses a newer version of CasaOps. Reload to update this app before choosing a
-            version so nothing is downgraded or lost.
-          </p>
+          <section className={styles.compareCard} data-testid="sync-compare-remote">
+            <div className={styles.compareHeader}>
+              <h3
+                className={styles.compareTitle}
+                title={`Cloud Household (${conflict.household_name})`}
+              >
+                Cloud Household ({conflict.household_name})
+              </h3>
+            </div>
+            <p className={styles.compareMeta}>
+              Last updated: {formatShortTimestamp(conflict.remote?.last_modified_at ?? null)}
+              {conflict.remote?.updated_by_label ? ` · by ${conflict.remote.updated_by_label}` : ""}
+            </p>
+            {conflict.remote !== null ? (
+              <p className={styles.compareMeta}>
+                {formatCompactCountSummary(conflict.remote.summary)}
+              </p>
+            ) : null}
+
+            <p className={styles.diffSectionTitle}>Differences</p>
+            {remoteDiff.rows.length > 0 ? (
+              <ul className={styles.diffList}>
+                {remoteDiff.rows.map((row) => (
+                  <li key={row.key} className={styles.diffRow}>
+                    <span
+                      className={row.pill === "only" ? styles.diffPillOnly : styles.diffPillEdited}
+                    >
+                      {row.pillLabel}
+                    </span>
+                    <span className={styles.diffItemTitle} title={row.title}>
+                      {row.title}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={styles.diffExtra}>
+                {conflict.diff?.has_non_entity_changes
+                  ? "Notes, links, or metadata differ in Cloud."
+                  : "No item-level differences highlighted on this side."}
+              </p>
+            )}
+
+            {remoteDiff.remainingCount > 0 ? (
+              <p className={styles.diffExtra}>+{remoteDiff.remainingCount} more</p>
+            ) : null}
+            {remoteDiff.nonEntitySummary !== null ? (
+              <p className={styles.diffExtra}>{remoteDiff.nonEntitySummary}</p>
+            ) : null}
+          </section>
+        </div>
+
+        <div className={styles.downloadRow}>
           <button
             type="button"
-            className={`${styles.button} ${styles.buttonPrimary} ${styles.buttonInline}`}
+            className={`${styles.button} ${styles.buttonInline}`}
             disabled={busy}
-            onClick={onReloadApp}
+            onClick={() => {
+              onDownloadBoth();
+              setDownloadStatus(
+                conflict.remote !== null ? "Downloaded 2 backup files" : "Downloaded backup file",
+              );
+            }}
           >
-            <RefreshCw size={16} aria-hidden="true" />
-            <span>Reload App</span>
+            <Download size={16} aria-hidden="true" />
+            <span>Download Both Copies</span>
           </button>
+          {downloadStatus !== null ? (
+            <p className={styles.downloadFeedback} role="status">
+              {downloadStatus}
+            </p>
+          ) : null}
         </div>
-      ) : null}
 
-      {conflict.local_exceeds_cloud_limit ? (
-        <div className={styles.alertNotice} role="alert">
-          <AlertTriangle size={18} aria-hidden="true" />
-          <p className={styles.alertText}>
-            This device&apos;s household plan exceeds the cloud sync size limit (900 KB). Use Cloud
-            Version or trim local notes before uploading.
-          </p>
-        </div>
-      ) : null}
+        {conflict.remote_schema_unsupported ? (
+          <div className={styles.alertNotice} role="alert">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <p className={styles.alertText}>
+              Cloud uses a newer version of CasaOps. Reload to update this app before choosing a
+              version so nothing is downgraded or lost.
+            </p>
+            <button
+              type="button"
+              className={`${styles.button} ${styles.buttonPrimary} ${styles.buttonInline}`}
+              disabled={busy}
+              onClick={onReloadApp}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Reload App</span>
+            </button>
+          </div>
+        ) : null}
 
-      <div className={styles.resolutionGrid}>
-        <div className={styles.resolutionOption}>
+        {conflict.local_exceeds_cloud_limit ? (
+          <div className={styles.alertNotice} role="alert">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <p className={styles.alertText}>
+              This device&apos;s household plan exceeds the cloud sync size limit (900 KB). Use
+              Cloud Version or trim local notes before uploading.
+            </p>
+          </div>
+        ) : null}
+      </div>
+
+      <div className={styles.footer}>
+        <p className={styles.helperText}>
+          The other version is kept in Data &amp; Sync → Restore Previous Data.
+        </p>
+
+        <div className={styles.resolutionGrid}>
           <button
             type="button"
-            className={`${styles.button} ${styles.buttonPrimary}`}
-            disabled={useCloudDisabled}
-            onClick={onUseCloud}
-          >
-            Use Cloud Version
-          </button>
-          <p className={styles.helperText}>
-            Saves this device&apos;s version in Data &amp; Sync → Restore Previous Data.
-          </p>
-        </div>
-
-        <div className={styles.resolutionOption}>
-          <button
-            type="button"
-            className={styles.button}
+            className={`${styles.button} ${styles.buttonChoice}`}
             disabled={keepLocalDisabled}
             onClick={onKeepLocal}
           >
             Keep This Device
           </button>
-          <p className={styles.helperText}>
-            Saves the Cloud version in Data &amp; Sync → Restore Previous Data.
-          </p>
-        </div>
-      </div>
 
-      <div className={styles.secondaryFooter}>
-        <div className={styles.decideLaterBlock}>
-          <button type="button" className={styles.button} disabled={busy} onClick={onDecideLater}>
-            Decide Later
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonChoice}`}
+            disabled={useCloudDisabled}
+            onClick={onUseCloud}
+          >
+            Use Cloud Version
           </button>
-          <p className={styles.helperText}>Pauses sync; edits stay on this device</p>
         </div>
 
-        <button type="button" className={styles.button} disabled={busy} onClick={onSignOut}>
-          <LogOut size={16} aria-hidden="true" />
-          <span>Sign Out</span>
-        </button>
+        <div className={styles.secondaryFooter}>
+          <div className={styles.decideLaterBlock}>
+            <button type="button" className={styles.button} disabled={busy} onClick={onDecideLater}>
+              Decide Later
+            </button>
+            <p className={styles.helperText}>Pauses sync; edits stay on this device</p>
+          </div>
+
+          <button type="button" className={styles.button} disabled={busy} onClick={onSignOut}>
+            <LogOut size={16} aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        </div>
       </div>
     </>
   );

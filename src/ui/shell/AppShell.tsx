@@ -6,6 +6,7 @@ import type { CaptureContext } from "../capture/types";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./AppShell.module.css";
 import { DataBackupMenu } from "./DataBackupMenu";
 
@@ -93,10 +94,12 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     requestDiscardUnsaved,
   } = useCasaOpsApp();
 
+  const { isSyncModalOpen } = useCasaOpsSync();
   const isDesktop = useIsDesktop();
   const isModalActive =
     quickSearchOpen ||
     importModalOpen ||
+    isSyncModalOpen ||
     captureContext !== null ||
     discoveryExpansionTaskId !== null ||
     hasLayer4ModalOpen ||

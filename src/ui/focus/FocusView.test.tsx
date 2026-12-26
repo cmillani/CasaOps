@@ -4,6 +4,11 @@ import { type CasaOpsGraph, createEmptyGraph } from "../../domain";
 import { DEFAULT_NOW } from "../../test/domainFixtures";
 import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
 import { CasaOpsAppContext } from "../state/context";
+import {
+  CasaOpsSyncContext,
+  type CasaOpsSyncContextValue,
+  DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+} from "../state/syncContext";
 import { FocusView } from "./FocusView";
 
 function buildFocusBadgeGraph(): CasaOpsGraph {
@@ -210,5 +215,149 @@ describe("FocusView", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Blocked" })).toBeInTheDocument();
+  });
+
+  it("renders Cloud Sync sign-in CTA, inline auth error alert, and initial-pull loader on Empty State", () => {
+    restoreViewport = mockViewport("mobile");
+    const signInSync = vi.fn(async () => false);
+    const emptyCtx = createMockAppContext({
+      bootStatus: "empty",
+      isEmpty: true,
+      persistenceMode: "persistent",
+    });
+
+    const syncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      sync: {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+        status: "local_only",
+        last_error: {
+          code: "AUTH_POPUP_BLOCKED",
+          message: "Sign-in popup was blocked — allow popups for CasaOps and try again.",
+        },
+      },
+      isConfigured: true,
+      isSignedIn: false,
+      signInSync,
+    };
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(
+      screen.getByText(
+        /Works offline on this device — or sign in with Google to sync your household across devices\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/100% offline/i)).not.toBeInTheDocument();
+
+    const signInButton = screen.getByRole("button", {
+      name: /Sign in with Google to load your household/i,
+    });
+    fireEvent.click(signInButton);
+    expect(signInSync).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Sign-in popup was blocked — allow popups for CasaOps and try again\./i,
+    );
+
+    // Initial pull loading state: shows ONLY calm loading panel and hides capture/import/sample buttons
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "connecting",
+              is_initial_pull_loading: true,
+              last_error: null,
+            },
+            isSignedIn: true,
+          }}
+        >
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText(/Loading your household from Cloud Sync/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /\+ Capture First Item/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Import JSON Backup/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Load Sample Household/i }),
+    ).not.toBeInTheDocument();
+
+    // Signed in (even before connected, e.g. access_pending) -> Load Sample Household is disabled
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "access_pending",
+              is_initial_pull_loading: false,
+              last_error: null,
+            },
+            isConnected: false,
+            isSignedIn: true,
+          }}
+        >
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const sampleBtn = screen.getByRole("button", { name: /Load Sample Household/i });
+    expect(sampleBtn).toBeDisabled();
+    expect(screen.getByText(/unavailable while signed in to Cloud Sync/i)).toBeInTheDocument();
+  });
+
+  it("renders Cloud Sync sign-in CTA and inline error in Sample Household banner when signed out", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFocusBadgeGraph();
+    const signInSync = vi.fn(async () => false);
+    const demoCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      isDemoActive: true,
+      isDemoBannerDismissed: false,
+    });
+    const syncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      sync: {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+        status: "local_only",
+        last_error: {
+          code: "AUTH_FAILED",
+          message: "Google sign-in failed. Please retry.",
+        },
+      },
+      isConfigured: true,
+      isSignedIn: false,
+      signInSync,
+    };
+
+    render(
+      <CasaOpsAppContext.Provider value={demoCtx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Sign in with Google to load your household/i }),
+    );
+    expect(signInSync).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Google sign-in failed\. Please retry\./i);
   });
 });

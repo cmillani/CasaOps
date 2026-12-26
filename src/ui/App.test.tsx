@@ -7,6 +7,7 @@ import { err, ok } from "../domain";
 import {
   type CasaOpsPayloadSummary,
   createCasaOpsMemoryStorage,
+  FakeSyncAdapter,
   type StorageAdapter,
   type StorageError,
 } from "../storage";
@@ -505,6 +506,78 @@ describe("App root assembly", () => {
     expect(
       await screen.findByRole("dialog", { name: /expand into follow-up work/i }),
     ).toBeInTheDocument();
+
+    storage.close();
+  });
+
+  it("preserves Phase 1 zero-config parity with zero cloud sync CTA when VITE_FIREBASE_* is unset", async () => {
+    const storage = createCasaOpsMemoryStorage();
+    render(
+      <App
+        dependencies={{
+          storage,
+          clock: () => "2026-04-09T10:00:00.000Z",
+          localDateClock: () => "2026-04-09",
+        }}
+      />,
+    );
+
+    await screen.findByRole("button", { name: /load sample household/i });
+    expect(
+      screen.queryByRole("button", { name: /sign in with google to load your household/i }),
+    ).not.toBeInTheDocument();
+    storage.close();
+  });
+
+  it("wires CasaOpsSyncProvider, SyncModal, SyncToast, and AppShell shortcut suppression when syncAdapter is configured", async () => {
+    const user = userEvent.setup();
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => "2026-04-09T10:00:00.000Z",
+      localDateClock: () => "2026-04-09",
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: null,
+      households: [],
+      clock: () => "2026-04-09T10:00:00.000Z",
+    });
+    syncAdapter.setNextSignInOutcome(
+      ok({
+        uid: "uid_app_1",
+        display_name: "Alex",
+        email: "alex@example.test",
+      }),
+    );
+
+    render(
+      <App
+        dependencies={{
+          storage,
+          syncAdapter,
+          syncCoordinatorOptions: { debounceMs: 10 },
+          clock: () => "2026-04-09T10:00:00.000Z",
+          localDateClock: () => "2026-04-09",
+        }}
+      />,
+    );
+
+    // Empty state displays secondary Sign in with Google CTA
+    const signInCta = await screen.findByRole("button", {
+      name: /sign in with google to load your household/i,
+    });
+    await user.click(signInCta);
+
+    // 0 households -> SyncModal auto-opens Access Pending
+    const accessDialog = await screen.findByRole("dialog", {
+      name: /connect your account to a household/i,
+    });
+    expect(accessDialog).toBeInTheDocument();
+
+    // AppShell global shortcut "c" must NOT open QuickCaptureDrawer while SyncModal is open
+    await user.keyboard("c");
+    expect(screen.queryByRole("dialog", { name: /quick capture/i })).not.toBeInTheDocument();
 
     storage.close();
   });

@@ -2,17 +2,37 @@ import { AlertTriangle, Download, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { type EntityId, getEntityTitle } from "../../domain";
+import type { CasaOpsPayloadSummary } from "../../storage";
 import { useCasaOpsApp } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImpactConfirmDialogs.module.css";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function formatSnapshotSummary(summary: CasaOpsPayloadSummary): string {
+  const total =
+    summary.spaces +
+    summary.gates +
+    summary.deliverables +
+    summary.tasks +
+    summary.bundles +
+    summary.contacts;
+  const other = total - (summary.tasks + summary.spaces + summary.contacts);
+  const taskNoun = summary.tasks === 1 ? "task" : "tasks";
+  const spaceNoun = summary.spaces === 1 ? "space" : "spaces";
+  const contactNoun = summary.contacts === 1 ? "contact" : "contacts";
+  const base = `${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun}`;
+  const breakdown = other > 0 ? `${base}, ${other} other` : base;
+  return `${total} ${total === 1 ? "item" : "items"} (${breakdown})`;
+}
 
 export function ImpactConfirmDialogs(): React.JSX.Element | null {
   const {
     pendingDialog,
     closePendingDialog,
     graph,
+    preImportBackup,
     confirmDeferEntity,
     confirmCancelEntity,
     completeOrUnlock,
@@ -22,17 +42,30 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
     exportBackupJson,
     downloadUnsavedBackup,
   } = useCasaOpsApp();
+  const {
+    sync,
+    isConnected,
+    isSignedIn,
+    syncNow,
+    reopenSyncConflict,
+    disconnectSyncForLocalAction,
+  } = useCasaOpsSync();
+  const isSyncActive = isConnected || isSignedIn;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descId = useId();
 
   const isOpen = pendingDialog !== null;
+  const pendingKind = pendingDialog?.kind ?? null;
 
   // Capture/restore focus and initialize focus inside dialog.
   useEffect(() => {
+    void pendingKind;
+    setActionError(null);
     if (!isOpen) {
       setIsSubmitting(false);
       return;
@@ -56,15 +89,15 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
         target.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, pendingKind]);
 
-  // Escape closes the active confirmation dialog.
+  // Escape closes the active confirmation dialog (blocked while submitting).
   useEffect(() => {
     if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isSubmitting) {
         event.preventDefault();
         closePendingDialog();
       }
@@ -73,7 +106,7 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, closePendingDialog]);
+  }, [isOpen, isSubmitting, closePendingDialog]);
 
   if (pendingDialog === null) {
     return null;
@@ -111,6 +144,7 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
 
   const runConfirm = async (action: () => Promise<unknown>) => {
     setIsSubmitting(true);
+    setActionError(null);
     try {
       await action();
     } finally {
@@ -324,7 +358,34 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
     case "rollback": {
       const count = pendingDialog.unexportedChangeCount;
       heading = "Restore previous data?";
-      lead = `Restoring your pre-import snapshot will overwrite ${count} newer ${count === 1 ? "change" : "changes"} made since the import.`;
+      lead =
+        count > 0
+          ? `Restoring your previous household snapshot will overwrite ${count} newer ${count === 1 ? "change" : "changes"} on this device.`
+          : "Restoring your previous household snapshot will replace the current data on this device.";
+      body = (
+        <>
+          {preImportBackup !== null ? (
+            <div className={styles.sectionMuted}>
+              <h3 className={styles.sectionHeading}>Previous household snapshot</h3>
+              <p className={styles.mutedNote}>
+                Saved {preImportBackup.saved_at.slice(0, 10)}
+                {preImportBackup.summary !== null
+                  ? ` · ${formatSnapshotSummary(preImportBackup.summary)}`
+                  : ""}
+              </p>
+            </div>
+          ) : null}
+          {isSyncActive ? (
+            <div className={styles.section}>
+              <h3 className={styles.sectionHeading}>Cloud Sync active</h3>
+              <p className={styles.mutedNote}>
+                Restoring and syncing replaces your household plan on this device and all synced
+                devices.
+              </p>
+            </div>
+          ) : null}
+        </>
+      );
       actions = (
         <>
           <button
@@ -346,22 +407,90 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
           >
             Cancel
           </button>
-          <button
-            type="button"
-            className={styles.dangerButton}
-            disabled={isSubmitting}
-            onClick={() => {
-              void runConfirm(() => confirmRestorePreImportBackup());
-            }}
-          >
-            Restore Previous Data
-          </button>
+          {isSyncActive ? (
+            <>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={isSubmitting}
+                onClick={() => {
+                  void runConfirm(async () => {
+                    const disconnected = await disconnectSyncForLocalAction();
+                    if (!disconnected) {
+                      setActionError(
+                        "Could not disconnect Cloud Sync before restoring. Try again or sign out first.",
+                      );
+                      return;
+                    }
+                    await confirmRestorePreImportBackup();
+                  });
+                }}
+              >
+                Disconnect Sync &amp; Restore Locally
+              </button>
+              <button
+                type="button"
+                className={styles.dangerButton}
+                disabled={isSubmitting}
+                onClick={() => {
+                  void runConfirm(async () => {
+                    const restored = await confirmRestorePreImportBackup();
+                    if (restored) {
+                      if (sync.conflict !== null) {
+                        void reopenSyncConflict();
+                      } else {
+                        void syncNow();
+                      }
+                    }
+                  });
+                }}
+              >
+                Restore &amp; Sync to All Devices
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={styles.dangerButton}
+              disabled={isSubmitting}
+              onClick={() => {
+                void runConfirm(() => confirmRestorePreImportBackup());
+              }}
+            >
+              Restore Previous Data
+            </button>
+          )}
         </>
       );
       break;
     }
 
     case "clear_all": {
+      const handleConfirmClear = async () => {
+        if (isSignedIn) {
+          const disconnected = await disconnectSyncForLocalAction();
+          if (!disconnected) {
+            setActionError(
+              "Could not disconnect Cloud Sync before clearing local data. Try again or sign out first.",
+            );
+            return;
+          }
+        }
+        await confirmClearLocalData();
+      };
+
+      if (isSignedIn) {
+        body = (
+          <div className={styles.section}>
+            <h3 className={styles.sectionHeading}>Cloud Sync will disconnect first</h3>
+            <p className={styles.mutedNote}>
+              Your Cloud household data stays safe, but any offline edits not yet synced from this
+              device will be permanently lost.
+            </p>
+          </div>
+        );
+      }
+
       if (pendingDialog.isUnmodifiedDemo) {
         heading = "Clear sample household data?";
         lead = "This removes the built-in sample demo items so you can start with an empty plan.";
@@ -380,10 +509,10 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
               className={styles.dangerButton}
               disabled={isSubmitting}
               onClick={() => {
-                void runConfirm(() => confirmClearLocalData());
+                void runConfirm(handleConfirmClear);
               }}
             >
-              Clear Sample Data
+              {isSignedIn ? "Disconnect & Clear Local Data" : "Clear Sample Data"}
             </button>
           </>
         );
@@ -422,10 +551,10 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
               className={styles.dangerButton}
               disabled={isSubmitting}
               onClick={() => {
-                void runConfirm(() => confirmClearLocalData());
+                void runConfirm(handleConfirmClear);
               }}
             >
-              Clear All Data
+              {isSignedIn ? "Disconnect & Clear Local Data" : "Clear All Data"}
             </button>
           </>
         );
@@ -481,7 +610,11 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
         tabIndex={-1}
         aria-label="Dismiss overlay"
         className={styles.backdropButton}
-        onClick={closePendingDialog}
+        onClick={() => {
+          if (!isSubmitting) {
+            closePendingDialog();
+          }
+        }}
       />
       <div
         ref={dialogRef}
@@ -504,7 +637,12 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
             type="button"
             className={styles.closeButton}
             aria-label="Close dialog"
-            onClick={closePendingDialog}
+            disabled={isSubmitting}
+            onClick={() => {
+              if (!isSubmitting) {
+                closePendingDialog();
+              }
+            }}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -513,6 +651,12 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
         <p id={descId} className={styles.lead}>
           {lead}
         </p>
+
+        {actionError !== null ? (
+          <p className={styles.errorNotice} role="alert">
+            {actionError}
+          </p>
+        ) : null}
 
         {body}
 
