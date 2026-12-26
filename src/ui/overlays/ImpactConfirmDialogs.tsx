@@ -3,6 +3,7 @@ import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { type EntityId, getEntityTitle } from "../../domain";
 import { useCasaOpsApp } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImpactConfirmDialogs.module.css";
 
 const FOCUSABLE_SELECTOR =
@@ -22,6 +23,7 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
     exportBackupJson,
     downloadUnsavedBackup,
   } = useCasaOpsApp();
+  const { isConnected, isSignedIn, syncNow, disconnectSyncForLocalAction } = useCasaOpsSync();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -324,7 +326,20 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
     case "rollback": {
       const count = pendingDialog.unexportedChangeCount;
       heading = "Restore previous data?";
-      lead = `Restoring your pre-import snapshot will overwrite ${count} newer ${count === 1 ? "change" : "changes"} made since the import.`;
+      lead =
+        count > 0
+          ? `Restoring your pre-import snapshot will overwrite ${count} newer ${count === 1 ? "change" : "changes"} made since the import.`
+          : "Restoring your previous snapshot will replace the current data on this device.";
+      if (isConnected) {
+        body = (
+          <div className={styles.section}>
+            <h3 className={styles.sectionHeading}>Cloud Sync active</h3>
+            <p className={styles.mutedNote}>
+              This replaces your household plan on all synced devices.
+            </p>
+          </div>
+        );
+      }
       actions = (
         <>
           <button
@@ -346,22 +361,79 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
           >
             Cancel
           </button>
-          <button
-            type="button"
-            className={styles.dangerButton}
-            disabled={isSubmitting}
-            onClick={() => {
-              void runConfirm(() => confirmRestorePreImportBackup());
-            }}
-          >
-            Restore Previous Data
-          </button>
+          {isConnected ? (
+            <>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={isSubmitting}
+                onClick={() => {
+                  void runConfirm(async () => {
+                    const disconnected = await disconnectSyncForLocalAction();
+                    if (disconnected) {
+                      await confirmRestorePreImportBackup();
+                    }
+                  });
+                }}
+              >
+                Disconnect Sync &amp; Keep Local Only
+              </button>
+              <button
+                type="button"
+                className={styles.dangerButton}
+                disabled={isSubmitting}
+                onClick={() => {
+                  void runConfirm(async () => {
+                    const restored = await confirmRestorePreImportBackup();
+                    if (restored) {
+                      void syncNow();
+                    }
+                  });
+                }}
+              >
+                Sync to All Devices
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={styles.dangerButton}
+              disabled={isSubmitting}
+              onClick={() => {
+                void runConfirm(() => confirmRestorePreImportBackup());
+              }}
+            >
+              Restore Previous Data
+            </button>
+          )}
         </>
       );
       break;
     }
 
     case "clear_all": {
+      const handleConfirmClear = async () => {
+        if (isSignedIn) {
+          const disconnected = await disconnectSyncForLocalAction();
+          if (!disconnected) {
+            return;
+          }
+        }
+        await confirmClearLocalData();
+      };
+
+      if (isSignedIn) {
+        body = (
+          <div className={styles.section}>
+            <h3 className={styles.sectionHeading}>Cloud Sync will disconnect first</h3>
+            <p className={styles.mutedNote}>
+              Your Cloud household data stays safe, but any offline edits not yet synced from this
+              device will be permanently lost.
+            </p>
+          </div>
+        );
+      }
+
       if (pendingDialog.isUnmodifiedDemo) {
         heading = "Clear sample household data?";
         lead = "This removes the built-in sample demo items so you can start with an empty plan.";
@@ -380,7 +452,7 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
               className={styles.dangerButton}
               disabled={isSubmitting}
               onClick={() => {
-                void runConfirm(() => confirmClearLocalData());
+                void runConfirm(handleConfirmClear);
               }}
             >
               Clear Sample Data
@@ -422,7 +494,7 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
               className={styles.dangerButton}
               disabled={isSubmitting}
               onClick={() => {
-                void runConfirm(() => confirmClearLocalData());
+                void runConfirm(handleConfirmClear);
               }}
             >
               Clear All Data

@@ -13,6 +13,7 @@ import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CasaOpsPayloadSummary, ImportPreview, StorageError } from "../../storage";
 import { useCasaOpsApp } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImportBackupModal.module.css";
 
 function readFileText(file: File): Promise<string> {
@@ -104,6 +105,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
     exportRawRecoveryJson,
     reloadFromStorage,
   } = useCasaOpsApp();
+  const { isConnected, syncNow, disconnectSyncForLocalAction } = useCasaOpsSync();
 
   const [rawJson, setRawJson] = useState("");
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
@@ -205,19 +207,31 @@ export function ImportBackupModal(): React.JSX.Element | null {
     }
   };
 
-  const handleCommit = async () => {
+  const handleCommit = async (mode: "local" | "sync_all" | "disconnect_local" = "local") => {
     if (preview === null || preview.current_state === "unsupported_version") {
       return;
     }
     setIsBusy(true);
     setCommitNotice(null);
     try {
+      if (mode === "disconnect_local") {
+        const disconnected = await disconnectSyncForLocalAction();
+        if (!disconnected) {
+          setCommitNotice(
+            "Could not disconnect Cloud Sync before importing. Try again or sign out first.",
+          );
+          return;
+        }
+      }
       const result = await commitImportJson(rawJson, {
         expectedRevision: preview.current_revision,
         exportCurrentFirst: preview.current_state === "valid" ? exportCurrentFirst : false,
       });
       if (result.ok) {
         closeImportModal();
+        if (mode === "sync_all") {
+          void syncNow();
+        }
         return;
       }
       if (result.error.code === "REVISION_CONFLICT") {
@@ -466,8 +480,9 @@ export function ImportBackupModal(): React.JSX.Element | null {
               <div className={styles.warningBox}>
                 <p className={styles.errorLead}>Step 3 — Full Replace Notice</p>
                 <p className={styles.errorReason}>
-                  Importing replaces all local data on this device. CasaOps does not merge backups
-                  across devices.
+                  {isConnected
+                    ? "This replaces your household plan on all synced devices. Importing replaces all local data on this device — CasaOps does not merge backups across devices."
+                    : "Importing replaces all local data on this device. CasaOps does not merge backups across devices."}
                 </p>
               </div>
 
@@ -575,16 +590,41 @@ export function ImportBackupModal(): React.JSX.Element | null {
                 <ArrowLeft size={16} aria-hidden="true" />
                 <span>Choose Different File</span>
               </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.dangerButton}`}
-                disabled={isBusy || preview.current_state === "unsupported_version"}
-                onClick={() => {
-                  void handleCommit();
-                }}
-              >
-                <span>Replace Local Data</span>
-              </button>
+              {isConnected ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.button}
+                    disabled={isBusy || preview.current_state === "unsupported_version"}
+                    onClick={() => {
+                      void handleCommit("disconnect_local");
+                    }}
+                  >
+                    <span>Disconnect Sync &amp; Keep Local Only</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.button} ${styles.dangerButton}`}
+                    disabled={isBusy || preview.current_state === "unsupported_version"}
+                    onClick={() => {
+                      void handleCommit("sync_all");
+                    }}
+                  >
+                    <span>Sync to All Devices</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={`${styles.button} ${styles.dangerButton}`}
+                  disabled={isBusy || preview.current_state === "unsupported_version"}
+                  onClick={() => {
+                    void handleCommit("local");
+                  }}
+                >
+                  <span>Replace Local Data</span>
+                </button>
+              )}
             </>
           )}
         </div>

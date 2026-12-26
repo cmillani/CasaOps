@@ -78,6 +78,8 @@ export function createMockAppContext(
   return {
     bootStatus: isEmpty ? "empty" : "ready",
     bootError: null,
+    activeStorage: null,
+    localEditSeq: 0,
     graph,
     derived,
     today,

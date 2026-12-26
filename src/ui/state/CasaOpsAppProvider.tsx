@@ -386,6 +386,7 @@ export function CasaOpsAppProvider({
   const [drawerScrollTarget, setDrawerScrollTarget] = useState<DrawerScrollTarget>(null);
   const [isDrawerDirty, setIsDrawerDirty] = useState<boolean>(false);
   const [lastExternalSyncSeq, setLastExternalSyncSeq] = useState<number>(0);
+  const [localEditSeq, setLocalEditSeq] = useState<number>(0);
   const [lastLocalDeletedIds, setLastLocalDeletedIds] = useState<readonly EntityId[]>([]);
   const [focusSession, setFocusSession] = useState<FocusUiSessionState>(() =>
     loadFocusSessionState(),
@@ -520,7 +521,11 @@ export function CasaOpsAppProvider({
   const loadFromAdapter = useCallback(
     async (
       adapter: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>,
-      options?: { readonly isExternalSync?: boolean },
+      options?: {
+        readonly isExternalSync?: boolean;
+        readonly suppressExternalSyncToast?: boolean;
+        readonly clearDemoFlag?: boolean;
+      },
     ): Promise<CasaOpsGraph | null> => {
       if (unsavedStateRef.current !== null) {
         return null;
@@ -574,7 +579,7 @@ export function CasaOpsAppProvider({
       bootStatusRef.current = nextStatus;
       setBootStatus(nextStatus);
 
-      if (isGraphEmpty(nextGraph)) {
+      if (options?.clearDemoFlag === true || isGraphEmpty(nextGraph)) {
         writeDemoFlag(null);
         setDemoFlag(null);
         setIsDemoBannerDismissed(false);
@@ -588,37 +593,53 @@ export function CasaOpsAppProvider({
         setLastExternalSyncSeq((prev) => prev + 1);
         setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
         undoSnapshotRef.current = null;
-        const activeRefinement = refinementRef.current;
-        if (
-          activeRefinement?.showNoteAction &&
-          activeRefinement.targetEntityId !== null &&
-          hasEntityId(nextGraph, activeRefinement.targetEntityId)
-        ) {
-          const preserved: RefinementState = {
-            ...activeRefinement,
-            canUndo: false,
-            undoLabel: null,
-            canUndoNote: false,
-            flipUndoLabel: null,
-          };
-          refinementRef.current = preserved;
-          setRefinement(preserved);
+        if (options.suppressExternalSyncToast === true) {
+          setErrorNotice(null);
+          const activeRefinement = refinementRef.current;
+          if (activeRefinement !== null) {
+            const clearedUndo: RefinementState = {
+              ...activeRefinement,
+              canUndo: false,
+              undoLabel: null,
+              canUndoNote: false,
+              flipUndoLabel: null,
+            };
+            refinementRef.current = clearedUndo;
+            setRefinement(clearedUndo);
+          }
         } else {
-          const notice: RefinementState = {
-            id: nextRefinementId(),
-            summary: "Updated from another tab",
-            targetEntityId: null,
-            targetEntityType: null,
-            showDatePresets: false,
-            showNoteAction: false,
-            canUndo: false,
-            undoLabel: null,
-            canUndoNote: false,
-            flipUndoLabel: null,
-            promotions: [],
-          };
-          refinementRef.current = notice;
-          setRefinement(notice);
+          const activeRefinement = refinementRef.current;
+          if (
+            activeRefinement?.showNoteAction &&
+            activeRefinement.targetEntityId !== null &&
+            hasEntityId(nextGraph, activeRefinement.targetEntityId)
+          ) {
+            const preserved: RefinementState = {
+              ...activeRefinement,
+              canUndo: false,
+              undoLabel: null,
+              canUndoNote: false,
+              flipUndoLabel: null,
+            };
+            refinementRef.current = preserved;
+            setRefinement(preserved);
+          } else {
+            const notice: RefinementState = {
+              id: nextRefinementId(),
+              summary: "Updated from another tab",
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              canUndo: false,
+              undoLabel: null,
+              canUndoNote: false,
+              flipUndoLabel: null,
+              promotions: [],
+            };
+            refinementRef.current = notice;
+            setRefinement(notice);
+          }
         }
       }
 
@@ -637,6 +658,17 @@ export function CasaOpsAppProvider({
   useEffect(() => {
     const unsubscribe = activeStorage.subscribe((event) => {
       if (!mountedRef.current) {
+        return;
+      }
+
+      if (event.type === "SNAPSHOT_UPDATED" && event.cause === "remote_sync") {
+        if (unsavedStateRef.current !== null) {
+          return;
+        }
+        void loadFromAdapter(activeStorage, {
+          isExternalSync: true,
+          suppressExternalSyncToast: true,
+        });
         return;
       }
 
@@ -820,6 +852,7 @@ export function CasaOpsAppProvider({
       setRevision(saved.value.revision);
       metaRef.current = saved.value.meta;
       setMeta(saved.value.meta);
+      setLocalEditSeq((prev) => prev + 1);
       setErrorNotice(null);
 
       const nextStatus = resolveLoadedBootStatus(nextGraph, adapter.persistence_mode);
@@ -3599,6 +3632,7 @@ export function CasaOpsAppProvider({
     setRevision(saved.value.revision);
     metaRef.current = saved.value.meta;
     setMeta(saved.value.meta);
+    setLocalEditSeq((prev) => prev + 1);
     setErrorNotice(null);
 
     const nextStatus = resolveLoadedBootStatus(dirty.graph, adapter.persistence_mode);
@@ -3635,9 +3669,19 @@ export function CasaOpsAppProvider({
     return true;
   }, [loadFromAdapter]);
 
-  const reloadFromStorage = useCallback(async (): Promise<void> => {
-    await loadFromAdapter(activeStorageRef.current);
-  }, [loadFromAdapter]);
+  const reloadFromStorage = useCallback(
+    async (options?: { readonly clearDemoFlag?: boolean }): Promise<void> => {
+      if (options?.clearDemoFlag === true) {
+        writeDemoFlag(null);
+        setDemoFlag(null);
+        setIsDemoBannerDismissed(false);
+      }
+      await loadFromAdapter(activeStorageRef.current, {
+        ...(options?.clearDemoFlag === true ? { clearDemoFlag: true } : {}),
+      });
+    },
+    [loadFromAdapter],
+  );
 
   // Derived graph & freshness memoization
   const derived = useMemo(
@@ -3674,6 +3718,8 @@ export function CasaOpsAppProvider({
     () => ({
       bootStatus,
       bootError,
+      activeStorage,
+      localEditSeq,
       graph: effectiveGraph,
       derived,
       today,
@@ -3832,6 +3878,7 @@ export function CasaOpsAppProvider({
       reloadFromStorage,
     }),
     [
+      activeStorage,
       addAdvancesEdge,
       addDependencyEdge,
       addFulfillsEdge,
@@ -3910,6 +3957,7 @@ export function CasaOpsAppProvider({
       lastLocalDeletedIds,
       linkContactToEntity,
       loadSampleHousehold,
+      localEditSeq,
       meta,
       openBulkWireModal,
       openCapture,

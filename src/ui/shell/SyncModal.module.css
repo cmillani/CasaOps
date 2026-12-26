@@ -52,6 +52,7 @@
 
 .alertNotice {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
@@ -62,6 +63,10 @@
   color: var(--color-status-overdue-ink);
   font-size: 0.875rem;
   line-height: 1.4;
+}
+
+.alertNotice > svg {
+  flex-shrink: 0;
 }
 
 .alertNoticeWarning {

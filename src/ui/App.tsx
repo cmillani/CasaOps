@@ -6,11 +6,13 @@ import {
   type CasaOpsPayloadSummary,
   createCasaOpsIndexedDbStorage,
   createCasaOpsMemoryStorage,
+  createFirestoreSyncAdapter,
   type StorageAdapter,
 } from "../storage";
 import styles from "./App.module.css";
 import { QuickCaptureDrawer } from "./capture/QuickCaptureDrawer";
 import { PwaUpdateBanner } from "./components/PwaUpdateBanner";
+import { SyncToast } from "./components/SyncToast";
 import { DiscoveryExpansionDrawer } from "./discovery/DiscoveryExpansionDrawer";
 import { ExploreHub } from "./explore/ExploreHub";
 import { FocusView } from "./focus/FocusView";
@@ -27,8 +29,11 @@ import { AppShell } from "./shell/AppShell";
 import { ImportBackupModal } from "./shell/ImportBackupModal";
 import { QuickSearchModal } from "./shell/QuickSearchModal";
 import { StorageRecoveryView } from "./shell/StorageRecoveryView";
+import { SyncModal } from "./shell/SyncModal";
 import { CasaOpsAppProvider } from "./state/CasaOpsAppProvider";
+import { CasaOpsSyncProvider } from "./state/CasaOpsSyncProvider";
 import { type BootStatus, type CasaOpsRuntimeDependencies, useCasaOpsApp } from "./state/context";
+import { resolveLocalhostE2eSyncHarness } from "./state/e2eSyncHarness";
 
 export interface AppProps {
   readonly dependencies?: Partial<CasaOpsRuntimeDependencies>;
@@ -128,6 +133,8 @@ function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): R
       <EntityCreateModals />
       <RefinementBar />
       <ImpactConfirmDialogs />
+      <SyncModal />
+      <SyncToast />
       {captureSlot ?? <QuickCaptureDrawer />}
       <DiscoveryExpansionDrawer />
       {pwaBanner}
@@ -201,6 +208,24 @@ export function App(props?: AppProps): React.JSX.Element {
     };
   }, [activeStorage, callerDeps, hasCallerStorage]);
 
+  const e2eHarness = useMemo(
+    () => (callerDeps?.syncAdapter === undefined ? resolveLocalhostE2eSyncHarness() : null),
+    [callerDeps?.syncAdapter],
+  );
+
+  const defaultSyncAdapter = useMemo(
+    () =>
+      callerDeps?.syncAdapter === undefined && e2eHarness === null
+        ? createFirestoreSyncAdapter()
+        : undefined,
+    [callerDeps?.syncAdapter, e2eHarness],
+  );
+
+  const resolvedSyncAdapter =
+    callerDeps?.syncAdapter ?? e2eHarness?.syncAdapter ?? defaultSyncAdapter;
+  const resolvedSyncCoordinatorOptions =
+    callerDeps?.syncCoordinatorOptions ?? e2eHarness?.coordinatorOptions;
+
   if (resolvedDependencies === null) {
     return <div className={styles.root} />;
   }
@@ -210,11 +235,17 @@ export function App(props?: AppProps): React.JSX.Element {
       key={hasCallerStorage ? "caller" : ownedBinding?.id}
       dependencies={resolvedDependencies}
     >
-      <AppContent
-        captureSlot={props?.captureSlot}
-        exploreSlot={props?.exploreSlot}
-        graphSlot={props?.graphSlot}
-      />
+      <CasaOpsSyncProvider
+        syncAdapter={resolvedSyncAdapter}
+        coordinatorOptions={resolvedSyncCoordinatorOptions}
+        downloadFile={callerDeps?.downloadFile}
+      >
+        <AppContent
+          captureSlot={props?.captureSlot}
+          exploreSlot={props?.exploreSlot}
+          graphSlot={props?.graphSlot}
+        />
+      </CasaOpsSyncProvider>
     </CasaOpsAppProvider>
   );
 }

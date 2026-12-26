@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDeliverable, createEmptyGraph, createGate, createTask } from "../../domain";
 import { createMockAppContext } from "../../test/uiTestHelpers";
 import {
@@ -8,6 +8,11 @@ import {
   type CasaOpsAppContextValue,
   type PendingDialogState,
 } from "../state/context";
+import {
+  CasaOpsSyncContext,
+  type CasaOpsSyncContextValue,
+  DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+} from "../state/syncContext";
 import { ImpactConfirmDialogs } from "./ImpactConfirmDialogs";
 
 const NOW = "2026-04-10T10:00:00Z";
@@ -238,5 +243,107 @@ describe("ImpactConfirmDialogs", () => {
     );
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+
+  it("shows explicit 2-way Cloud Sync choice on rollback when connected", async () => {
+    const user = userEvent.setup();
+    const callOrder: string[] = [];
+    const confirmRestorePreImportBackup = vi.fn(async () => {
+      callOrder.push("restore");
+      return true;
+    });
+    const syncNow = vi.fn(async () => {
+      callOrder.push("syncNow");
+      return true;
+    });
+    const disconnectSyncForLocalAction = vi.fn(async () => {
+      callOrder.push("disconnect");
+      return true;
+    });
+
+    const ctx = createMockAppContext({
+      graph: buildGraph(),
+      pendingDialog: { kind: "rollback", unexportedChangeCount: 2 },
+      confirmRestorePreImportBackup,
+    });
+    const syncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      isConfigured: true,
+      isConnected: true,
+      isSignedIn: true,
+      syncNow,
+      disconnectSyncForLocalAction,
+    };
+
+    const { unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <ImpactConfirmDialogs />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(
+      screen.getByText(/This replaces your household plan on all synced devices\./i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Sync to All Devices/i }));
+    expect(callOrder).toEqual(["restore", "syncNow"]);
+    unmount();
+
+    callOrder.length = 0;
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <ImpactConfirmDialogs />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Keep Local Only/i }));
+    expect(callOrder).toEqual(["disconnect", "restore"]);
+  });
+
+  it("warns and disconnects Cloud Sync before clearing local data when signed in", async () => {
+    const user = userEvent.setup();
+    const callOrder: string[] = [];
+    const disconnectSyncForLocalAction = vi.fn(async () => {
+      callOrder.push("disconnect");
+      return true;
+    });
+    const confirmClearLocalData = vi.fn(async () => {
+      callOrder.push("clear");
+      return true;
+    });
+
+    const ctx = createMockAppContext({
+      graph: buildGraph(),
+      pendingDialog: { kind: "clear_all", unexportedChangeCount: 1, isUnmodifiedDemo: false },
+      confirmClearLocalData,
+    });
+    const syncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      isConfigured: true,
+      isConnected: true,
+      isSignedIn: true,
+      disconnectSyncForLocalAction,
+    };
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <ImpactConfirmDialogs />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(
+      screen.getByText(
+        /Your Cloud household data stays safe, but any offline edits not yet synced from this device will be permanently lost\./i,
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Clear All Data/i }));
+    expect(callOrder).toEqual(["disconnect", "clear"]);
   });
 });

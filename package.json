@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:rules": "vitest run --config vitest.rules.config.ts",
-    "test:rules:emulator": "npx --yes firebase-tools emulators:exec --only firestore --project demo-casaops \"npm run test:rules\"",
+    "test:rules:emulator": "npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-casaops \"npm run test:rules\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {

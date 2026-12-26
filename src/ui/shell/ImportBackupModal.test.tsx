@@ -5,6 +5,11 @@ import { err, ok } from "../../domain";
 import type { CasaOpsPayloadSummary, ImportPreview, StorageError } from "../../storage";
 import { createMockAppContext } from "../../test/uiTestHelpers";
 import { CasaOpsAppContext, type CasaOpsAppContextValue } from "../state/context";
+import {
+  CasaOpsSyncContext,
+  type CasaOpsSyncContextValue,
+  DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+} from "../state/syncContext";
 import { ImportBackupModal } from "./ImportBackupModal";
 
 const EMPTY_SUMMARY: CasaOpsPayloadSummary = {
@@ -412,5 +417,101 @@ describe("ImportBackupModal", () => {
     const backdrop = screen.getByRole("button", { name: /Close Import Backup backdrop/i });
     await user.click(backdrop);
     expect(closeImportModal).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows explicit 2-way Cloud Sync choice when connected: Sync to All Devices vs Disconnect Sync & Keep Local Only", async () => {
+    const user = userEvent.setup();
+    const preview = makePreview({ current_revision: 5 });
+    const previewImportJson = vi.fn(async () => ok(preview));
+    const commitImportJson = vi.fn(async () => ({
+      ok: true as const,
+      preImportBackupSaved: true,
+    }));
+    const closeImportModal = vi.fn();
+    const syncNow = vi.fn(async () => true);
+    const disconnectSyncForLocalAction = vi.fn(async () => true);
+
+    const syncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      isConfigured: true,
+      isConnected: true,
+      isSignedIn: true,
+      syncNow,
+      disconnectSyncForLocalAction,
+    };
+
+    const ctx = createMockAppContext({
+      importModalOpen: true,
+      previewImportJson,
+      commitImportJson,
+      closeImportModal,
+    });
+
+    const { unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider value={syncCtx}>
+          <ImportBackupModal />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const textarea = screen.getByLabelText(/Paste backup JSON/i);
+    await user.click(textarea);
+    await user.paste('{"schema_version":1}');
+    await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
+
+    expect(
+      screen.getByText(/This replaces your household plan on all synced devices\./i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Replace Local Data$/i })).toBeNull();
+
+    // Option 1: Sync to All Devices -> commits import then calls syncNow
+    await user.click(screen.getByRole("button", { name: /Sync to All Devices/i }));
+    expect(commitImportJson).toHaveBeenCalledTimes(1);
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(disconnectSyncForLocalAction).not.toHaveBeenCalled();
+    expect(closeImportModal).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Option 2: Disconnect Sync & Keep Local Only -> disconnects FIRST, then commits without syncNow
+    const callOrder: string[] = [];
+    const orderedDisconnect = vi.fn(async () => {
+      callOrder.push("disconnect");
+      return true;
+    });
+    const orderedCommit = vi.fn(async () => {
+      callOrder.push("commit");
+      return { ok: true as const, preImportBackupSaved: true };
+    });
+    const syncNow2 = vi.fn(async () => true);
+
+    const ctx2 = createMockAppContext({
+      importModalOpen: true,
+      previewImportJson,
+      commitImportJson: orderedCommit,
+      closeImportModal,
+    });
+    render(
+      <CasaOpsAppContext.Provider value={ctx2}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            syncNow: syncNow2,
+            disconnectSyncForLocalAction: orderedDisconnect,
+          }}
+        >
+          <ImportBackupModal />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const textarea2 = screen.getByLabelText(/Paste backup JSON/i);
+    await user.click(textarea2);
+    await user.paste('{"schema_version":1}');
+    await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
+
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Keep Local Only/i }));
+    expect(callOrder).toEqual(["disconnect", "commit"]);
+    expect(syncNow2).not.toHaveBeenCalled();
   });
 });

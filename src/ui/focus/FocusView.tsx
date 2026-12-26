@@ -2,6 +2,7 @@ import type React from "react";
 import { useRef, useState } from "react";
 import type { FocusSegment } from "../routing/hashRouter";
 import { useCasaOpsApp } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import { BlockedSegment } from "./BlockedSegment";
 import { DoNowSegment } from "./DoNowSegment";
 import styles from "./FocusView.module.css";
@@ -24,14 +25,30 @@ export function FocusView(): React.JSX.Element {
     dismissDemoBanner,
     clearSampleData,
   } = useCasaOpsApp();
+  const { sync, isConfigured, isConnected, isSignedIn, signInSync } = useCasaOpsSync();
   const [quickContactTarget, setQuickContactTarget] = useState<QuickContactTarget | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const showSignInCta = isConfigured && !isSignedIn;
+  const isSigningIn = sync.status === "connecting";
+  const signInErrorMessage =
+    showSignInCta && sync.last_error !== null ? sync.last_error.message : null;
 
   if (bootStatus === "empty" || bootStatus === "volatile_empty" || isEmpty) {
     const isVolatile = bootStatus === "volatile_empty" || persistenceMode === "volatile";
     return (
       <section className={styles.onboardingCard} aria-label="Workspace onboarding">
         <h1 className={styles.onboardingHeadline}>Your household workspace is ready</h1>
+        {sync.is_initial_pull_loading ? (
+          <div
+            className={styles.syncLoadingPanel}
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+          >
+            Loading your household from Cloud Sync…
+          </div>
+        ) : null}
         <p className={styles.onboardingCopy}>
           {isVolatile
             ? "Try CasaOps right away—track renovation tasks, physical deliverables, vendor follow-ups, and calendar gates. Export JSON before closing this temporary tab."
@@ -41,12 +58,32 @@ export function FocusView(): React.JSX.Element {
           <button type="button" className={styles.primaryAction} onClick={() => openCapture()}>
             + Capture First Item
           </button>
+          {showSignInCta ? (
+            <>
+              <button
+                type="button"
+                className={styles.secondaryAction}
+                disabled={isSigningIn}
+                onClick={() => {
+                  void signInSync();
+                }}
+              >
+                {isSigningIn ? "Signing in…" : "Sign in with Google to load your household"}
+              </button>
+              {signInErrorMessage !== null ? (
+                <p className={styles.syncErrorAlert} role="alert">
+                  {signInErrorMessage}
+                </p>
+              ) : null}
+            </>
+          ) : null}
           <button type="button" className={styles.secondaryAction} onClick={openImportModal}>
             Import JSON Backup
           </button>
           <button
             type="button"
             className={styles.tertiaryAction}
+            disabled={isConnected}
             onClick={() => {
               void loadSampleHousehold();
             }}
@@ -54,7 +91,9 @@ export function FocusView(): React.JSX.Element {
             Load Sample Household
           </button>
           <p className={styles.demoNote}>
-            Optional demo data — explore a synthetic renovation workspace and clear it anytime.
+            {isConnected
+              ? "Sample household is unavailable while connected to Cloud Sync so demo data never overwrites your household."
+              : "Optional demo data — explore a synthetic renovation workspace and clear it anytime."}
           </p>
         </div>
       </section>
@@ -74,28 +113,53 @@ export function FocusView(): React.JSX.Element {
 
   return (
     <div ref={containerRef} className={styles.container}>
+      {isDemoActive && sync.is_initial_pull_loading ? (
+        <div className={styles.syncLoadingPanel} role="status" aria-live="polite" aria-busy="true">
+          Loading your household from Cloud Sync…
+        </div>
+      ) : null}
+
       {isDemoActive && !isDemoBannerDismissed ? (
-        <div className={styles.demoBanner} role="status">
-          <span>Sample household (demo)</span>
-          <div className={styles.demoActions}>
-            <button
-              type="button"
-              className={styles.demoLinkButton}
-              onClick={() => {
-                void clearSampleData();
-              }}
-            >
-              Clear sample data
-            </button>
-            <button
-              type="button"
-              className={styles.demoDismissButton}
-              aria-label="Dismiss sample data banner"
-              onClick={dismissDemoBanner}
-            >
-              Dismiss
-            </button>
+        <div className={styles.demoBannerWrap}>
+          <div className={styles.demoBanner} role="status">
+            <span>Sample household (demo)</span>
+            <div className={styles.demoActions}>
+              {showSignInCta ? (
+                <button
+                  type="button"
+                  className={styles.demoSignInButton}
+                  disabled={isSigningIn}
+                  onClick={() => {
+                    void signInSync();
+                  }}
+                >
+                  {isSigningIn ? "Signing in…" : "Sign in with Google to load your household"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={styles.demoLinkButton}
+                onClick={() => {
+                  void clearSampleData();
+                }}
+              >
+                Clear sample data
+              </button>
+              <button
+                type="button"
+                className={styles.demoDismissButton}
+                aria-label="Dismiss sample data banner"
+                onClick={dismissDemoBanner}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
+          {signInErrorMessage !== null ? (
+            <p className={styles.syncErrorAlert} role="alert">
+              {signInErrorMessage}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

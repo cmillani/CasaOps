@@ -3077,4 +3077,162 @@ describe("CasaOpsAppProvider", () => {
       ).toBe(true);
     });
   });
+
+  describe("Cloud Sync integration contracts", () => {
+    it("exposes activeStorage and increments localEditSeq only on normal user graph saves", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => {
+        expect(result.current.bootStatus).toBe("volatile_empty");
+      });
+
+      expect(result.current.activeStorage).toBe(storage);
+      expect(result.current.localEditSeq).toBe(0);
+
+      // loadSampleHousehold must NOT increment localEditSeq
+      await act(async () => {
+        await result.current.loadSampleHousehold();
+      });
+      expect(result.current.localEditSeq).toBe(0);
+      expect(result.current.isDemoActive).toBe(true);
+
+      // reloadFromStorage({ clearDemoFlag: true }) clears demo flag without incrementing localEditSeq
+      await act(async () => {
+        await result.current.reloadFromStorage({ clearDemoFlag: true });
+      });
+      expect(result.current.isDemoActive).toBe(false);
+      expect(result.current.localEditSeq).toBe(0);
+
+      // Normal user save MUST increment localEditSeq
+      await act(async () => {
+        await result.current.createSpaceEntity({ title: "Basement Utility" });
+      });
+      expect(result.current.localEditSeq).toBe(1);
+
+      // Import JSON backup must NOT increment localEditSeq
+      const exported = await storage.exportJson({ now: FIXED_NOW, local_date: FIXED_TODAY });
+      expect(exported.ok).toBe(true);
+      if (exported.ok) {
+        await act(async () => {
+          await result.current.commitImportJson(exported.value.json, {
+            expectedRevision: result.current.revision,
+            exportCurrentFirst: false,
+          });
+        });
+      }
+      expect(result.current.localEditSeq).toBe(1);
+
+      // Restore pre-import backup must NOT increment localEditSeq
+      await act(async () => {
+        await result.current.confirmRestorePreImportBackup();
+      });
+      expect(result.current.localEditSeq).toBe(1);
+
+      // Clear local data must NOT increment localEditSeq
+      await act(async () => {
+        await result.current.confirmClearLocalData();
+      });
+      expect(result.current.localEditSeq).toBe(1);
+    });
+
+    it("handles SNAPSHOT_UPDATED (remote_sync) and METADATA_UPDATED (sync_watermark_updated / pre_import_backup_saved) cleanly without error notices", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_a", title: "Initial Task" },
+          {
+            now: FIXED_NOW,
+            nextId: () => "tk_a",
+          },
+        ),
+      ).graph;
+      await seedStorage(inner, initialGraph);
+
+      const { adapter, emit } = createSubscribableAdapterWrapper(inner);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => {
+        expect(result.current.graph.tasks.tk_a?.title).toBe("Initial Task");
+      });
+
+      const remoteGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_b", title: "Remote Synced Task" },
+          {
+            now: FIXED_NOW,
+            nextId: () => "tk_b",
+          },
+        ),
+      ).graph;
+      const applied = await inner.applyRemoteSnapshot(
+        createSnapshotEnvelope(remoteGraph, FIXED_NOW),
+        {
+          household_id: "home",
+          household_name: "North House",
+          base_sync_revision: 4,
+          last_synced_at: FIXED_NOW,
+          last_synced_by_uid: "uid_sam",
+          last_synced_by_label: "Sam",
+        },
+        { save_pre_import_backup: true, now: FIXED_NOW },
+      );
+      expect(applied.ok).toBe(true);
+
+      act(() => {
+        emit({
+          type: "SNAPSHOT_UPDATED",
+          source_tab_id: "tab_other",
+          revision: applied.ok ? applied.value.meta.revision : 2,
+          cause: "remote_sync",
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.graph.tasks.tk_b?.title).toBe("Remote Synced Task");
+      });
+      expect(result.current.errorNotice).toBeNull();
+      expect(result.current.localEditSeq).toBe(0);
+      expect(result.current.preImportBackup).not.toBeNull();
+
+      act(() => {
+        emit({
+          type: "METADATA_UPDATED",
+          source_tab_id: "tab_other",
+          revision: result.current.revision,
+          cause: "sync_watermark_updated",
+        });
+        emit({
+          type: "METADATA_UPDATED",
+          source_tab_id: "tab_other",
+          revision: result.current.revision,
+          cause: "pre_import_backup_saved",
+        });
+      });
+
+      expect(result.current.errorNotice).toBeNull();
+    });
+  });
 });

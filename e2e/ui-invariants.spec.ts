@@ -40,9 +40,11 @@ async function bootScenario(
   viewport: AuditViewport,
   theme: AuditTheme,
   loadSampleHousehold: boolean,
+  beforeGoto?: (page: Page, viewportId: AuditViewport["id"]) => Promise<void>,
 ): Promise<void> {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.emulateMedia({ colorScheme: theme });
+  await beforeGoto?.(page, viewport.id);
   await page.goto("/");
 
   if (loadSampleHousehold) {
@@ -62,7 +64,13 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
         const matrixKey = `${viewport.id}:${theme}`;
 
         test(`[${matrixKey}] maintains zero horizontal overflow`, async ({ page }) => {
-          await bootScenario(page, viewport, theme, scenario.loadSampleHousehold);
+          await bootScenario(
+            page,
+            viewport,
+            theme,
+            scenario.loadSampleHousehold,
+            scenario.beforeGoto,
+          );
           await scenario.navigate(page, viewport.id);
           await maybeSaveEvidence(page, `${scenario.id}-${viewport.id}-${theme}.png`);
 
@@ -78,7 +86,13 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
         });
 
         test(`[${matrixKey}] passes WCAG AA color-contrast (axe-core)`, async ({ page }) => {
-          await bootScenario(page, viewport, theme, scenario.loadSampleHousehold);
+          await bootScenario(
+            page,
+            viewport,
+            theme,
+            scenario.loadSampleHousehold,
+            scenario.beforeGoto,
+          );
           await scenario.navigate(page, viewport.id);
 
           const axeResults = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
@@ -99,7 +113,13 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
           test(`[${matrixKey}] keeps uniform sibling tab heights in [role="tablist"]`, async ({
             page,
           }) => {
-            await bootScenario(page, viewport, theme, scenario.loadSampleHousehold);
+            await bootScenario(
+              page,
+              viewport,
+              theme,
+              scenario.loadSampleHousehold,
+              scenario.beforeGoto,
+            );
             await scenario.navigate(page, viewport.id);
 
             const tablistMeasurements = await page.evaluate(() => {
@@ -129,6 +149,75 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
                 `Uneven sibling tab heights in tablist #${group.index} (${matrixKey}): ${JSON.stringify(group.tabs)}`,
               ).toBeLessThanOrEqual(1);
             }
+          });
+        }
+
+        if (scenario.id === "sync-data-menu-open" || scenario.id === "sync-conflict-modal") {
+          test(`[${matrixKey}] enforces >= 44px touch targets and unobstructed hit-testing on sync overlay controls`, async ({
+            page,
+          }) => {
+            await bootScenario(
+              page,
+              viewport,
+              theme,
+              scenario.loadSampleHousehold,
+              scenario.beforeGoto,
+            );
+            await scenario.navigate(page, viewport.id);
+
+            const audit = await page.evaluate(() => {
+              const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+              if (!dialog) {
+                return { found: false, failures: ["Missing [role='dialog']"] };
+              }
+              const dialogRect = dialog.getBoundingClientRect();
+              const failures: string[] = [];
+
+              if (
+                dialogRect.left < -1 ||
+                dialogRect.right > window.innerWidth + 1 ||
+                dialogRect.top < -1 ||
+                dialogRect.bottom > window.innerHeight + 1
+              ) {
+                failures.push(
+                  `Dialog exceeds viewport bounds: rect=${JSON.stringify(dialogRect)}, viewport=${window.innerWidth}x${window.innerHeight}`,
+                );
+              }
+
+              const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"));
+              for (const btn of buttons) {
+                const rect = btn.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) {
+                  continue;
+                }
+                const label = (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim();
+                if (rect.height < 43.5) {
+                  failures.push(`Button "${label}" height=${rect.height.toFixed(1)}px < 44px`);
+                }
+                // Check hit-testing for buttons currently visible inside the dialog viewport
+                if (
+                  rect.top >= dialogRect.top &&
+                  rect.bottom <= Math.min(dialogRect.bottom, window.innerHeight) &&
+                  rect.left >= 0 &&
+                  rect.right <= window.innerWidth
+                ) {
+                  const hitEl = document.elementFromPoint(
+                    rect.left + rect.width / 2,
+                    rect.top + rect.height / 2,
+                  );
+                  if (!hitEl || (hitEl !== btn && !btn.contains(hitEl))) {
+                    const hitDesc = hitEl
+                      ? `${hitEl.tagName.toLowerCase()}.${hitEl.className || ""} ("${(hitEl.textContent ?? "").trim().slice(0, 40)}")`
+                      : "null";
+                    failures.push(`Button "${label}" occluded at center by ${hitDesc}`);
+                  }
+                }
+              }
+              return { found: true, failures };
+            });
+
+            expect(audit.found).toBe(true);
+            expect(audit.failures, `Sync overlay geometry issues (${matrixKey})`).toEqual([]);
           });
         }
       }
