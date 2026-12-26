@@ -8,6 +8,27 @@ export {
 } from "./casaOpsStorage";
 export { sha256Hex, sha256HexSync } from "./checksum";
 export {
+  FakeSyncAdapter,
+  type FakeSyncHouseholdSeed,
+} from "./fakeSyncAdapter";
+export {
+  type FirebaseClientConfig,
+  type FirebaseRuntimeOptions,
+  isCloudSyncConfigured,
+  readFirebaseRuntimeOptions,
+} from "./firebaseConfig";
+export {
+  createFirestoreSyncAdapter,
+  type FirebaseAppHandle,
+  type FirebaseAuthHandle,
+  type FirebaseAuthUser,
+  type FirebaseSdkModules,
+  type FirestoreDocSnapshot,
+  type FirestoreQueryDocSnapshot,
+  type FirestoreSyncAdapterOptions,
+  type FirestoreTransaction,
+} from "./firestoreSyncAdapter";
+export {
   IndexedDbStorageAdapter,
   type IndexedDbStorageAdapterOptions,
 } from "./indexedDbStorageAdapter";
@@ -23,6 +44,8 @@ export {
   type StorageEstimateResult,
 } from "./persistentStorage";
 export type {
+  ApplyRemoteSnapshotOptions,
+  ApplyRemoteSnapshotResult,
   ClearOptions,
   CommitImportOptions,
   CommitImportResult,
@@ -39,6 +62,7 @@ export type {
   RawRecoveryExport,
   RestoreBackupResult,
   SaveOptions,
+  SavePreImportBackupOptions,
   SaveResult,
   StorageAdapter,
   StorageAdapterConfig,
@@ -46,4 +70,23 @@ export type {
   StorageChangeListener,
   StorageError,
   StorageErrorCode,
+  UpdateSyncWatermarkOptions,
 } from "./storageAdapter";
+export type {
+  HouseholdAccess,
+  PushRemoteInput,
+  PushRemoteResult,
+  RemoteChangeNotification,
+  RemoteHouseholdDocument,
+  SyncAdapter,
+  SyncComparisonSide,
+  SyncConflictState,
+  SyncStateSnapshot,
+  SyncUser,
+} from "./syncAdapter";
+export {
+  type DualBackupExportPair,
+  SyncCoordinator,
+  type SyncCoordinatorOptions,
+  type SyncStorageMutationCause,
+} from "./syncCoordinator";
