@@ -85,7 +85,7 @@ type ContactWorkBucket = "overdue" | "waiting" | "my_turn" | "locked_gates" | "b
 
 interface ContactRowHoldState {
   readonly sourceBucket: ContactWorkBucket;
-  readonly fallbackTargetLabel: string;
+  readonly expectedBallInCourt: GateBallInCourt;
 }
 
 interface ContactWorkItem {
@@ -1335,7 +1335,7 @@ export function EntityInspectionDrawer({
   const scheduleContactRowHold = (
     itemId: EntityId,
     sourceBucket: ContactWorkBucket,
-    fallbackTargetLabel: string,
+    expectedBallInCourt: GateBallInCourt,
   ) => {
     const existingTimer = contactHoldTimersRef.current.get(itemId);
     if (existingTimer !== undefined) {
@@ -1343,7 +1343,7 @@ export function EntityInspectionDrawer({
     }
     setHeldContactRows((prev) => ({
       ...prev,
-      [itemId]: { sourceBucket, fallbackTargetLabel },
+      [itemId]: { sourceBucket, expectedBallInCourt },
     }));
     const timerId = window.setTimeout(() => {
       contactHoldTimersRef.current.delete(itemId);
@@ -1366,20 +1366,24 @@ export function EntityInspectionDrawer({
     setIsBusy(true);
     try {
       let ok = false;
-      let fallbackTargetLabel = "My Turn";
+      let nextOwner: GateBallInCourt = "me";
       if (item.ballInCourt === "me") {
-        fallbackTargetLabel = "Waiting on Them";
+        nextOwner = "external";
         ok = await handOffEntity(item.id);
       } else if (item.ballInCourt === "external") {
-        fallbackTargetLabel = "My Turn";
+        nextOwner = "me";
         ok = await takeTurnEntity(item.id);
       } else {
-        fallbackTargetLabel = "My Turn";
+        nextOwner = "me";
         ok = await setEntityBallInCourt(item.id, "me", { preserveFollowUpDate: true });
       }
       if (ok) {
-        const existingHold = heldContactRows[item.id];
-        scheduleContactRowHold(item.id, existingHold?.sourceBucket ?? bucket, fallbackTargetLabel);
+        const rawHold = heldContactRows[item.id];
+        const activeSourceBucket =
+          rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+            ? rawHold.sourceBucket
+            : bucket;
+        scheduleContactRowHold(item.id, activeSourceBucket, nextOwner);
       }
     } finally {
       setIsBusy(false);
@@ -1393,12 +1397,18 @@ export function EntityInspectionDrawer({
   ): React.JSX.Element => {
     const isRowCheckInOpen = contactRowCheckInId === item.id;
     const isOverdueRow = bucket === "overdue";
-    const hold = heldContactRows[item.id];
+    const rawHold = heldContactRows[item.id];
+    const activeHold =
+      rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+        ? rawHold
+        : undefined;
     const movedBadgeLabel =
-      hold !== undefined
-        ? item.naturalBucket !== hold.sourceBucket
+      activeHold !== undefined
+        ? item.naturalBucket !== activeHold.sourceBucket
           ? `Moved to ${CONTACT_BUCKET_LABELS[item.naturalBucket]}`
-          : `Moved to ${hold.fallbackTargetLabel}`
+          : item.ballInCourt === "external"
+            ? "Turn: Waiting on Them"
+            : "Turn: My Turn"
         : null;
     const turnButtonLabel =
       item.ballInCourt === "me"
@@ -3503,8 +3513,13 @@ export function EntityInspectionDrawer({
               const resolvedIds: EntityId[] = [];
 
               const pushContactItem = (item: ContactWorkItem) => {
-                const hold = heldContactRows[item.id];
-                const effectiveBucket = hold !== undefined ? hold.sourceBucket : item.naturalBucket;
+                const rawHold = heldContactRows[item.id];
+                const activeHold =
+                  rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+                    ? rawHold
+                    : undefined;
+                const effectiveBucket =
+                  activeHold !== undefined ? activeHold.sourceBucket : item.naturalBucket;
                 switch (effectiveBucket) {
                   case "overdue":
                     overdueItems.push(item);
@@ -4439,7 +4454,7 @@ export function EntityInspectionDrawer({
                 </div>
               ))}
 
-            {isCheckInEditorOpen && checkInEntityType !== null && (
+            {isCheckInEditorOpen && checkInEntityType !== null && !isResolved && (
               <div className={styles.dateEditor}>
                 <button
                   type="button"

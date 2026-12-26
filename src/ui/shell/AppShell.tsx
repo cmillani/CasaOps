@@ -1,6 +1,7 @@
 import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect } from "react";
+import { getEntity } from "../../domain";
 import type { CaptureContext } from "../capture/types";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
@@ -63,6 +64,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     bootStatus,
     graph,
     route,
+    drawerStack,
     navigatePillar,
     navigateExplorePerspective,
     openQuickSearch,
@@ -105,6 +107,37 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     specsPreviewTarget !== null;
 
   const buildShellCaptureContext = useCallback((): CaptureContext | undefined => {
+    const activeInspectId =
+      drawerStack.length > 0 ? drawerStack[drawerStack.length - 1] : undefined;
+    if (activeInspectId !== undefined) {
+      const inspected = getEntity(graph, activeInspectId);
+      if (inspected !== null) {
+        switch (inspected.type) {
+          case "space":
+            return { spaceId: inspected.entity.id, sourceView: "space_detail" };
+          case "deliverable":
+            return {
+              fulfillsDeliverableId: inspected.entity.id,
+              sourceView: "deliverable_detail",
+            };
+          case "gate":
+            return { advancesGateId: inspected.entity.id, sourceView: "gate_detail" };
+          case "task":
+            return inspected.entity.execution_type === "discovery"
+              ? { sourceTaskId: inspected.entity.id, sourceView: "task_detail" }
+              : {
+                  parentTaskId: inspected.entity.id,
+                  sourceTaskId: inspected.entity.id,
+                  sourceView: "task_detail",
+                };
+          case "bundle":
+            return { bundleId: inspected.entity.id, sourceView: "bundle_detail" };
+          case "contact":
+            return { contactId: inspected.entity.id, sourceView: "contact_detail" };
+        }
+      }
+    }
+
     if (route.pillar === "focus") {
       if (route.focusSegment === "waiting") {
         return { defaultBallInCourt: "external", sourceView: "focus_waiting" };
@@ -117,7 +150,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
       }
     }
     return undefined;
-  }, [route.pillar, route.focusSegment]);
+  }, [drawerStack, graph, route.pillar, route.focusSegment]);
 
   const exploreCounts: Record<ExplorePerspective, number> = {
     spaces: Object.keys(graph.spaces).length,

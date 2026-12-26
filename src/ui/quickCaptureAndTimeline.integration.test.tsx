@@ -250,11 +250,11 @@ describe("Quick Capture, Operational Parity, Timeline & Discovery Expansion inte
 
     await waitFor(() => {
       expect(
-        within(drawer).queryByText("Measured R-30 batts above hallway"),
+        within(drawer).queryByText("Measured R-30 batts above hallway", { selector: "p" }),
       ).not.toBeInTheDocument();
+      expect(composer).toHaveValue("Measured R-30 batts above hallway");
+      expect(document.activeElement).toBe(composer);
     });
-    expect(composer).toHaveValue("Measured R-30 batts above hallway");
-    expect(document.activeElement).toBe(composer);
 
     storage.close();
   });

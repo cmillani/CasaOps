@@ -18,6 +18,7 @@ import {
   createSpace,
   createTask,
   deleteEntity,
+  flipBallInCourt,
   transitionStatus,
   updateTask,
 } from "../../domain";
@@ -1811,11 +1812,11 @@ describe("EntityInspectionDrawer", () => {
     }
   });
 
-  it("supports Contact Detail inline Turn toggle on Locked Gates (Take Turn with preserveFollowUpDate) and 4000ms No-Teleport Row Hold (AC-6)", async () => {
+  it("supports Contact Detail inline Turn toggle on Locked Gates (Take Turn with preserveFollowUpDate), 4000ms No-Teleport Row Hold, Undo badge suppression, and same-bucket Turn badge (AC-6)", async () => {
     vi.useFakeTimers();
-    let graph = buildRichGraph();
+    let baseGraph = buildRichGraph();
     const gPassive = createGate(
-      graph,
+      baseGraph,
       {
         title: "City Utility Meter",
         ball_in_court: "none",
@@ -1824,14 +1825,59 @@ describe("EntityInspectionDrawer", () => {
       { now: NOW, nextId: () => "g_passive" },
     );
     if (!gPassive.ok) throw new Error(gPassive.error.message);
-    graph = gPassive.value.graph;
+    baseGraph = gPassive.value.graph;
 
-    const hcGate = addHasContact(graph, "g_passive", "contact_1", null);
+    const hcGate = addHasContact(baseGraph, "g_passive", "contact_1", null);
     if (!hcGate.ok) throw new Error(hcGate.error.message);
-    graph = hcGate.value.graph;
+    baseGraph = hcGate.value.graph;
 
-    const { ctx, unmount } = renderDrawer({ graph, drawerStack: ["contact_1"] });
+    // Also add a blocked task linked to contact_1 to verify same-bucket flip shows "Turn: My Turn" (not "Moved to ...")
+    const tBlocked = createTask(
+      baseGraph,
+      { title: "Mount outdoor sensor", ball_in_court: "external" },
+      { now: NOW, nextId: () => "t_blocked_same" },
+    );
+    if (!tBlocked.ok) throw new Error(tBlocked.error.message);
+    baseGraph = tBlocked.value.graph;
 
+    const depBlk = addDependency(baseGraph, "t_blocked_same", "task_1");
+    if (!depBlk.ok) throw new Error(depBlk.error.message);
+    baseGraph = depBlk.value.graph;
+
+    const hcBlk = addHasContact(baseGraph, "t_blocked_same", "contact_1", null);
+    if (!hcBlk.ok) throw new Error(hcBlk.error.message);
+    baseGraph = hcBlk.value.graph;
+
+    const flippedGateRes = flipBallInCourt(
+      baseGraph,
+      "g_passive",
+      "me",
+      { now: NOW, nextId: () => "tl_flip_gate" },
+      { follow_up_date: "2026-04-18" },
+    );
+    if (!flippedGateRes.ok) throw new Error(flippedGateRes.error.message);
+    const flippedGateGraph = flippedGateRes.value.graph;
+
+    const flippedBlockedRes = flipBallInCourt(baseGraph, "t_blocked_same", "me", {
+      now: NOW,
+      nextId: () => "tl_flip_blk",
+    });
+    if (!flippedBlockedRes.ok) throw new Error(flippedBlockedRes.error.message);
+    const flippedBlockedGraph = flippedBlockedRes.value.graph;
+
+    const ctx = createMockAppContext({
+      graph: baseGraph,
+      today: TODAY,
+      drawerStack: ["contact_1"],
+    });
+
+    const { rerender, unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // 1. Cross-bucket flip (Locked Gates -> My Turn): Take Turn preserves follow_up_date and holds row for 4000ms
     const takeTurnBtn = screen.getByRole("button", { name: /^Take Turn$/i });
     await act(async () => {
       fireEvent.click(takeTurnBtn);
@@ -1841,24 +1887,111 @@ describe("EntityInspectionDrawer", () => {
     expect(ctx.setEntityBallInCourt).toHaveBeenCalledWith("g_passive", "me", {
       preserveFollowUpDate: true,
     });
-    // Row did not trigger navigation
     expect(ctx.pushInspectEntity).not.toHaveBeenCalled();
 
-    // No-Teleport Row Hold badge visible for 4000ms
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: flippedGateGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
     expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
 
+    // 2. Undo within 4000ms (reverting ball_in_court back to "none") immediately suppresses the stale "Moved to ..." badge
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: baseGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByText(/Moved to My Turn/i)).not.toBeInTheDocument();
+
+    // Re-trigger Take Turn and verify 4000ms expiry settles cleanly
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Take Turn$/i }));
+      await Promise.resolve();
+    });
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: flippedGateGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(3999);
     });
     expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
-
     act(() => {
       vi.advanceTimersByTime(1);
     });
     expect(screen.queryByText(/Moved to My Turn/i)).not.toBeInTheDocument();
 
+    // 3. Same-bucket flip inside Blocked & Paused shows "Turn: My Turn" and never claims "Moved to ..."
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: baseGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /blocked & paused \(1\)/i }));
+    const blockedRow = screen.getByText("Mount outdoor sensor").closest("div")?.parentElement;
+    expect(blockedRow).toBeTruthy();
+    if (blockedRow !== null && blockedRow !== undefined) {
+      await act(async () => {
+        fireEvent.click(within(blockedRow).getByRole("button", { name: /^My Turn$/i }));
+        await Promise.resolve();
+      });
+    }
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({ ...ctx, graph: flippedBlockedGraph })}
+      >
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByText("Turn: My Turn")).toBeInTheDocument();
+    expect(screen.queryByText(/Moved to/i)).not.toBeInTheDocument();
+
     unmount();
     vi.useRealTimers();
+  });
+
+  it("hides expanded Check-In Date editor immediately if the inspected entity becomes resolved", async () => {
+    const user = userEvent.setup();
+    const initialGraph = buildRichGraph();
+    const ctx = createMockAppContext({
+      graph: initialGraph,
+      today: TODAY,
+      drawerStack: ["task_waiting"],
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit check-in date/i }));
+    expect(screen.getByLabelText(/^check-in date$/i)).toBeInTheDocument();
+
+    // Resolve task_waiting -> Check-In Date editor panel must hide and toggle button must disable
+    const doneRes = transitionStatus(
+      initialGraph,
+      "task_waiting",
+      "done",
+      { now: NOW, nextId: () => "tl_done_wait" },
+      TODAY,
+    );
+    if (!doneRes.ok) throw new Error(doneRes.error.message);
+
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({ ...ctx, graph: doneRes.value.graph })}
+      >
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByLabelText(/^check-in date$/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /edit check-in date/i })).toBeDisabled();
   });
 
   it("wires ActivityTimelineSection dirty-draft guard and remote-deleted recovery text preservation (AC-7)", async () => {
