@@ -245,6 +245,9 @@ export function EntityInspectionDrawer({
   extraSectionsSlot,
 }: EntityInspectionDrawerProps): React.JSX.Element | null {
   const {
+    route,
+    navigateToGraph,
+    setDrawerDirty,
     drawerStack,
     drawerScrollTarget,
     clearDrawerScrollTarget,
@@ -412,6 +415,20 @@ export function EntityInspectionDrawer({
     contactEditor !== null && isContactDraftDifferent(contactEditor.draft, contactEditor.baseline);
   const isAnyEditorDirty =
     isTitleDirty || isDescDirty || isNotesDirty || isContactDirty || isSpecsCardDirty;
+  const hasRecoveryDraftOpen =
+    lookup === null &&
+    (titleEditor !== null || descEditor !== null || notesEditor !== null || contactEditor !== null);
+  const isEffectiveDirty = isOpen && (isAnyEditorDirty || hasRecoveryDraftOpen);
+
+  useEffect(() => {
+    setDrawerDirty(isEffectiveDirty);
+  }, [isEffectiveDirty, setDrawerDirty]);
+
+  useEffect(() => {
+    return () => {
+      setDrawerDirty(false);
+    };
+  }, [setDrawerDirty]);
 
   const hasHigherModalOpen =
     bulkWireModal !== null ||
@@ -1747,18 +1764,32 @@ export function EntityInspectionDrawer({
               </>
             )}
 
-            {onViewInGraph !== undefined && (
-              <div className={styles.actionBar}>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  onClick={() => onViewInGraph(entityId)}
-                >
-                  <GitFork size={16} aria-hidden="true" />
-                  <span>View in Graph</span>
-                </button>
-              </div>
-            )}
+            <div className={styles.actionBar}>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => {
+                  if (onViewInGraph !== undefined) {
+                    onViewInGraph(entityId);
+                  } else {
+                    navigateToGraph({
+                      focusId: entityId,
+                      push: true,
+                      closeInspect: !isDesktop,
+                    });
+                  }
+                }}
+              >
+                <GitFork size={16} aria-hidden="true" />
+                <span>
+                  {route.pillar === "graph" &&
+                  route.graphFocusId !== null &&
+                  route.graphFocusId !== entityId
+                    ? "Focus only this item"
+                    : "View in Graph"}
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Contextual State & Blocking Banners */}
