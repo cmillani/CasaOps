@@ -10,6 +10,7 @@ import {
 } from "../../domain";
 import { hasReachableContactChannel } from "../format/contacts";
 import { formatUnlockDate } from "../format/dates";
+import { WAITING_ON_PAUSED_WORK_LABEL } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./DoNowSegment.module.css";
 import { FilterBar } from "./FilterBar";
@@ -354,7 +355,7 @@ export function DoNowSegment({
                       <QueueRow
                         entityId={entry.entity_id}
                         extraBadges={
-                          <span className={styles.reasonPill}>Stalled on deferred work</span>
+                          <span className={styles.reasonPill}>{WAITING_ON_PAUSED_WORK_LABEL}</span>
                         }
                         actions={
                           <>

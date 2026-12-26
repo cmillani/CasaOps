@@ -2,21 +2,33 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AnyNodeStatus,
+  addAdvances,
+  addDependency,
   addFulfills,
   addHasContact,
   addInBundle,
   addInSpace,
+  addReferenceSpec,
   addTimelineNote,
   type BackupFreshnessState,
   type BackupMetadata,
+  type BulkWireGateToBundleOutput,
+  type BundleContactRole,
+  type BundleKind,
+  bulkWireGateToBundle,
   type CasaOpsGraph,
+  createBundle,
+  createContact,
   createDeliverable,
   createEmptyGraph,
   createGate,
   createSnapshotEnvelope,
+  createSpace,
   createTask,
+  type DeleteChildrenPolicy,
   type DerivedGraphState,
   type DomainError,
+  deleteEntity,
   deriveGraphState,
   dismissCancellationReview,
   type EntityId,
@@ -36,15 +48,31 @@ import {
   type PersistenceMode,
   type Priority,
   type Result,
+  removeAdvances,
+  removeDependency,
+  removeFulfills,
   removeHasContact,
+  removeInBundle,
+  removeInSpace,
+  removeReferenceSpec,
+  setParent,
   simulateCancellationImpact,
   simulateDeferralImpact,
   type TransitionStatusOutput,
   transitionStatus,
+  type UpdateBundlePatch,
+  type UpdateContactPatch,
+  type UpdateDeliverablePatch,
+  type UpdateGatePatch,
+  type UpdateReferenceSpecPatch,
+  type UpdateSpacePatch,
+  type UpdateTaskPatch,
   updateBundle,
+  updateBundleContactRole,
   updateContact,
   updateDeliverable,
   updateGate,
+  updateReferenceSpec,
   updateSpace,
   updateTask,
 } from "../../domain";
@@ -57,24 +85,34 @@ import {
   type StorageError,
 } from "../../storage";
 import {
+  type ExploreUiSessionState,
+  loadExploreSessionState,
+  pruneExploreSessionState,
+  saveExploreSessionState,
+} from "../explore/sessionState";
+import {
   clearDoNowFilters,
   type FocusUiSessionState,
   loadFocusSessionState,
   pruneFocusFilters,
   saveFocusSessionState,
 } from "../focus/filters";
+import { BALL_IN_COURT_LABELS, BUNDLE_CONTACT_ROLE_LABELS } from "../format/labels";
 import { useHashRouter } from "../routing/hashRouter";
 import {
   type BootStatus,
+  type BulkWireModalState,
   type CaptureContext,
   CasaOpsAppContext,
   type CasaOpsAppContextValue,
   type CasaOpsRuntimeDependencies,
+  type CreateEntityModalState,
   type DrawerScrollTarget,
   type PendingDialogState,
   type QuickSearchOpenOptions,
   type RefinementPromotionAction,
   type RefinementState,
+  type SpecsPreviewTarget,
   type UnsavedState,
   useIsDesktop,
 } from "./context";
@@ -94,6 +132,7 @@ export interface CasaOpsAppProviderProps {
 interface UndoSnapshot {
   readonly previousGraph: CasaOpsGraph;
   readonly label: string;
+  readonly reopenEntityIdOnUndo?: EntityId;
 }
 
 const DEFAULT_REFINEMENT_AUTO_DISMISS_MS = 8000;
@@ -149,6 +188,22 @@ function defaultDownloadFile(filename: string, content: string): void {
   anchor.click();
   document.body.removeChild(anchor);
   URL.revokeObjectURL(objectUrl);
+}
+
+async function defaultCopyText(text: string): Promise<boolean> {
+  if (
+    typeof navigator === "undefined" ||
+    navigator.clipboard === undefined ||
+    typeof navigator.clipboard.writeText !== "function"
+  ) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isGraphEmpty(graph: CasaOpsGraph): boolean {
@@ -294,6 +349,7 @@ export function CasaOpsAppProvider({
   const clock = dependencies.clock ?? defaultClock;
   const idGenerator = dependencies.idGenerator ?? defaultIdGenerator;
   const downloadFile = dependencies.downloadFile ?? defaultDownloadFile;
+  const copyTextImpl = dependencies.copyText ?? defaultCopyText;
   const refinementAutoDismissMs =
     dependencies.refinementAutoDismissMs ?? DEFAULT_REFINEMENT_AUTO_DISMISS_MS;
 
@@ -320,10 +376,17 @@ export function CasaOpsAppProvider({
   const [focusSession, setFocusSession] = useState<FocusUiSessionState>(() =>
     loadFocusSessionState(),
   );
+  const [exploreSession, setExploreSession] = useState<ExploreUiSessionState>(() =>
+    loadExploreSessionState(),
+  );
   const [quickSearchOpen, setQuickSearchOpen] = useState<boolean>(false);
   const [quickSearchOptions, setQuickSearchOptions] = useState<QuickSearchOpenOptions>({});
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
   const [captureContext, setCaptureContext] = useState<CaptureContext | null>(null);
+  const [bulkWireModal, setBulkWireModal] = useState<BulkWireModalState | null>(null);
+  const [deleteEntityModalId, setDeleteEntityModalId] = useState<EntityId | null>(null);
+  const [createModal, setCreateModal] = useState<CreateEntityModalState | null>(null);
+  const [specsPreviewTarget, setSpecsPreviewTarget] = useState<SpecsPreviewTarget | null>(null);
   const [refinement, setRefinement] = useState<RefinementState | null>(null);
   const [isRefinementNoteFocused, setIsRefinementNoteFocused] = useState<boolean>(false);
   const [pendingDialog, setPendingDialog] = useState<PendingDialogState | null>(null);
@@ -346,6 +409,8 @@ export function CasaOpsAppProvider({
   idGeneratorRef.current = idGenerator;
   const downloadFileRef = useRef(downloadFile);
   downloadFileRef.current = downloadFile;
+  const copyTextRef = useRef(copyTextImpl);
+  copyTextRef.current = copyTextImpl;
 
   const effectiveGraph = unsavedState !== null ? unsavedState.graph : persistedGraph;
   const effectiveGraphRef = useRef(effectiveGraph);
@@ -368,6 +433,10 @@ export function CasaOpsAppProvider({
   preImportBackupRef.current = preImportBackup;
   const refinementRef = useRef(refinement);
   refinementRef.current = refinement;
+  const drawerStackRef = useRef(router.drawerStack);
+  drawerStackRef.current = router.drawerStack;
+  const routeInspectIdRef = useRef(router.route.inspectId);
+  routeInspectIdRef.current = router.route.inspectId;
 
   const undoSnapshotRef = useRef<UndoSnapshot | null>(null);
   const refinementSeqRef = useRef<number>(0);
@@ -397,6 +466,13 @@ export function CasaOpsAppProvider({
       const pruned = pruneFocusFilters(prev, nextGraph);
       if (pruned !== prev) {
         saveFocusSessionState(pruned);
+      }
+      return pruned;
+    });
+    setExploreSession((prev) => {
+      const pruned = pruneExploreSessionState(prev, nextGraph);
+      if (pruned !== prev) {
+        saveExploreSessionState(pruned);
       }
       return pruned;
     });
@@ -601,6 +677,7 @@ export function CasaOpsAppProvider({
       ) => {
         readonly undoLabel: string | null;
         readonly preserveRefinementChain?: boolean;
+        readonly reopenEntityIdOnUndo?: EntityId;
         readonly refinement: Omit<RefinementState, "id" | "canUndo" | "undoLabel"> | null;
       },
     ): Promise<{ readonly ok: true; readonly output: TOutput } | { readonly ok: false }> => {
@@ -712,7 +789,13 @@ export function CasaOpsAppProvider({
 
       if (!shouldPreserveChain) {
         if (feedback.undoLabel !== null) {
-          undoSnapshotRef.current = { previousGraph, label: feedback.undoLabel };
+          undoSnapshotRef.current = {
+            previousGraph,
+            label: feedback.undoLabel,
+            ...(feedback.reopenEntityIdOnUndo !== undefined
+              ? { reopenEntityIdOnUndo: feedback.reopenEntityIdOnUndo }
+              : {}),
+          };
         } else {
           undoSnapshotRef.current = null;
         }
@@ -782,6 +865,19 @@ export function CasaOpsAppProvider({
     [],
   );
 
+  const updateExploreSession = useCallback(
+    (updater: (prev: ExploreUiSessionState) => ExploreUiSessionState) => {
+      setExploreSession((prev) => {
+        const next = updater(prev);
+        if (next !== prev) {
+          saveExploreSessionState(next);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const filterFocusToSpace = useCallback(
     (spaceId: EntityId) => {
       updateFocusSession((prev) => ({
@@ -813,12 +909,29 @@ export function CasaOpsAppProvider({
     setCaptureContext(context ?? {});
   }, []);
   const closeCapture = useCallback(() => setCaptureContext(null), []);
+  const openBulkWireModal = useCallback((state?: BulkWireModalState) => {
+    setBulkWireModal(state ?? {});
+  }, []);
+  const closeBulkWireModal = useCallback(() => setBulkWireModal(null), []);
+  const openDeleteEntityModal = useCallback((entityId: EntityId) => {
+    setDeleteEntityModalId(entityId);
+  }, []);
+  const closeDeleteEntityModal = useCallback(() => setDeleteEntityModalId(null), []);
+  const openCreateModal = useCallback((state: CreateEntityModalState) => {
+    setCreateModal(state);
+  }, []);
+  const closeCreateModal = useCallback(() => setCreateModal(null), []);
+  const openSpecsPreview = useCallback((target: SpecsPreviewTarget) => {
+    setSpecsPreviewTarget(target);
+  }, []);
+  const closeSpecsPreview = useCallback(() => setSpecsPreviewTarget(null), []);
   const dismissRefinement = useCallback(() => {
     refinementRef.current = null;
     setRefinement(null);
     setIsRefinementNoteFocused(false);
   }, []);
   const closePendingDialog = useCallback(() => setPendingDialog(null), []);
+  const copyText = useCallback((text: string) => copyTextRef.current(text), []);
 
   // 1-Tap & Drawer Mutations
   const completeOrUnlock = useCallback(
@@ -1350,11 +1463,80 @@ export function CasaOpsAppProvider({
     [confirmCancelEntity],
   );
 
-  const linkContactToEntity = useCallback(
-    async (entityId: EntityId, contactId: EntityId): Promise<boolean> => {
-      const contactName = effectiveGraphRef.current.contacts[contactId]?.name ?? contactId;
+  const setEntityBallInCourt = useCallback(
+    async (entityId: EntityId, owner: GateBallInCourt): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const entityType = getEntityType(currentGraph, entityId);
+      if (entityType !== "task" && entityType !== "gate") {
+        return false;
+      }
+      const title = getEntityTitle(currentGraph, entityId) ?? entityId;
+      const ownerLabel = BALL_IN_COURT_LABELS[owner];
+
       const result = await commitGraphMutation(
-        (g) => addHasContact(g, entityId, contactId, null),
+        (g, ctx) => flipBallInCourt(g, entityId, owner, ctx),
+        () => ({
+          undoLabel: `Set ${title} to ${ownerLabel}`,
+          refinement: {
+            summary: `Set ${title} to ${ownerLabel}`,
+            targetEntityId: entityId,
+            targetEntityType: entityType,
+            showDatePresets: owner === "external",
+            showNoteAction: owner !== "none",
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const setEntityParent = useCallback(
+    async (childId: EntityId, parentId: EntityId | null): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const title = getEntityTitle(currentGraph, childId) ?? childId;
+      const parentTitle =
+        parentId !== null ? (getEntityTitle(currentGraph, parentId) ?? parentId) : null;
+
+      const result = await commitGraphMutation(
+        (g, ctx) => setParent(g, childId, parentId, ctx),
+        () => ({
+          undoLabel: `Move ${title}`,
+          refinement: {
+            summary:
+              parentTitle !== null
+                ? `Moved ${title} under ${parentTitle}`
+                : `Moved ${title} to top level`,
+            targetEntityId: childId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const linkContactToEntity = useCallback(
+    async (
+      entityId: EntityId,
+      contactId: EntityId,
+      role?: BundleContactRole | null,
+    ): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const contactName = currentGraph.contacts[contactId]?.name ?? contactId;
+      const resolvedRole: BundleContactRole | null =
+        role !== undefined
+          ? role
+          : getEntityType(currentGraph, entityId) === "bundle"
+            ? "candidate"
+            : null;
+      const result = await commitGraphMutation(
+        (g) => addHasContact(g, entityId, contactId, resolvedRole),
         () => ({
           undoLabel: `Link ${contactName}`,
           refinement: {
@@ -1382,6 +1564,92 @@ export function CasaOpsAppProvider({
           refinement: {
             summary: `Unlinked ${contactName}`,
             targetEntityId: entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateBundleVendorRole = useCallback(
+    async (bundleId: EntityId, contactId: EntityId, role: BundleContactRole): Promise<boolean> => {
+      const currentGraph = effectiveGraphRef.current;
+      const contactName = currentGraph.contacts[contactId]?.name ?? contactId;
+      const roleLabel = BUNDLE_CONTACT_ROLE_LABELS[role];
+      const hadSelectedBefore = currentGraph.edges.has_contact.some(
+        (edge) => edge.entity_id === bundleId && edge.role === "selected",
+      );
+      const otherCandidateIds = currentGraph.edges.has_contact
+        .filter(
+          (edge) =>
+            edge.entity_id === bundleId &&
+            edge.contact_id !== contactId &&
+            (edge.role === "candidate" || edge.role === null),
+        )
+        .map((edge) => edge.contact_id);
+
+      const result = await commitGraphMutation(
+        (g) => updateBundleContactRole(g, bundleId, contactId, role),
+        () => {
+          const promotions: RefinementPromotionAction[] =
+            role === "selected" && !hadSelectedBefore && otherCandidateIds.length > 0
+              ? [
+                  {
+                    label: `Mark other ${otherCandidateIds.length} candidate(s) as Rejected`,
+                    kind: "reject_other_candidates",
+                    bundleId,
+                    candidateContactIds: otherCandidateIds,
+                  },
+                ]
+              : [];
+
+          return {
+            undoLabel: `Mark ${contactName} as ${roleLabel}`,
+            refinement: {
+              summary: `Marked ${contactName} as ${roleLabel}`,
+              targetEntityId: bundleId,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions,
+            },
+          };
+        },
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const rejectOtherBundleCandidates = useCallback(
+    async (bundleId: EntityId, candidateContactIds: readonly EntityId[]): Promise<boolean> => {
+      const uniqueIds = Array.from(new Set(candidateContactIds));
+      if (uniqueIds.length === 0) {
+        return false;
+      }
+
+      const result = await commitGraphMutation(
+        (g) => {
+          let nextGraph = g;
+          for (const contactId of uniqueIds) {
+            const updated = updateBundleContactRole(nextGraph, bundleId, contactId, "rejected");
+            if (!updated.ok) {
+              return updated;
+            }
+            nextGraph = updated.value.graph;
+          }
+          return ok({ graph: nextGraph });
+        },
+        () => ({
+          undoLabel: "Reject other candidates",
+          refinement: {
+            summary: `Marked ${uniqueIds.length} candidate(s) as Rejected`,
+            targetEntityId: bundleId,
             targetEntityType: null,
             showDatePresets: false,
             showNoteAction: false,
@@ -1441,6 +1709,727 @@ export function CasaOpsAppProvider({
     [commitGraphMutation],
   );
 
+  const updateSpaceFields = useCallback(
+    async (spaceId: EntityId, patch: UpdateSpacePatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, spaceId) ?? spaceId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateSpace(g, spaceId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: spaceId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateGateFields = useCallback(
+    async (gateId: EntityId, patch: UpdateGatePatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, gateId) ?? gateId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateGate(g, gateId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: gateId,
+            targetEntityType: "gate",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateDeliverableFields = useCallback(
+    async (deliverableId: EntityId, patch: UpdateDeliverablePatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, deliverableId) ?? deliverableId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateDeliverable(g, deliverableId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: deliverableId,
+            targetEntityType: "deliverable",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateTaskFields = useCallback(
+    async (taskId: EntityId, patch: UpdateTaskPatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, taskId) ?? taskId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateTask(g, taskId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: taskId,
+            targetEntityType: "task",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateBundleFields = useCallback(
+    async (bundleId: EntityId, patch: UpdateBundlePatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, bundleId) ?? bundleId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateBundle(g, bundleId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: bundleId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateContactFields = useCallback(
+    async (contactId: EntityId, patch: UpdateContactPatch): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, contactId) ?? contactId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateContact(g, contactId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: contactId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addDependencyEdge = useCallback(
+    async (fromId: EntityId, toId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => addDependency(g, fromId, toId),
+        () => ({
+          undoLabel: "Add blocker link",
+          refinement: {
+            summary: "Added blocker link",
+            targetEntityId: fromId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeDependencyEdge = useCallback(
+    async (fromId: EntityId, toId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => removeDependency(g, fromId, toId),
+        () => ({
+          undoLabel: "Remove blocker link",
+          refinement: {
+            summary: "Removed blocker link",
+            targetEntityId: fromId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addFulfillsEdge = useCallback(
+    async (taskId: EntityId, deliverableId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => addFulfills(g, taskId, deliverableId),
+        () => ({
+          undoLabel: "Link delivery step",
+          refinement: {
+            summary: "Linked delivery step",
+            targetEntityId: deliverableId,
+            targetEntityType: "deliverable",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeFulfillsEdge = useCallback(
+    async (taskId: EntityId, deliverableId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => removeFulfills(g, taskId, deliverableId),
+        () => ({
+          undoLabel: "Unlink delivery step",
+          refinement: {
+            summary: "Unlinked delivery step",
+            targetEntityId: deliverableId,
+            targetEntityType: "deliverable",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addAdvancesEdge = useCallback(
+    async (taskId: EntityId, gateId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => addAdvances(g, taskId, gateId),
+        () => ({
+          undoLabel: "Link advancing action",
+          refinement: {
+            summary: "Linked advancing action",
+            targetEntityId: gateId,
+            targetEntityType: "gate",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeAdvancesEdge = useCallback(
+    async (taskId: EntityId, gateId: EntityId): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g) => removeAdvances(g, taskId, gateId),
+        () => ({
+          undoLabel: "Unlink advancing action",
+          refinement: {
+            summary: "Unlinked advancing action",
+            targetEntityId: gateId,
+            targetEntityType: "gate",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addInSpaceEdge = useCallback(
+    async (entityId: EntityId, spaceId: EntityId): Promise<boolean> => {
+      const spaceTitle = getEntityTitle(effectiveGraphRef.current, spaceId) ?? spaceId;
+      const result = await commitGraphMutation(
+        (g) => addInSpace(g, entityId, spaceId),
+        () => ({
+          undoLabel: `Add to ${spaceTitle}`,
+          refinement: {
+            summary: `Added to ${spaceTitle}`,
+            targetEntityId: entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeInSpaceEdge = useCallback(
+    async (entityId: EntityId, spaceId: EntityId): Promise<boolean> => {
+      const spaceTitle = getEntityTitle(effectiveGraphRef.current, spaceId) ?? spaceId;
+      const result = await commitGraphMutation(
+        (g) => removeInSpace(g, entityId, spaceId),
+        () => ({
+          undoLabel: `Remove from ${spaceTitle}`,
+          refinement: {
+            summary: `Removed from ${spaceTitle}`,
+            targetEntityId: entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addInBundleEdge = useCallback(
+    async (entityId: EntityId, bundleId: EntityId): Promise<boolean> => {
+      const bundleTitle = getEntityTitle(effectiveGraphRef.current, bundleId) ?? bundleId;
+      const result = await commitGraphMutation(
+        (g) => addInBundle(g, entityId, bundleId),
+        () => ({
+          undoLabel: `Add to ${bundleTitle}`,
+          refinement: {
+            summary: `Added to ${bundleTitle}`,
+            targetEntityId: entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeInBundleEdge = useCallback(
+    async (entityId: EntityId, bundleId: EntityId): Promise<boolean> => {
+      const bundleTitle = getEntityTitle(effectiveGraphRef.current, bundleId) ?? bundleId;
+      const result = await commitGraphMutation(
+        (g) => removeInBundle(g, entityId, bundleId),
+        () => ({
+          undoLabel: `Remove from ${bundleTitle}`,
+          refinement: {
+            summary: `Removed from ${bundleTitle}`,
+            targetEntityId: entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addSpaceSpec = useCallback(
+    async (
+      spaceId: EntityId,
+      input: {
+        readonly kind: "note" | "link";
+        readonly label: string;
+        readonly value: string;
+      },
+    ): Promise<boolean> => {
+      const result = await commitGraphMutation(
+        (g, ctx) =>
+          addReferenceSpec(
+            g,
+            {
+              entity_id: spaceId,
+              kind: input.kind,
+              label: input.label,
+              value: input.value,
+            },
+            ctx,
+          ),
+        () => ({
+          undoLabel: `Add spec ${input.label.trim()}`,
+          refinement: {
+            summary: `Added spec ${input.label.trim()}`,
+            targetEntityId: spaceId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateSpaceSpec = useCallback(
+    async (specId: EntityId, patch: UpdateReferenceSpecPatch): Promise<boolean> => {
+      const existing = effectiveGraphRef.current.reference_specs.find((s) => s.id === specId);
+      const label = patch.label?.trim() || existing?.label || "spec";
+      const result = await commitGraphMutation(
+        (g, ctx) => updateReferenceSpec(g, specId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${label}`,
+          refinement: {
+            summary: `Updated ${label}`,
+            targetEntityId: existing?.entity_id ?? null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeSpaceSpec = useCallback(
+    async (specId: EntityId): Promise<boolean> => {
+      const existing = effectiveGraphRef.current.reference_specs.find((s) => s.id === specId);
+      const label = existing?.label ?? "spec";
+      const result = await commitGraphMutation(
+        (g) => removeReferenceSpec(g, specId),
+        () => ({
+          undoLabel: `Delete ${label}`,
+          refinement: {
+            summary: `Deleted ${label}`,
+            targetEntityId: existing?.entity_id ?? null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const commitBulkWireGateToBundle = useCallback(
+    async (
+      gateId: EntityId,
+      bundleId: EntityId,
+      targetIds: readonly EntityId[],
+    ): Promise<
+      | { readonly ok: true; readonly output: BulkWireGateToBundleOutput }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const currentGraph = effectiveGraphRef.current;
+      const gateTitle = getEntityTitle(currentGraph, gateId) ?? gateId;
+      const bundleTitle = getEntityTitle(currentGraph, bundleId) ?? bundleId;
+      let domainErrorMessage: string | null = null;
+
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const wired = bulkWireGateToBundle(g, gateId, bundleId, targetIds, ctx);
+          if (!wired.ok) {
+            domainErrorMessage = formatDomainError(wired.error);
+          }
+          return wired;
+        },
+        (output) => ({
+          undoLabel: `Link ${gateTitle} to ${bundleTitle}`,
+          refinement: {
+            summary: `Linked ${gateTitle} to ${output.wired_ids.length} item(s) in ${bundleTitle}`,
+            targetEntityId: bundleId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not link gate to bundle." };
+      }
+      return { ok: true, output: result.output };
+    },
+    [commitGraphMutation],
+  );
+
+  const deleteEntityWithPolicy = useCallback(
+    async (
+      entityId: EntityId,
+      policy: DeleteChildrenPolicy,
+    ): Promise<
+      | { readonly ok: true; readonly deletedIds: readonly EntityId[] }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const currentGraph = effectiveGraphRef.current;
+      const title = getEntityTitle(currentGraph, entityId) ?? entityId;
+      const prevStack = drawerStackRef.current;
+      const prevInspect = routeInspectIdRef.current;
+      const hadInspectBefore = prevStack.length > 0 || prevInspect !== null;
+      let domainErrorMessage: string | null = null;
+
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const deleted = deleteEntity(g, entityId, ctx, { children_policy: policy });
+          if (!deleted.ok) {
+            domainErrorMessage = formatDomainError(deleted.error);
+          }
+          return deleted;
+        },
+        (output) => {
+          const deletedSet = new Set(output.deleted_ids);
+          const remainingStack = prevStack.filter((id) => !deletedSet.has(id));
+          const closedDrawer =
+            hadInspectBefore &&
+            remainingStack.length === 0 &&
+            (prevInspect === null || deletedSet.has(prevInspect));
+
+          const nestedCount = Math.max(0, output.deleted_ids.length - 1);
+          const summary =
+            nestedCount > 0
+              ? `Deleted ${title} and ${nestedCount} nested ${nestedCount === 1 ? "item" : "items"}`
+              : `Deleted ${title}`;
+
+          return {
+            undoLabel: `Delete ${title}`,
+            ...(closedDrawer ? { reopenEntityIdOnUndo: entityId } : {}),
+            refinement: {
+              summary,
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          };
+        },
+      );
+
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not delete item." };
+      }
+      setDeleteEntityModalId((prev) => (prev === entityId ? null : prev));
+      return { ok: true, deletedIds: result.output.deleted_ids };
+    },
+    [commitGraphMutation],
+  );
+
+  const createSpaceEntity = useCallback(
+    async (input: {
+      readonly title: string;
+      readonly description?: string;
+      readonly parentId?: EntityId | null;
+    }): Promise<
+      | { readonly ok: true; readonly entityId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const trimmedTitle = input.title.trim();
+      if (trimmedTitle.length === 0) {
+        return { ok: false, message: "Title is required." };
+      }
+      let domainErrorMessage: string | null = null;
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const created = createSpace(
+            g,
+            {
+              title: trimmedTitle,
+              ...(input.description !== undefined ? { description: input.description } : {}),
+              parent_id: input.parentId ?? null,
+            },
+            ctx,
+          );
+          if (!created.ok) {
+            domainErrorMessage = formatDomainError(created.error);
+            return created;
+          }
+          return ok({ graph: created.value.graph, entityId: created.value.entity.id });
+        },
+        (output) => ({
+          undoLabel: `Create ${trimmedTitle}`,
+          refinement: {
+            summary: `Created ${trimmedTitle}`,
+            targetEntityId: output.entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not create space." };
+      }
+      return { ok: true, entityId: result.output.entityId };
+    },
+    [commitGraphMutation],
+  );
+
+  const createBundleEntity = useCallback(
+    async (input: {
+      readonly title: string;
+      readonly kind: BundleKind;
+      readonly description?: string;
+      readonly notes?: string;
+    }): Promise<
+      | { readonly ok: true; readonly entityId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const trimmedTitle = input.title.trim();
+      if (trimmedTitle.length === 0) {
+        return { ok: false, message: "Title is required." };
+      }
+      let domainErrorMessage: string | null = null;
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const created = createBundle(
+            g,
+            {
+              title: trimmedTitle,
+              kind: input.kind,
+              ...(input.description !== undefined ? { description: input.description } : {}),
+              ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            },
+            ctx,
+          );
+          if (!created.ok) {
+            domainErrorMessage = formatDomainError(created.error);
+            return created;
+          }
+          return ok({ graph: created.value.graph, entityId: created.value.entity.id });
+        },
+        (output) => ({
+          undoLabel: `Create ${trimmedTitle}`,
+          refinement: {
+            summary: `Created ${trimmedTitle}`,
+            targetEntityId: output.entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not create bundle." };
+      }
+      return { ok: true, entityId: result.output.entityId };
+    },
+    [commitGraphMutation],
+  );
+
+  const createContactEntity = useCallback(
+    async (input: {
+      readonly name: string;
+      readonly roleOrTrade?: string;
+      readonly phone?: string;
+      readonly email?: string;
+      readonly notes?: string;
+      readonly autoLink?: {
+        readonly entityId: EntityId;
+        readonly role?: BundleContactRole | null;
+      };
+    }): Promise<
+      | { readonly ok: true; readonly entityId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const trimmedName = input.name.trim();
+      if (trimmedName.length === 0) {
+        return { ok: false, message: "Name is required." };
+      }
+      let domainErrorMessage: string | null = null;
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const created = createContact(
+            g,
+            {
+              name: trimmedName,
+              ...(input.roleOrTrade !== undefined ? { role_or_trade: input.roleOrTrade } : {}),
+              ...(input.phone !== undefined ? { phone: input.phone } : {}),
+              ...(input.email !== undefined ? { email: input.email } : {}),
+              ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            },
+            ctx,
+          );
+          if (!created.ok) {
+            domainErrorMessage = formatDomainError(created.error);
+            return created;
+          }
+          let nextGraph = created.value.graph;
+          const createdId = created.value.entity.id;
+
+          if (input.autoLink !== undefined) {
+            const targetType = getEntityType(nextGraph, input.autoLink.entityId);
+            const resolvedRole: BundleContactRole | null =
+              input.autoLink.role !== undefined
+                ? input.autoLink.role
+                : targetType === "bundle"
+                  ? "candidate"
+                  : null;
+            const linked = addHasContact(
+              nextGraph,
+              input.autoLink.entityId,
+              createdId,
+              resolvedRole,
+            );
+            if (!linked.ok) {
+              domainErrorMessage = formatDomainError(linked.error);
+              return linked;
+            }
+            nextGraph = linked.value.graph;
+          }
+
+          return ok({ graph: nextGraph, entityId: createdId });
+        },
+        (output) => ({
+          undoLabel: `Create ${trimmedName}`,
+          refinement: {
+            summary: `Created ${trimmedName}`,
+            targetEntityId: output.entityId,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not create contact." };
+      }
+      return { ok: true, entityId: result.output.entityId };
+    },
+    [commitGraphMutation],
+  );
+
   const createFallbackEntity = useCallback(
     async (input: {
       readonly entityType: "task" | "deliverable" | "gate";
@@ -1451,8 +2440,12 @@ export function CasaOpsAppProvider({
       readonly unlockDate?: IsoDate | null;
       readonly fulfillsDeliverableId?: EntityId | null;
       readonly parentTaskId?: EntityId | null;
+      readonly parentGateId?: EntityId | null;
+      readonly advancesGateId?: EntityId | null;
       readonly spaceId?: EntityId | null;
       readonly bundleId?: EntityId | null;
+      readonly contactId?: EntityId | null;
+      readonly dependsOnDeliverableId?: EntityId | null;
     }): Promise<
       | { readonly ok: true; readonly entityId: EntityId }
       | { readonly ok: false; readonly message: string }
@@ -1509,6 +2502,7 @@ export function CasaOpsAppProvider({
                 priority: input.priority,
                 ball_in_court: input.ballInCourt ?? "external",
                 unlock_date: input.unlockDate ?? null,
+                parent_id: input.parentGateId ?? null,
               },
               ctx,
             );
@@ -1526,6 +2520,32 @@ export function CasaOpsAppProvider({
             input.fulfillsDeliverableId !== null
           ) {
             const wired = addFulfills(nextGraph, createdId, input.fulfillsDeliverableId);
+            if (!wired.ok) {
+              domainErrorMessage = formatDomainError(wired.error);
+              return wired;
+            }
+            nextGraph = wired.value.graph;
+          }
+
+          if (
+            input.entityType === "task" &&
+            input.dependsOnDeliverableId !== undefined &&
+            input.dependsOnDeliverableId !== null
+          ) {
+            const wired = addDependency(nextGraph, input.dependsOnDeliverableId, createdId);
+            if (!wired.ok) {
+              domainErrorMessage = formatDomainError(wired.error);
+              return wired;
+            }
+            nextGraph = wired.value.graph;
+          }
+
+          if (
+            input.entityType === "task" &&
+            input.advancesGateId !== undefined &&
+            input.advancesGateId !== null
+          ) {
+            const wired = addAdvances(nextGraph, createdId, input.advancesGateId);
             if (!wired.ok) {
               domainErrorMessage = formatDomainError(wired.error);
               return wired;
@@ -1552,6 +2572,19 @@ export function CasaOpsAppProvider({
             input.bundleId !== null
           ) {
             const wired = addInBundle(nextGraph, createdId, input.bundleId);
+            if (!wired.ok) {
+              domainErrorMessage = formatDomainError(wired.error);
+              return wired;
+            }
+            nextGraph = wired.value.graph;
+          }
+
+          if (
+            (input.entityType === "task" || input.entityType === "gate") &&
+            input.contactId !== undefined &&
+            input.contactId !== null
+          ) {
+            const wired = addHasContact(nextGraph, createdId, input.contactId, null);
             if (!wired.ok) {
               domainErrorMessage = formatDomainError(wired.error);
               return wired;
@@ -1605,8 +2638,11 @@ export function CasaOpsAppProvider({
         },
       }),
     );
+    if (result.ok && snapshot.reopenEntityIdOnUndo !== undefined) {
+      router.openInspect(snapshot.reopenEntityIdOnUndo);
+    }
     return result.ok;
-  }, [commitGraphMutation]);
+  }, [commitGraphMutation, router]);
 
   // Sample household, Backup, Import, Rollback & Clear
   const loadSampleHousehold = useCallback(async (): Promise<boolean> => {
@@ -2203,6 +3239,7 @@ export function CasaOpsAppProvider({
       drawerScrollTarget,
       navigatePillar: router.navigatePillar,
       navigateFocusSegment: router.navigateFocusSegment,
+      navigateExplorePerspective: router.navigateExplorePerspective,
       inspectEntity,
       pushInspectEntity,
       popInspectEntity,
@@ -2210,6 +3247,8 @@ export function CasaOpsAppProvider({
       clearDrawerScrollTarget,
       focusSession,
       updateFocusSession,
+      exploreSession,
+      updateExploreSession,
       filterFocusToSpace,
       quickSearchOpen,
       quickSearchOptions,
@@ -2221,6 +3260,18 @@ export function CasaOpsAppProvider({
       captureContext,
       openCapture,
       closeCapture,
+      bulkWireModal,
+      openBulkWireModal,
+      closeBulkWireModal,
+      deleteEntityModalId,
+      openDeleteEntityModal,
+      closeDeleteEntityModal,
+      createModal,
+      openCreateModal,
+      closeCreateModal,
+      specsPreviewTarget,
+      openSpecsPreview,
+      closeSpecsPreview,
       refinement,
       refinementAutoDismissMs,
       dismissRefinement,
@@ -2228,13 +3279,19 @@ export function CasaOpsAppProvider({
       setRefinementNoteFocused: setIsRefinementNoteFocused,
       pendingDialog,
       closePendingDialog,
+      copyText,
       ...(dependencies.onViewInGraph !== undefined
         ? { onViewInGraph: dependencies.onViewInGraph }
+        : {}),
+      ...(dependencies.onExpandDiscovery !== undefined
+        ? { onExpandDiscovery: dependencies.onExpandDiscovery }
         : {}),
       completeOrUnlock,
       reopenEntity,
       handOffEntity,
       takeTurnEntity,
+      setEntityBallInCourt,
+      setEntityParent,
       updateCheckInDates,
       addNoteToEntity,
       dismissCancellationReviewItem,
@@ -2246,7 +3303,33 @@ export function CasaOpsAppProvider({
       confirmCancelEntity,
       linkContactToEntity,
       unlinkContactFromEntity,
+      updateBundleVendorRole,
+      rejectOtherBundleCandidates,
       updateEntityTitle,
+      updateSpaceFields,
+      updateGateFields,
+      updateDeliverableFields,
+      updateTaskFields,
+      updateBundleFields,
+      updateContactFields,
+      addDependencyEdge,
+      removeDependencyEdge,
+      addFulfillsEdge,
+      removeFulfillsEdge,
+      addAdvancesEdge,
+      removeAdvancesEdge,
+      addInSpaceEdge,
+      removeInSpaceEdge,
+      addInBundleEdge,
+      removeInBundleEdge,
+      addSpaceSpec,
+      updateSpaceSpec,
+      removeSpaceSpec,
+      commitBulkWireGateToBundle,
+      deleteEntityWithPolicy,
+      createSpaceEntity,
+      createBundleEntity,
+      createContactEntity,
       createFallbackEntity,
       undoLastAction,
       loadSampleHousehold,
@@ -2267,17 +3350,29 @@ export function CasaOpsAppProvider({
       reloadFromStorage,
     }),
     [
+      addAdvancesEdge,
+      addDependencyEdge,
+      addFulfillsEdge,
+      addInBundleEdge,
+      addInSpaceEdge,
       addNoteToEntity,
+      addSpaceSpec,
       bootError,
       bootStatus,
+      bulkWireModal,
       captureContext,
       clearDrawerScrollTarget,
       clearSampleData,
+      closeBulkWireModal,
       closeCapture,
+      closeCreateModal,
+      closeDeleteEntityModal,
       closeImportModal,
       closeInspectEntity,
       closePendingDialog,
       closeQuickSearch,
+      closeSpecsPreview,
+      commitBulkWireGateToBundle,
       commitImportJson,
       completeOrUnlock,
       confirmCancelEntity,
@@ -2285,8 +3380,16 @@ export function CasaOpsAppProvider({
       confirmDeferEntity,
       confirmDiscardUnsaved,
       confirmRestorePreImportBackup,
+      copyText,
+      createBundleEntity,
+      createContactEntity,
       createFallbackEntity,
+      createModal,
+      createSpaceEntity,
       databaseVersionChanged,
+      deleteEntityModalId,
+      deleteEntityWithPolicy,
+      dependencies.onExpandDiscovery,
       dependencies.onViewInGraph,
       derived,
       dismissAllCancellationReviews,
@@ -2299,6 +3402,7 @@ export function CasaOpsAppProvider({
       drawerScrollTarget,
       effectiveGraph,
       errorNotice,
+      exploreSession,
       exportBackupJson,
       exportRawRecoveryJson,
       filterFocusToSpace,
@@ -2315,9 +3419,13 @@ export function CasaOpsAppProvider({
       linkContactToEntity,
       loadSampleHousehold,
       meta,
+      openBulkWireModal,
       openCapture,
+      openCreateModal,
+      openDeleteEntityModal,
       openImportModal,
       openQuickSearch,
+      openSpecsPreview,
       pendingDialog,
       persistenceMode,
       popInspectEntity,
@@ -2328,7 +3436,14 @@ export function CasaOpsAppProvider({
       quickSearchOptions,
       refinement,
       refinementAutoDismissMs,
+      rejectOtherBundleCandidates,
       reloadFromStorage,
+      removeAdvancesEdge,
+      removeDependencyEdge,
+      removeFulfillsEdge,
+      removeInBundleEdge,
+      removeInSpaceEdge,
+      removeSpaceSpec,
       reopenEntity,
       requestCancelEntity,
       requestClearLocalData,
@@ -2339,17 +3454,30 @@ export function CasaOpsAppProvider({
       retrySaveUnsaved,
       revision,
       router.drawerStack,
+      router.navigateExplorePerspective,
       router.navigateFocusSegment,
       router.navigatePillar,
       router.route,
+      setEntityBallInCourt,
+      setEntityParent,
+      specsPreviewTarget,
       takeTurnEntity,
       today,
       undoLastAction,
       unlinkContactFromEntity,
       unsavedState,
+      updateBundleFields,
+      updateBundleVendorRole,
       updateCheckInDates,
+      updateContactFields,
+      updateDeliverableFields,
       updateEntityTitle,
+      updateExploreSession,
       updateFocusSession,
+      updateGateFields,
+      updateSpaceFields,
+      updateSpaceSpec,
+      updateTaskFields,
     ],
   );
 

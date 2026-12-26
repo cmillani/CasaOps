@@ -209,6 +209,9 @@ describe("DoNowSegment", () => {
       expect(stalledOneRow).not.toBeNull();
       if (stalledOneRow !== null) {
         expect(
+          within(stalledOneRow as HTMLElement).getByText("Waiting on paused work"),
+        ).toBeInTheDocument();
+        expect(
           within(stalledOneRow as HTMLElement).queryByRole("button", { name: "Mark Done" }),
         ).not.toBeInTheDocument();
         fireEvent.click(

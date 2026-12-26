@@ -8,13 +8,22 @@ import {
   makeTask,
 } from "../../test/domainFixtures";
 import {
+  BALL_IN_COURT_HINTS,
   BALL_IN_COURT_LABELS,
+  BUNDLE_CONTACT_ROLE_LABELS,
+  BUNDLE_KIND_LABELS,
+  CYCLE_DIRECTION_HINT_LABELS,
+  CYCLE_HINT_CODE_GUIDANCE,
   describeBlockingReasons,
+  describeGateUnlockGuard,
   ENTITY_TYPE_LABELS,
+  EXECUTION_TYPE_HINTS,
   EXECUTION_TYPE_LABELS,
+  EXPLORE_PERSPECTIVE_META,
   formatPriorityTooltip,
   formatTimelineEntry,
   PRIORITY_LABELS,
+  WAITING_ON_PAUSED_WORK_LABEL,
 } from "./labels";
 
 describe("UI labels and plain-English formatters", () => {
@@ -193,5 +202,76 @@ describe("UI labels and plain-English formatters", () => {
         0,
       ),
     ).toBe("Blocked by 2 unlock dates, 2 parent task blockers, 2 deliverable blockers");
+  });
+
+  it("exposes Explore perspective metadata, bundle/role labels, vocabulary hints, and cycle guidance", () => {
+    expect(EXPLORE_PERSPECTIVE_META.spaces).toEqual({
+      id: "spaces",
+      label: "Spaces",
+      singularLabel: "Space",
+      hint: "Rooms and zones in your home, plus pinned room measurements and links",
+    });
+    expect(EXPLORE_PERSPECTIVE_META.gates.hint).toContain("External blockers");
+    expect(EXPLORE_PERSPECTIVE_META.deliverables.hint).toContain("Finished physical outcomes");
+    expect(EXPLORE_PERSPECTIVE_META.tasks.hint).toContain("Concrete steps");
+    expect(EXPLORE_PERSPECTIVE_META.bundles.hint).toContain("without blocking them");
+    expect(EXPLORE_PERSPECTIVE_META.contacts.hint).toContain("Vendors, contractors");
+
+    expect(BUNDLE_KIND_LABELS).toEqual({
+      vendor_quote: "Vendor Quote",
+      work_window: "Work Window",
+      purchase_batch: "Purchase Batch",
+    });
+
+    expect(BUNDLE_CONTACT_ROLE_LABELS).toEqual({
+      selected: "Selected",
+      candidate: "Candidate",
+      rejected: "Rejected",
+    });
+
+    expect(EXECUTION_TYPE_HINTS.diy).toBe("Do it yourself");
+    expect(EXECUTION_TYPE_HINTS.tbd).toBe("Type not set yet");
+    expect(BALL_IN_COURT_HINTS.me).toBe("You can act now");
+    expect(BALL_IN_COURT_HINTS.external).toBe("Waiting on someone else");
+    expect(BALL_IN_COURT_HINTS.none).toContain("calendar date");
+    expect(WAITING_ON_PAUSED_WORK_LABEL).toBe("Waiting on paused work");
+
+    expect(CYCLE_DIRECTION_HINT_LABELS.already_blocks_target).toBeTruthy();
+    expect(CYCLE_DIRECTION_HINT_LABELS.self_reference).toBeTruthy();
+    expect(CYCLE_HINT_CODE_GUIDANCE.use_depends_on_instead_of_fulfills).toContain("Blocked By");
+    expect(CYCLE_HINT_CODE_GUIDANCE.use_depends_on_instead_of_parent_of).toContain("Blocked By");
+    expect(CYCLE_HINT_CODE_GUIDANCE.existing_precedence_conflict).toBeTruthy();
+  });
+
+  it("describes gate unlock guards for DEPENDS_ON and/or locked sub-gates while allowing date-only Unlock Early", () => {
+    expect(describeGateUnlockGuard([], 0)).toBeNull();
+    expect(
+      describeGateUnlockGuard(
+        [{ kind: "unlock_date", gate_id: "G_1", unlock_date: "2026-05-01" }],
+        0,
+      ),
+    ).toBeNull();
+
+    expect(describeGateUnlockGuard([{ kind: "depends_on", source_id: "T_1" }], 0)).toBe(
+      "Cannot unlock yet: waiting on 1 open prerequisite",
+    );
+
+    expect(
+      describeGateUnlockGuard(
+        [
+          { kind: "unlock_date", gate_id: "G_1", unlock_date: "2026-05-01" },
+          { kind: "depends_on", source_id: "T_1" },
+          { kind: "depends_on", source_id: "T_2" },
+        ],
+        2,
+      ),
+    ).toBe("Cannot unlock yet: waiting on 2 open prerequisites and 2 locked sub-gates");
+
+    expect(
+      describeGateUnlockGuard(
+        [{ kind: "unlock_date", gate_id: "G_1", unlock_date: "2026-05-01" }],
+        1,
+      ),
+    ).toBe("Cannot unlock yet: waiting on 1 locked sub-gate");
   });
 });
