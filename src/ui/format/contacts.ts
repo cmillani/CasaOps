@@ -11,7 +11,7 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const PHONE_SEPARATORS_RE = /[\s().-]+/g;
 const SANITIZED_PHONE_RE = /^\+?\d+$/;
-const UNSAFE_EMAIL_CHARS_RE = /[\s:?#/\\<>]/;
+const UNSAFE_EMAIL_CHARS_RE = /[\s:?#/\\<>,;"'%]/;
 
 function sanitizePhone(rawPhone: string): {
   readonly telHref: string | null;
@@ -60,7 +60,7 @@ function sanitizeEmail(rawEmail: string): string | null {
     return null;
   }
 
-  return `mailto:${trimmed}`;
+  return `mailto:${encodeURI(trimmed)}`;
 }
 
 export function buildContactChannels(

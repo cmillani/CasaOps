@@ -115,6 +115,26 @@ describe("contact channel sanitization", () => {
       mailtoHref: null,
     });
 
+    // RFC 6068 multi-recipient injection, quotes, and pre-encoded header/query sequences
+    for (const unsafeEmail of [
+      "vendor@example.com,evil@example.com",
+      "vendor@example.com;evil@example.com",
+      '"vendor"@example.com',
+      "vendor'a@example.com",
+      "vendor@example.com%3Fsubject=hi",
+      "vendor@example.com%0Abcc:evil@example.com",
+    ]) {
+      expect(buildContactChannels({ phone: "", email: unsafeEmail }).mailtoHref).toBeNull();
+    }
+
+    // Valid plus-tagged and non-ASCII emails encode safely
+    expect(buildContactChannels({ phone: "", email: "vendor+quotes@example.com" }).mailtoHref).toBe(
+      "mailto:vendor+quotes@example.com",
+    );
+    expect(buildContactChannels({ phone: "", email: "josé@example.com" }).mailtoHref).toBe(
+      "mailto:jos%C3%A9@example.com",
+    );
+
     expect(hasReachableContactChannel({ phone: "", email: "@example.com" })).toBe(false);
     expect(hasReachableContactChannel({ phone: "", email: "vendor@" })).toBe(false);
     expect(hasReachableContactChannel({ phone: "", email: "a@b@c.com" })).toBe(false);

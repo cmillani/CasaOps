@@ -39,6 +39,12 @@ describe("dates formatters", () => {
       expect(addIsoDays("2026-12-30", 5)).toBe("2027-01-04");
       expect(addIsoDays("2028-02-28", 1)).toBe("2028-02-29");
     });
+
+    it("throws a RangeError for non-finite day offsets", () => {
+      expect(() => addIsoDays("2026-04-15", Number.NaN)).toThrow(RangeError);
+      expect(() => addIsoDays("2026-04-15", Number.POSITIVE_INFINITY)).toThrow(RangeError);
+      expect(() => addIsoDays("2026-04-15", Number.NEGATIVE_INFINITY)).toThrow(RangeError);
+    });
   });
 
   describe("getLocalIsoDate", () => {

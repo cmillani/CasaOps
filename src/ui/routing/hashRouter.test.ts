@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseHashRoute, serializeHashRoute, useHashRouter } from "./hashRouter";
 
@@ -122,9 +122,10 @@ describe("useHashRouter hook", () => {
     expect(window.location.hash).toBe("#/focus/waiting");
   });
 
-  it("manages drawer back-stack with pushInspect duplicate guard, popInspect, closeInspect, and popstate", () => {
+  it("manages drawer back-stack with pushInspect duplicate guard, history.back() popInspect, closeInspect, and popstate", async () => {
     window.history.replaceState(null, "", "/CasaOps/#/focus/do-now");
     const pushSpy = vi.spyOn(window.history, "pushState");
+    const backSpy = vi.spyOn(window.history, "back");
 
     const { result } = renderHook(() => useHashRouter());
 
@@ -152,21 +153,27 @@ describe("useHashRouter hook", () => {
     expect(window.location.hash).toBe("#/focus/do-now?inspect=gate_2");
     expect(pushSpy).toHaveBeenCalledTimes(2);
 
-    // popInspect pops [task_1, gate_2] -> [task_1]
+    // popInspect uses window.history.back() to pop [task_1, gate_2] -> [task_1] without duplicate history entries
     act(() => {
       result.current.popInspect();
     });
-    expect(result.current.route.inspectId).toBe("task_1");
-    expect(result.current.drawerStack).toEqual(["task_1"]);
-    expect(window.location.hash).toBe("#/focus/do-now?inspect=task_1");
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(result.current.route.inspectId).toBe("task_1");
+      expect(result.current.drawerStack).toEqual(["task_1"]);
+      expect(window.location.hash).toBe("#/focus/do-now?inspect=task_1");
+    });
 
-    // popInspect pops [task_1] -> closes drawer
+    // Second popInspect uses window.history.back() to pop [task_1] -> closed cleanly
     act(() => {
       result.current.popInspect();
     });
-    expect(result.current.route.inspectId).toBeNull();
-    expect(result.current.drawerStack).toEqual([]);
-    expect(window.location.hash).toBe("#/focus/do-now");
+    expect(backSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(result.current.route.inspectId).toBeNull();
+      expect(result.current.drawerStack).toEqual([]);
+      expect(window.location.hash).toBe("#/focus/do-now");
+    });
 
     // Re-open and test browser popstate synchronization
     act(() => {
@@ -177,13 +184,21 @@ describe("useHashRouter hook", () => {
 
     act(() => {
       window.history.replaceState(
-        { casaopsDrawerStack: ["task_1"], focusSegment: "do-now" },
+        {
+          casaopsDrawerStack: ["task_1"],
+          focusSegment: "do-now",
+          casaopsPushedInspectDepth: 1,
+        },
         "",
         "/CasaOps/#/focus/do-now?inspect=task_1",
       );
       window.dispatchEvent(
         new PopStateEvent("popstate", {
-          state: { casaopsDrawerStack: ["task_1"], focusSegment: "do-now" },
+          state: {
+            casaopsDrawerStack: ["task_1"],
+            focusSegment: "do-now",
+            casaopsPushedInspectDepth: 1,
+          },
         }),
       );
     });
@@ -193,6 +208,42 @@ describe("useHashRouter hook", () => {
     act(() => {
       result.current.closeInspect();
     });
+    expect(result.current.route.inspectId).toBeNull();
+    expect(result.current.drawerStack).toEqual([]);
+    expect(window.location.hash).toBe("#/focus/do-now");
+  });
+
+  it("falls back to replaceState when popping a deep-linked or pruned inspect entry without calling history.back()", () => {
+    window.history.replaceState(null, "", "/CasaOps/#/focus/do-now?inspect=deep_task");
+    const backSpy = vi.spyOn(window.history, "back");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    const { result } = renderHook(() => useHashRouter());
+    expect(result.current.route.inspectId).toBe("deep_task");
+    expect(result.current.drawerStack).toEqual(["deep_task"]);
+
+    // Deep-linked entry closes via replaceState rather than exiting the app via history.back()
+    act(() => {
+      result.current.popInspect();
+    });
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(result.current.route.inspectId).toBeNull();
+    expect(result.current.drawerStack).toEqual([]);
+    expect(window.location.hash).toBe("#/focus/do-now");
+
+    // Pruned stack also falls back to replaceState instead of stepping back onto deleted entities
+    act(() => {
+      result.current.openInspect("task_1");
+      result.current.pushInspect("gate_2");
+      result.current.pruneInspectIds((id) => id === "task_1");
+    });
+    expect(result.current.drawerStack).toEqual(["task_1"]);
+
+    act(() => {
+      result.current.popInspect();
+    });
+    expect(backSpy).not.toHaveBeenCalled();
     expect(result.current.route.inspectId).toBeNull();
     expect(result.current.drawerStack).toEqual([]);
     expect(window.location.hash).toBe("#/focus/do-now");

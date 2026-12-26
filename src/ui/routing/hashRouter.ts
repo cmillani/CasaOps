@@ -30,6 +30,7 @@ export interface UseHashRouterResult {
 interface RouterHistoryState {
   readonly casaopsDrawerStack: readonly EntityId[];
   readonly focusSegment: FocusSegment;
+  readonly casaopsPushedInspectDepth: number;
 }
 
 const DEFAULT_ROUTE: AppRoute = {
@@ -111,9 +112,13 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
   const rawSegment = record.focusSegment;
   const focusSegment: FocusSegment =
     typeof rawSegment === "string" && isFocusSegment(rawSegment) ? rawSegment : "do-now";
+  const rawDepth = record.casaopsPushedInspectDepth;
+  const casaopsPushedInspectDepth =
+    typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 0 ? rawDepth : 0;
   return {
     casaopsDrawerStack: rawStack,
     focusSegment,
+    casaopsPushedInspectDepth,
   };
 }
 
@@ -153,11 +158,18 @@ export function useHashRouter(): UseHashRouterResult {
   const [state, setState] = useState<RouterInternalState>(createInitialRouterState);
   const stateRef = useRef<RouterInternalState>(state);
   stateRef.current = state;
+  const pushedInspectDepthRef = useRef<number>(0);
 
   const commitRoute = useCallback(
-    (nextRoute: AppRoute, nextStack: readonly EntityId[], mode: "push" | "replace") => {
+    (
+      nextRoute: AppRoute,
+      nextStack: readonly EntityId[],
+      mode: "push" | "replace",
+      nextPushedDepth: number,
+    ) => {
       const nextState: RouterInternalState = { route: nextRoute, drawerStack: nextStack };
       stateRef.current = nextState;
+      pushedInspectDepthRef.current = nextPushedDepth;
       setState(nextState);
 
       if (typeof window === "undefined") {
@@ -166,6 +178,7 @@ export function useHashRouter(): UseHashRouterResult {
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: nextStack,
         focusSegment: nextRoute.focusSegment,
+        casaopsPushedInspectDepth: nextPushedDepth,
       };
       const nextUrl = buildSubpathSafeUrl(serializeHashRoute(nextRoute));
       if (mode === "push") {
@@ -188,6 +201,7 @@ export function useHashRouter(): UseHashRouterResult {
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: current.drawerStack,
         focusSegment: current.route.focusSegment,
+        casaopsPushedInspectDepth: pushedInspectDepthRef.current,
       };
       window.history.replaceState(
         historyPayload,
@@ -238,10 +252,17 @@ export function useHashRouter(): UseHashRouterResult {
             : [nextRoute.inspectId];
       }
 
+      const nextPushedDepth =
+        historyState !== null
+          ? Math.min(historyState.casaopsPushedInspectDepth, nextStack.length)
+          : 0;
+      pushedInspectDepthRef.current = nextPushedDepth;
+
       if (parsed.needsNormalization) {
         const historyPayload: RouterHistoryState = {
           casaopsDrawerStack: nextStack,
           focusSegment: nextFocusSegment,
+          casaopsPushedInspectDepth: nextPushedDepth,
         };
         window.history.replaceState(
           historyPayload,
@@ -280,7 +301,7 @@ export function useHashRouter(): UseHashRouterResult {
         ...current.route,
         pillar,
       };
-      commitRoute(nextRoute, current.drawerStack, "push");
+      commitRoute(nextRoute, current.drawerStack, "push", 0);
     },
     [commitRoute],
   );
@@ -296,7 +317,7 @@ export function useHashRouter(): UseHashRouterResult {
         pillar: "focus",
         focusSegment: segment,
       };
-      commitRoute(nextRoute, current.drawerStack, "push");
+      commitRoute(nextRoute, current.drawerStack, "push", 0);
     },
     [commitRoute],
   );
@@ -312,7 +333,8 @@ export function useHashRouter(): UseHashRouterResult {
         return;
       }
       const nextRoute: AppRoute = { ...current.route, inspectId: entityId };
-      commitRoute(nextRoute, [entityId], "push");
+      const nextDepth = current.route.inspectId === null ? 1 : 0;
+      commitRoute(nextRoute, [entityId], "push", nextDepth);
     },
     [commitRoute],
   );
@@ -325,7 +347,8 @@ export function useHashRouter(): UseHashRouterResult {
       }
       const nextStack = [...current.drawerStack, entityId];
       const nextRoute: AppRoute = { ...current.route, inspectId: entityId };
-      commitRoute(nextRoute, nextStack, "push");
+      const nextDepth = pushedInspectDepthRef.current + 1;
+      commitRoute(nextRoute, nextStack, "push", nextDepth);
     },
     [commitRoute],
   );
@@ -335,10 +358,15 @@ export function useHashRouter(): UseHashRouterResult {
     if (current.drawerStack.length === 0 && current.route.inspectId === null) {
       return;
     }
+    if (typeof window !== "undefined" && pushedInspectDepthRef.current > 0) {
+      pushedInspectDepthRef.current = Math.max(0, pushedInspectDepthRef.current - 1);
+      window.history.back();
+      return;
+    }
     const nextStack = current.drawerStack.slice(0, -1);
     const nextInspectId = nextStack.length > 0 ? (nextStack[nextStack.length - 1] ?? null) : null;
     const nextRoute: AppRoute = { ...current.route, inspectId: nextInspectId };
-    commitRoute(nextRoute, nextStack, "replace");
+    commitRoute(nextRoute, nextStack, "replace", 0);
   }, [commitRoute]);
 
   const closeInspect = useCallback(() => {
@@ -347,7 +375,7 @@ export function useHashRouter(): UseHashRouterResult {
       return;
     }
     const nextRoute: AppRoute = { ...current.route, inspectId: null };
-    commitRoute(nextRoute, [], "replace");
+    commitRoute(nextRoute, [], "replace", 0);
   }, [commitRoute]);
 
   const pruneInspectIds = useCallback(
@@ -372,7 +400,7 @@ export function useHashRouter(): UseHashRouterResult {
       }
 
       const nextRoute: AppRoute = { ...current.route, inspectId: nextInspectId };
-      commitRoute(nextRoute, normalizedStack, "replace");
+      commitRoute(nextRoute, normalizedStack, "replace", 0);
     },
     [commitRoute],
   );

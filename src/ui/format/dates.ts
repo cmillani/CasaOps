@@ -60,6 +60,9 @@ export function diffIsoDays(date: IsoDate, today: IsoDate): number {
 }
 
 export function addIsoDays(date: IsoDate, days: number): IsoDate {
+  if (!Number.isFinite(days)) {
+    throw new RangeError("addIsoDays requires a finite number of days");
+  }
   const base = parseIsoDate(date);
   const next = new Date(base.utcMs + Math.trunc(days) * MS_PER_DAY);
   const year = String(next.getUTCFullYear()).padStart(4, "0");
