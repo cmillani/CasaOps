@@ -244,17 +244,23 @@ describe("RelationshipPicker", () => {
     // Self reference ("Prep walls") must not appear in candidates
     expect(screen.queryByRole("button", { name: /prep walls/i })).not.toBeInTheDocument();
 
-    // t_b already depends on t_a -> t_b already waits on t_a!
+    // t_b already depends on t_a -> t_b waits on t_a!
     const cycleBtn = screen.getByRole("button", { name: /hang upper boxes/i });
     expect(cycleBtn).toHaveAttribute("aria-disabled", "true");
-    expect(within(cycleBtn).getByText(/already waits on this item/i)).toBeInTheDocument();
+    expect(
+      within(cycleBtn).getByText(/would create loop — waits on this item/i),
+    ).toBeInTheDocument();
 
-    // Tapping a dimmed candidate expands plain-language explanation + actionable hint without calling onSelectCandidate
+    // Tapping a dimmed candidate expands CycleErrorBanner without calling onSelectCandidate
     await user.click(cycleBtn);
     expect(onSelectCandidate).not.toHaveBeenCalled();
-    const note = screen.getByRole("note");
-    expect(within(note).getByText(/precedence cycle|loop/i)).toBeInTheDocument();
-    expect(within(note).getByText(/remove or reverse an existing link/i)).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(
+      within(alert).getByText(/can't add this link — it would create a circular wait\./i),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(/remove or reverse one of the existing links in this loop/i),
+    ).toBeInTheDocument();
 
     // Selecting an allowed candidate invokes onSelectCandidate
     await user.click(screen.getByRole("button", { name: /utility shutoff/i }));
@@ -264,14 +270,16 @@ describe("RelationshipPicker", () => {
   });
 
   it("orients direction_hint accurately in blocks_unlocks and pushes modes", () => {
-    // In blocks_unlocks for t_b, t_a already blocks t_b -> "Already blocks this item"
+    // In blocks_unlocks for t_b, t_a already blocks t_b -> "Would create loop — already blocks this item"
     const { unmount } = renderPicker({
       entityId: "t_b",
       mode: "blocks_unlocks",
     });
     const prepBtn = screen.getByRole("button", { name: /prep walls/i });
     expect(prepBtn).toHaveAttribute("aria-disabled", "true");
-    expect(within(prepBtn).getByText(/already blocks this item/i)).toBeInTheDocument();
+    expect(
+      within(prepBtn).getByText(/would create loop — already blocks this item/i),
+    ).toBeInTheDocument();
     unmount();
 
     // In pushes for t_b, if t_b depends_on g_other, pushing g_other would loop and g_other already blocks t_b
@@ -283,7 +291,9 @@ describe("RelationshipPicker", () => {
     renderPicker({ entityId: "t_b", mode: "pushes" }, { graph: pushesGraph });
     const gateBtn = screen.getByRole("button", { name: /utility shutoff/i });
     expect(gateBtn).toHaveAttribute("aria-disabled", "true");
-    expect(within(gateBtn).getByText(/already blocks this item/i)).toBeInTheDocument();
+    expect(
+      within(gateBtn).getByText(/would create loop — already blocks this item/i),
+    ).toBeInTheDocument();
   });
 
   it("uniformly calls checkCandidateEdge on Space, Gate, and Task Part of pickers: marks Current parent, dims descendants, allows None (Top-level), and dims discovery parents for Tasks (AC-10)", async () => {
@@ -301,12 +311,17 @@ describe("RelationshipPicker", () => {
     expect(currentParentBtn).toHaveAttribute("aria-disabled", "true");
     expect(within(currentParentBtn).getByText(/current parent/i)).toBeInTheDocument();
 
-    // Descendant s_grand is dimmed as already_ancestor
+    // Descendant s_grand is dimmed as FOREST_CYCLE (already under this item)
     const descendantBtn = screen.getByRole("button", { name: /pantry/i });
     expect(descendantBtn).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(descendantBtn).getByText(/would create loop — already under this item/i),
+    ).toBeInTheDocument();
     await user.click(descendantBtn);
     expect(onSelectSpace).not.toHaveBeenCalled();
-    expect(screen.getByText(/cannot move|loop|hierarchy|ancestor|descendant/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("note")).getByText(/cannot move under this item/i),
+    ).toBeInTheDocument();
 
     // Valid move target (Garage) works
     await user.click(screen.getByRole("button", { name: /garage/i }));
@@ -411,8 +426,12 @@ describe("RelationshipPicker", () => {
     const dimmedDeliv = screen.getByRole("button", { name: /install countertop/i });
     expect(dimmedDeliv).toHaveAttribute("aria-disabled", "true");
     await user.click(dimmedDeliv);
+    const alert = screen.getByRole("alert");
     expect(
-      within(screen.getByRole("note")).getByText(/use blocked by instead of work to deliver this/i),
+      within(alert).getByText(/blocks install countertop, which holds back/i),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(/keep research or quoting as a prerequisite for the deliverable/i),
     ).toBeInTheDocument();
   });
 
