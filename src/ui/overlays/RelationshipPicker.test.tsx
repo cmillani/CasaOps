@@ -557,28 +557,56 @@ describe("RelationshipPicker", () => {
     expect(within(candidateBtn).getByText(/\+ Link/i)).toBeInTheDocument();
   });
 
-  it("surfaces error notice when candidate selection fails or errorNotice is present", async () => {
+  it("does not select candidate on Enter when IME is actively composing", () => {
+    const { onSelectCandidate } = renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+    });
+
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.change(searchInput, { target: { value: "City" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
+
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+  });
+
+  it("allows dismissing global errorNotice via dismiss button", async () => {
     const user = userEvent.setup();
+    const dismissErrorNotice = vi.fn();
     renderPicker(
       {
         entityId: "d_2",
         mode: "blocked_by",
-        onSelectCandidate: vi.fn(async () => {
-          throw new Error("IndexedDB quota exceeded");
-        }),
       },
       {
         errorNotice: "Database version conflict in storage",
+        dismissErrorNotice,
       },
     );
 
-    // Initial global errorNotice is visible inside picker
     expect(screen.getByRole("alert")).toHaveTextContent(/database version conflict/i);
+    const dismissBtn = screen.getByRole("button", { name: /dismiss error/i });
+    await user.click(dismissBtn);
+    expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
+  });
 
-    // Local error from failed candidate selection is surfaced
+  it("surfaces and dismisses local error when candidate selection fails", async () => {
+    const user = userEvent.setup();
+    renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+      onSelectCandidate: vi.fn(async () => {
+        throw new Error("IndexedDB quota exceeded");
+      }),
+    });
+
     const candidateBtn = screen.getByRole("button", { name: /city permit/i });
     await user.click(candidateBtn);
 
     expect(screen.getByRole("alert")).toHaveTextContent(/quota exceeded/i);
+
+    // Dismissing local error clears alert
+    await user.click(screen.getByRole("button", { name: /dismiss error/i }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

@@ -189,7 +189,7 @@ export function RelationshipPicker({
   onLinkAsBlockedByInstead,
   onClose,
 }: RelationshipPickerProps): React.JSX.Element {
-  const { graph, errorNotice } = useCasaOpsApp();
+  const { graph, errorNotice, dismissErrorNotice } = useCasaOpsApp();
   const [query, setQuery] = useState("");
   const [expandedDiagnosticId, setExpandedDiagnosticId] = useState<EntityId | null>(null);
   const [pendingAdvisory, setPendingAdvisory] = useState<PendingAdvisory | null>(null);
@@ -767,16 +767,17 @@ export function RelationshipPicker({
         <div className={styles.errorBanner} role="alert">
           <AlertTriangle size={15} aria-hidden="true" className={styles.errorIcon} />
           <span className={styles.errorMessage}>{displayedError}</span>
-          {localError !== null && (
-            <button
-              type="button"
-              className={styles.errorDismissButton}
-              aria-label="Dismiss error"
-              onClick={() => setLocalError(null)}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            className={styles.errorDismissButton}
+            aria-label="Dismiss error"
+            onClick={() => {
+              if (localError !== null) setLocalError(null);
+              if (errorNotice !== null) dismissErrorNotice();
+            }}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -803,6 +804,7 @@ export function RelationshipPicker({
             if (localError !== null) setLocalError(null);
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") {
               event.preventDefault();
               const firstAllowed = filteredCandidates.find((c) => c.statusKind === "allowed");

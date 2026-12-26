@@ -603,4 +603,36 @@ describe("PrecedenceCandidatePicker", () => {
 
     expect(onToggleOption).toHaveBeenCalledWith("g_permit");
   });
+
+  it("does not activate candidate on Enter when IME is actively composing", () => {
+    const graph = buildPickerTestGraph();
+    const onToggleOption = vi.fn();
+    const options: readonly PrecedenceCandidateOption[] = [
+      {
+        id: "g_permit",
+        entityType: "gate",
+        title: "City Permit",
+        statusLabel: "Gate · Locked",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+    ];
+
+    render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={options}
+        onToggleOption={onToggleOption}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.change(searchInput, { target: { value: "City" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
+
+    expect(onToggleOption).not.toHaveBeenCalled();
+  });
 });

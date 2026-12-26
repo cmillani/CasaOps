@@ -296,6 +296,7 @@ export function PrecedenceCandidatePicker({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 const firstAllowed = activeOptions.find((entry) => entry.option.check.allowed);
