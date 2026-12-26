@@ -7,9 +7,16 @@ import {
   createEmptyGraph,
   evaluateBackupFreshness,
 } from "../../domain";
+import type { SyncStateSnapshot } from "../../storage/syncAdapter";
 import { DEFAULT_NOW } from "../../test/domainFixtures";
 import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
 import { CasaOpsAppContext, type CasaOpsAppContextValue } from "../state/context";
+import {
+  CasaOpsSyncContext,
+  type CasaOpsSyncContextValue,
+  DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+  DEFAULT_UNCONFIGURED_SYNC_STATE,
+} from "../state/syncContext";
 import { DataBackupMenu } from "./DataBackupMenu";
 
 function buildNonEmptyGraph(): CasaOpsGraph {
@@ -301,5 +308,343 @@ describe("DataBackupMenu", () => {
 
     await user.click(screen.getByRole("button", { name: /Close Data and Backup menu/i }));
     expect(screen.queryByRole("dialog", { name: /Data and Backup/i })).toBeNull();
+  });
+});
+
+function renderMenuWithSync(
+  syncOverrides: Partial<CasaOpsSyncContextValue> = {},
+  syncStateOverrides: Partial<SyncStateSnapshot> = {},
+  appOverrides: Partial<CasaOpsAppContextValue> = {},
+) {
+  const ctx = createMockAppContext(appOverrides);
+  const syncCtx: CasaOpsSyncContextValue = {
+    ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+    isConfigured: true,
+    ...syncOverrides,
+    sync: {
+      ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+      status: "local_only",
+      ...syncOverrides.sync,
+      ...syncStateOverrides,
+    },
+  };
+  const utils = render(
+    <CasaOpsAppContext.Provider value={ctx}>
+      <CasaOpsSyncContext.Provider value={syncCtx}>
+        <DataBackupMenu />
+      </CasaOpsSyncContext.Provider>
+    </CasaOpsAppContext.Provider>,
+  );
+  return { ctx, syncCtx, ...utils };
+}
+
+describe("DataBackupMenu (Cloud Sync configured)", () => {
+  it("follows the 9-level header trigger priority order on desktop and mobile", () => {
+    const graph = buildNonEmptyGraph();
+
+    // Priority 1: unsavedState overrides conflict
+    restoreViewport = mockViewport("desktop");
+    const { unmount: unmount1 } = renderMenuWithSync(
+      {},
+      { status: "conflict" },
+      { graph, unsavedState: { graph, pendingRemoteRevision: null } },
+    );
+    expect(screen.getByRole("button", { name: /Unsaved/i }).textContent).toContain("Unsaved");
+    unmount1();
+
+    // Priority 2: volatile overrides conflict
+    const { unmount: unmount2 } = renderMenuWithSync(
+      {},
+      { status: "conflict" },
+      { graph, persistenceMode: "volatile", isEmpty: false },
+    );
+    expect(screen.getByRole("button", { name: /Temporary/i }).textContent).toContain(
+      "Temporary · Backup",
+    );
+    unmount2();
+
+    // Priority 3: conflict
+    const { unmount: unmount3 } = renderMenuWithSync({}, { status: "conflict" }, { graph });
+    expect(
+      screen.getByRole("button", { name: "Cloud sync — two versions need review" }).textContent,
+    ).toContain("Sync · Review");
+    unmount3();
+
+    // Priority 4: error
+    const { unmount: unmount4 } = renderMenuWithSync({}, { status: "error" }, { graph });
+    expect(
+      screen.getByRole("button", { name: "Cloud sync paused — tap for details" }).textContent,
+    ).toContain("Sync · Paused");
+    unmount4();
+
+    // Priority 5: access_pending / household_select / initial_link
+    for (const status of ["access_pending", "household_select", "initial_link"] as const) {
+      const { unmount } = renderMenuWithSync({}, { status }, { graph });
+      expect(
+        screen.getByRole("button", { name: "Cloud sync — finish connecting" }).textContent,
+      ).toContain("Sync · Connect");
+      unmount();
+    }
+
+    // Priority 6: offline_pending
+    const { unmount: unmount6 } = renderMenuWithSync({}, { status: "offline_pending" }, { graph });
+    expect(
+      screen.getByRole("button", { name: "Saved offline — will sync when online" }).textContent,
+    ).toContain("Saved Offline");
+    unmount6();
+
+    // Priority 7: syncing / connecting
+    for (const status of ["syncing", "connecting"] as const) {
+      const { unmount } = renderMenuWithSync({}, { status }, { graph });
+      expect(screen.getByRole("button", { name: "Syncing household" }).textContent).toContain(
+        "Syncing…",
+      );
+      unmount();
+    }
+
+    // Priority 8: synced (no dot on mobile)
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+    const meta = makeMeta({
+      last_exported_at: "2026-04-01T10:00:00Z",
+      last_modified_at: "2026-04-20T10:00:00Z",
+      unexported_change_count: 10,
+    });
+    const freshnessResult = evaluateBackupFreshness(meta, "2026-04-20T10:00:00Z", {
+      persistence_mode: "persistent",
+    });
+    expect(freshnessResult.ok).toBe(true);
+    if (!freshnessResult.ok) return;
+
+    const { unmount: unmount8 } = renderMenuWithSync(
+      {},
+      { status: "synced" },
+      { graph, meta, freshness: freshnessResult.value },
+    );
+    const syncedBtn = screen.getByRole("button", { name: "Cloud sync up to date" });
+    expect(syncedBtn.querySelector("[data-nudge-dot='true']")).toBeNull();
+    expect(syncedBtn.querySelector("[data-sync-dot]")).toBeNull();
+    unmount8();
+
+    // Mobile danger dot on conflict & warning dot on offline_pending
+    const { unmount: unmountConflictMobile } = renderMenuWithSync(
+      {},
+      { status: "conflict" },
+      { graph },
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Cloud sync — two versions need review" })
+        .querySelector("[data-sync-dot='danger']"),
+    ).toBeTruthy();
+    unmountConflictMobile();
+
+    const { unmount: unmountOfflineMobile } = renderMenuWithSync(
+      {},
+      { status: "offline_pending" },
+      { graph },
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Saved offline — will sync when online" })
+        .querySelector("[data-sync-dot='warning']"),
+    ).toBeTruthy();
+    unmountOfflineMobile();
+  });
+
+  it("renders Data & Sync popover in local_only mode with Sign in with Google and clean backup labels without (JSON)", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const signInSync = vi.fn(async () => true);
+
+    renderMenuWithSync({ signInSync }, { status: "local_only" }, { graph });
+
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+
+    expect(screen.getByRole("dialog", { name: "Data and Sync" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Data & Sync" })).toBeTruthy();
+    expect(screen.getByText(/Stored privately in your own Firebase account/i)).toBeTruthy();
+
+    // Clean labels without (JSON)
+    expect(screen.getByRole("button", { name: "Save Backup File" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /\(JSON\)/i })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /Sign in with Google/i }));
+    expect(signInSync).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Close Data and Sync menu" }));
+    expect(screen.queryByRole("dialog", { name: "Data and Sync" })).toBeNull();
+  });
+
+  it("renders synced/offline_pending/syncing states with household info, 80% size warning, and Sync Now enabled/disabled rules", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const syncNow = vi.fn(async () => true);
+    const openSyncModal = vi.fn();
+
+    const { unmount } = renderMenuWithSync(
+      { syncNow, openSyncModal, isConnected: true, isSignedIn: true },
+      {
+        status: "offline_pending",
+        user: { uid: "u1", display_name: "Jordan Lee", email: "jordan@example.test" },
+        active_household: { household_id: "home", name: "North House", member_count: 2 },
+        payload_size_status: "warning",
+      },
+      { graph },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Saved offline — will sync when online" }));
+
+    expect(screen.getByText(/North House · 2 members/i)).toBeTruthy();
+    expect(screen.getByText(/Signed in as jordan@example.test/i)).toBeTruthy();
+    expect(screen.getByText(/~80% of the cloud sync size limit/i)).toBeTruthy();
+
+    const syncNowBtn = screen.getByRole("button", { name: /Sync Now/i }) as HTMLButtonElement;
+    expect(syncNowBtn.disabled).toBe(false);
+    await user.click(syncNowBtn);
+    expect(syncNow).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Sign Out/i }));
+    expect(openSyncModal).toHaveBeenCalledWith("sign_out");
+    unmount();
+
+    // Syncing disables Sync Now
+    renderMenuWithSync(
+      { syncNow, isConnected: true, isSignedIn: true },
+      {
+        status: "syncing",
+        user: { uid: "u1", display_name: "Jordan Lee", email: "jordan@example.test" },
+        active_household: { household_id: "home", name: "North House", member_count: 1 },
+      },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Syncing household" }));
+    expect(screen.getByText(/North House · 1 member\b/i)).toBeTruthy();
+    expect(screen.getByText(/Syncing changes…/i)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Sync Now/i }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("renders setup, conflict, and tailored error popover states", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const openSyncModal = vi.fn();
+    const reopenSyncConflict = vi.fn(async () => true);
+    const reloadAppForSync = vi.fn();
+    const syncNow = vi.fn(async () => true);
+
+    // Setup (access_pending)
+    const { unmount: unmountSetup } = renderMenuWithSync(
+      { openSyncModal, isSignedIn: true },
+      { status: "access_pending", user: { uid: "u1", display_name: "Sam", email: null } },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync — finish connecting" }));
+    await user.click(screen.getByRole("button", { name: /Open Setup/i }));
+    expect(openSyncModal).toHaveBeenCalledWith("auto");
+    unmountSetup();
+
+    // Conflict
+    const { unmount: unmountConflict } = renderMenuWithSync(
+      { reopenSyncConflict, openSyncModal, isSignedIn: true },
+      { status: "conflict", user: { uid: "u1", display_name: "Sam", email: null } },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync — two versions need review" }));
+    expect(screen.getByText(/Two versions found — sync is paused/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Review & Choose/i }));
+    expect(reopenSyncConflict).toHaveBeenCalledTimes(1);
+    unmountConflict();
+
+    // Error: UNSUPPORTED_REMOTE_SCHEMA
+    const { unmount: unmountSchema } = renderMenuWithSync(
+      { reloadAppForSync, isSignedIn: true },
+      {
+        status: "error",
+        user: { uid: "u1", display_name: "Sam", email: null },
+        last_error: { code: "UNSUPPORTED_REMOTE_SCHEMA", message: "schema too new" },
+      },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
+    expect(screen.getByText(/updated by a newer version of CasaOps/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Reload App/i }));
+    expect(reloadAppForSync).toHaveBeenCalledTimes(1);
+    unmountSchema();
+
+    // Error: PAYLOAD_TOO_LARGE_FOR_SYNC
+    const { unmount: unmountLarge } = renderMenuWithSync(
+      { syncNow, isSignedIn: true },
+      {
+        status: "error",
+        user: { uid: "u1", display_name: "Sam", email: null },
+        last_error: { code: "PAYLOAD_TOO_LARGE_FOR_SYNC", message: "too large" },
+      },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
+    expect(screen.getByText(/exceeds the cloud sync size limit \(900 KB\)/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Sync Now/i }));
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    unmountLarge();
+
+    // Error: PERMISSION_DENIED (no Sync Now)
+    renderMenuWithSync(
+      { isSignedIn: true },
+      {
+        status: "error",
+        user: { uid: "u1", display_name: "Sam", email: null },
+        last_error: { code: "PERMISSION_DENIED", message: "denied" },
+      },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
+    expect(screen.getByText(/no longer has access to this household/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Sync Now/i })).toBeNull();
+  });
+
+  it("suppresses the local backup nudge box ONLY when sync.status === 'synced'", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const meta = makeMeta({
+      last_exported_at: "2026-04-01T10:00:00Z",
+      last_modified_at: "2026-04-20T10:00:00Z",
+      unexported_change_count: 10,
+    });
+    const freshnessResult = evaluateBackupFreshness(meta, "2026-04-20T10:00:00Z", {
+      persistence_mode: "persistent",
+    });
+    expect(freshnessResult.ok).toBe(true);
+    if (!freshnessResult.ok) return;
+
+    // When synced -> suppressed
+    const { unmount } = renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "synced",
+        active_household: { household_id: "home", name: "North House", member_count: 1 },
+      },
+      { graph, meta, freshness: freshnessResult.value },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync up to date" }));
+    expect(screen.queryByRole("button", { name: /Remind me later/i })).toBeNull();
+    unmount();
+
+    // When offline_pending -> NOT suppressed
+    renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "offline_pending",
+        active_household: { household_id: "home", name: "North House", member_count: 1 },
+      },
+      { graph, meta, freshness: freshnessResult.value },
+    );
+    await user.click(screen.getByRole("button", { name: "Saved offline — will sync when online" }));
+    expect(screen.getByRole("button", { name: /Remind me later/i })).toBeTruthy();
   });
 });
