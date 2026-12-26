@@ -88,10 +88,12 @@ function buildProjection(
   options?: {
     readonly reverseOrder?: boolean;
     readonly showStandalone?: boolean;
+    readonly includeResolved?: boolean;
     readonly includeIds?: ReadonlySet<EntityId>;
   },
 ): GraphProjectionResult {
   const showStandalone = options?.showStandalone ?? true;
+  const includeResolved = options?.includeResolved ?? false;
   const rawNodes: GraphNodeViewModel[] = [];
 
   const pushNode = (id: EntityId, entityType: "gate" | "deliverable" | "task"): void => {
@@ -110,7 +112,7 @@ function buildProjection(
         : entityType === "deliverable"
           ? derived.deliverables[id]
           : derived.tasks[id];
-    if (!entity || !state || state.is_resolved) {
+    if (!entity || !state || (!includeResolved && state.is_resolved)) {
       return;
     }
 
@@ -596,5 +598,62 @@ describe("layout.ts — Keyboard spatial navigation (AC-7)", () => {
     expect(resolveGraphKeyboardNavTarget(layout2, proj2, g2, derived2, "d-bath", "left")).toBe(
       "t-vanity",
     );
+  });
+
+  it("never jumps ArrowLeft on an inherited-blocked Task to an already-resolved prerequisite when Show Resolved is ON", () => {
+    let g = createEmptyGraph();
+    // Completed prerequisite chain on the far left (x < t-install.x)
+    g = unwrapGraph(
+      createGate(g, { id: "g-done-pre", title: "Old Permit Cleared", status: "unlocked" }, CTX),
+    );
+    g = unwrapGraph(
+      createTask(g, { id: "t-done-pre", title: "Measure Bathroom", status: "done" }, CTX),
+    );
+    // Real unresolved blocker
+    g = unwrapGraph(createTask(g, { id: "t-open-pre", title: "Approve Glazing Quote" }, CTX));
+    // Relaying Deliverable blocked by t-open-pre (and linked to already-done t-done-pre)
+    g = unwrapGraph(
+      createDeliverable(g, { id: "d-shower-res", title: "Shower Enclosure", priority: "P1" }, CTX),
+    );
+    g = unwrapGraph(createTask(g, { id: "t-install-res", title: "Install Shower Enclosure" }, CTX));
+
+    g = unwrapGraph(addDependsOnEdge(g, "t-done-pre", "g-done-pre", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "d-shower-res", "t-done-pre", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "d-shower-res", "t-open-pre", CTX));
+    g = unwrapGraph(addFulfillsEdge(g, "t-install-res", "d-shower-res", CTX));
+
+    const derived = unwrap(deriveGraphState(g, TODAY));
+    const proj = buildProjection(g, derived, { includeResolved: true });
+    const layout = computeGraphLayout(proj, { compact: false });
+
+    // Even though t-done-pre is visible (Show Resolved ON), ArrowLeft jumps strictly to unresolved t-open-pre
+    const leftTarget = resolveGraphKeyboardNavTarget(
+      layout,
+      proj,
+      g,
+      derived,
+      "t-install-res",
+      "left",
+    );
+    expect(leftTarget).toBe("t-open-pre");
+    expect(leftTarget).not.toBe("t-done-pre");
+    expect(leftTarget).not.toBe("g-done-pre");
+
+    // If the only unresolved blocker is hidden while the resolved prerequisite remains visible, ArrowLeft returns null
+    const projOnlyResolved = buildProjection(g, derived, {
+      includeResolved: true,
+      includeIds: new Set(["g-done-pre", "t-done-pre", "d-shower-res", "t-install-res"]),
+    });
+    const layoutOnlyResolved = computeGraphLayout(projOnlyResolved, { compact: false });
+    expect(
+      resolveGraphKeyboardNavTarget(
+        layoutOnlyResolved,
+        projOnlyResolved,
+        g,
+        derived,
+        "t-install-res",
+        "left",
+      ),
+    ).toBeNull();
   });
 });

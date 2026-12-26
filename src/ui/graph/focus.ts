@@ -312,12 +312,11 @@ function describeBottleneckStatus(
   }
 
   const overdueDays = resolveOverdueDays(graph, record, today);
-  const isExternalOrWatch =
-    (record.entityType === "gate" &&
-      (record.entity.ball_in_court === "external" || record.entity.ball_in_court === "none")) ||
+  const isExternalWaiting =
+    (record.entityType === "gate" && record.entity.ball_in_court === "external") ||
     (record.entityType === "task" && record.entity.ball_in_court === "external");
 
-  if (isExternalOrWatch) {
+  if (isExternalWaiting) {
     if (overdueDays !== null) {
       return {
         visualState: "waiting_external",
@@ -325,15 +324,21 @@ function describeBottleneckStatus(
       };
     }
 
-    if (record.entityType === "gate" && record.entity.ball_in_court === "none") {
-      return { visualState: "waiting_external", statusLabel: "Passive Watch" };
-    }
-
     const contactName = resolveWaitingContactLabel(graph, derived, record);
     return {
       visualState: "waiting_external",
-      statusLabel: contactName !== null ? `Waiting on ${contactName}` : "Waiting on third party",
+      statusLabel: contactName !== null ? `Waiting on ${contactName}` : "Waiting on external",
     };
+  }
+
+  if (record.entityType === "gate" && record.entity.ball_in_court === "none") {
+    if (overdueDays !== null) {
+      return {
+        visualState: "actionable",
+        statusLabel: overdueDays > 0 ? `Overdue ${overdueDays}d` : "Follow-up due today",
+      };
+    }
+    return { visualState: "actionable", statusLabel: "Passive Watch" };
   }
 
   if (overdueDays !== null) {
@@ -590,14 +595,98 @@ function isBlockableId(graph: CasaOpsGraph, id: EntityId): boolean {
   );
 }
 
+function expandSpaceOrBundleMembers(
+  graph: CasaOpsGraph,
+  adjacency: GraphAdjacency,
+  directMatches: ReadonlySet<EntityId>,
+): Set<EntityId> {
+  const matchedDeliverables = new Set<EntityId>();
+  const matchedTasks = new Set<EntityId>();
+  const members = new Set<EntityId>();
+
+  for (const deliverable of Object.values(graph.deliverables)) {
+    if (directMatches.has(deliverable.id)) {
+      matchedDeliverables.add(deliverable.id);
+      members.add(deliverable.id);
+    }
+  }
+
+  for (const task of Object.values(graph.tasks)) {
+    let matches = directMatches.has(task.id);
+
+    if (!matches) {
+      const visited = new Set<EntityId>([task.id]);
+      let ancestorId: EntityId | null = task.parent_id;
+      while (ancestorId !== null && !visited.has(ancestorId)) {
+        visited.add(ancestorId);
+        if (directMatches.has(ancestorId)) {
+          matches = true;
+          break;
+        }
+        const ancestor: Task | undefined = getOwn(graph.tasks, ancestorId);
+        ancestorId = ancestor?.parent_id ?? null;
+      }
+    }
+
+    if (!matches) {
+      for (const deliverableId of adjacency.fulfillsDeliverables.get(task.id) ?? []) {
+        const deliverable = getOwn(graph.deliverables, deliverableId);
+        if (
+          deliverable !== undefined &&
+          deliverable.status !== "canceled" &&
+          matchedDeliverables.has(deliverableId)
+        ) {
+          matches = true;
+          break;
+        }
+      }
+    }
+
+    if (matches) {
+      matchedTasks.add(task.id);
+      members.add(task.id);
+    }
+  }
+
+  for (const gate of Object.values(graph.gates)) {
+    let matches = directMatches.has(gate.id);
+
+    if (!matches) {
+      for (const advTaskId of adjacency.advancesTasks.get(gate.id) ?? []) {
+        if (matchedTasks.has(advTaskId)) {
+          matches = true;
+          break;
+        }
+      }
+    }
+
+    if (!matches) {
+      for (const depEdge of graph.edges.depends_on) {
+        if (
+          depEdge.to_id === gate.id &&
+          (matchedDeliverables.has(depEdge.from_id) || matchedTasks.has(depEdge.from_id))
+        ) {
+          matches = true;
+          break;
+        }
+      }
+    }
+
+    if (matches) {
+      members.add(gate.id);
+    }
+  }
+
+  return members;
+}
+
 function resolveDefaultGroupMemberIds(
   graph: CasaOpsGraph,
   derived: DerivedGraphState,
+  adjacency: GraphAdjacency,
   groupType: "space" | "bundle" | "contact",
   groupId: EntityId,
 ): Set<EntityId> {
-  const members = new Set<EntityId>();
-
   if (groupType === "space") {
     const spaceIds = new Set<EntityId>([groupId]);
     let added = true;
@@ -610,28 +699,72 @@ function resolveDefaultGroupMemberIds(
         }
       }
     }
+    const directMatches = new Set<EntityId>();
     for (const edge of graph.edges.in_space) {
       if (spaceIds.has(edge.space_id) && isBlockableId(graph, edge.entity_id)) {
-        members.add(edge.entity_id);
+        directMatches.add(edge.entity_id);
       }
     }
-    return members;
+    return expandSpaceOrBundleMembers(graph, adjacency, directMatches);
   }
 
   if (groupType === "bundle") {
+    const directMatches = new Set<EntityId>();
     for (const edge of graph.edges.in_bundle) {
       if (edge.bundle_id === groupId && isBlockableId(graph, edge.entity_id)) {
+        directMatches.add(edge.entity_id);
+      }
+    }
+    return expandSpaceOrBundleMembers(graph, adjacency, directMatches);
+  }
+
+  const members = new Set<EntityId>();
+  const directGateContactIds = new Set<EntityId>();
+  const matchedBundleIds = new Set<EntityId>();
+
+  for (const edge of graph.edges.has_contact) {
+    if (edge.contact_id !== groupId || edge.role === "rejected") {
+      continue;
+    }
+    if (Object.hasOwn(graph.gates, edge.entity_id)) {
+      directGateContactIds.add(edge.entity_id);
+    } else if (Object.hasOwn(graph.deliverables, edge.entity_id)) {
+      members.add(edge.entity_id);
+    } else if (Object.hasOwn(graph.tasks, edge.entity_id)) {
+      members.add(edge.entity_id);
+    } else if (Object.hasOwn(graph.bundles, edge.entity_id)) {
+      matchedBundleIds.add(edge.entity_id);
+    }
+  }
+
+  // Gate matches via direct HAS_CONTACT or any Gate ancestor's HAS_CONTACT (visited-guarded)
+  for (const gate of Object.values(graph.gates)) {
+    const visited = new Set<EntityId>();
+    let cursorId: EntityId | null = gate.id;
+    while (cursorId !== null && !visited.has(cursorId)) {
+      visited.add(cursorId);
+      if (directGateContactIds.has(cursorId)) {
+        members.add(gate.id);
+        break;
+      }
+      const cursorGate: Gate | undefined = getOwn(graph.gates, cursorId);
+      cursorId = cursorGate?.parent_id ?? null;
+    }
+  }
+
+  // Deliverable matches via non-rejected Bundle contacts
+  if (matchedBundleIds.size > 0) {
+    for (const edge of graph.edges.in_bundle) {
+      if (
+        matchedBundleIds.has(edge.bundle_id) &&
+        Object.hasOwn(graph.deliverables, edge.entity_id)
+      ) {
         members.add(edge.entity_id);
       }
     }
-    return members;
   }
 
-  for (const edge of graph.edges.has_contact) {
-    if (edge.contact_id === groupId && isBlockableId(graph, edge.entity_id)) {
-      members.add(edge.entity_id);
-    }
-  }
+  // Task matches via derived.task_contact_fallbacks (never rejected)
   for (const [taskId, fallback] of Object.entries(derived.task_contact_fallbacks)) {
     if (!Object.hasOwn(graph.tasks, taskId)) {
       continue;
@@ -677,7 +810,7 @@ export function computeFocusHighlight(
     memberSet.add(focusId);
   } else if (options?.groupMemberIds !== undefined) {
     for (const id of options.groupMemberIds) {
-      if (isBlockableId(graph, id)) {
+      if (isBlockableId(graph, id) && projection.nodesById.has(id)) {
         memberSet.add(id);
       }
     }
@@ -685,10 +818,13 @@ export function computeFocusHighlight(
     for (const id of resolveDefaultGroupMemberIds(
       graph,
       derived,
+      adjacency,
       target.focusEntityType,
       focusId,
     )) {
-      memberSet.add(id);
+      if (projection.nodesById.has(id)) {
+        memberSet.add(id);
+      }
     }
   }
 

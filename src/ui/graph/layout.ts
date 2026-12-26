@@ -297,8 +297,20 @@ function pickClosestHorizontally(
   return sorted[0]?.id ?? null;
 }
 
+function isNodeResolved(derived: DerivedGraphState, nodeId: EntityId): boolean {
+  const gate = getOwn(derived.gates, nodeId);
+  if (gate !== undefined) {
+    return gate.is_resolved;
+  }
+  const deliverable = getOwn(derived.deliverables, nodeId);
+  if (deliverable !== undefined) {
+    return deliverable.is_resolved;
+  }
+  const task = getOwn(derived.tasks, nodeId);
+  return task?.is_resolved ?? false;
+}
+
 function collectInheritedUpstreamBlockerIds(
-  graph: CasaOpsGraph,
   derived: DerivedGraphState,
   currentNodeId: EntityId,
 ): readonly EntityId[] {
@@ -322,7 +334,7 @@ function collectInheritedUpstreamBlockerIds(
   const result: EntityId[] = [];
   const seen = new Set<EntityId>([currentNodeId]);
   const pushId = (id: EntityId): void => {
-    if (!seen.has(id) && !relayIds.has(id)) {
+    if (!seen.has(id) && !relayIds.has(id) && !isNodeResolved(derived, id)) {
       seen.add(id);
       result.push(id);
     }
@@ -333,7 +345,7 @@ function collectInheritedUpstreamBlockerIds(
     pushId(rb.node_id);
   }
 
-  // Also include direct unresolved depends_on sources of relaying deliverables/ancestors
+  // Also include unresolved depends_on sources from relaying deliverables/ancestors' derived blocking_reasons
   const visitedRelays = new Set<EntityId>();
   const relayQueue = [...relayIds];
   for (let relayId = relayQueue.shift(); relayId !== undefined; relayId = relayQueue.shift()) {
@@ -342,22 +354,23 @@ function collectInheritedUpstreamBlockerIds(
     }
     visitedRelays.add(relayId);
 
-    for (const edge of graph.edges.depends_on) {
-      if (edge.from_id === relayId) {
-        pushId(edge.to_id);
-      }
+    const relayState =
+      getOwn(derived.deliverables, relayId) ??
+      getOwn(derived.tasks, relayId) ??
+      getOwn(derived.gates, relayId);
+    if (relayState === undefined) {
+      continue;
     }
 
-    const relayTaskState = getOwn(derived.tasks, relayId);
-    if (relayTaskState !== undefined) {
-      for (const reason of relayTaskState.blocking_reasons) {
-        if (reason.kind === "inherited_from_deliverable") {
-          relayIds.add(reason.deliverable_id);
-          relayQueue.push(reason.deliverable_id);
-        } else if (reason.kind === "inherited_from_parent_task") {
-          relayIds.add(reason.ancestor_id);
-          relayQueue.push(reason.ancestor_id);
-        }
+    for (const reason of relayState.blocking_reasons) {
+      if (reason.kind === "depends_on") {
+        pushId(reason.source_id);
+      } else if (reason.kind === "inherited_from_deliverable") {
+        relayIds.add(reason.deliverable_id);
+        relayQueue.push(reason.deliverable_id);
+      } else if (reason.kind === "inherited_from_parent_task") {
+        relayIds.add(reason.ancestor_id);
+        relayQueue.push(reason.ancestor_id);
       }
     }
   }
@@ -368,7 +381,7 @@ function collectInheritedUpstreamBlockerIds(
 export function resolveGraphKeyboardNavTarget(
   layout: GraphLayoutResult,
   projection: GraphProjectionResult,
-  graph: CasaOpsGraph,
+  _graph: CasaOpsGraph,
   derived: DerivedGraphState,
   currentNodeId: EntityId,
   direction: GraphKeyboardNavDirection,
@@ -449,7 +462,7 @@ export function resolveGraphKeyboardNavTarget(
   }
 
   // Inherited-blocked Task spatial invariant: jump to visible effective upstream blocker (never rightward to Deliverable/Parent)
-  const inheritedBlockerIds = collectInheritedUpstreamBlockerIds(graph, derived, currentNodeId);
+  const inheritedBlockerIds = collectInheritedUpstreamBlockerIds(derived, currentNodeId);
   if (inheritedBlockerIds.length > 0) {
     const strictlyLeft: PositionedGraphNode[] = [];
     const sameColumn: PositionedGraphNode[] = [];

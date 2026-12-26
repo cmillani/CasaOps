@@ -781,9 +781,18 @@ describe("focus.ts — Bottleneck leverage & ranking (AC-6)", () => {
     const all = getTopBottlenecks(g, derived, TODAY, { limit: 20 });
     const myAction = getTopBottlenecks(g, derived, TODAY, { limit: 20, needsMyActionOnly: true });
 
-    expect(all.find((i) => i.id === "g-ontrack")?.statusLabel).toBe("Waiting on North Glazing Co");
-    expect(all.find((i) => i.id === "g-watch")?.statusLabel).toBe("Passive Watch");
-    expect(all.find((i) => i.id === "g-overdue")?.statusLabel).toBe("Overdue 3d");
+    expect(all.find((i) => i.id === "g-ontrack")).toMatchObject({
+      visualState: "waiting_external",
+      statusLabel: "Waiting on North Glazing Co",
+    });
+    expect(all.find((i) => i.id === "g-watch")).toMatchObject({
+      visualState: "actionable",
+      statusLabel: "Passive Watch",
+    });
+    expect(all.find((i) => i.id === "g-overdue")).toMatchObject({
+      visualState: "waiting_external",
+      statusLabel: "Overdue 3d",
+    });
     expect(all.find((i) => i.id === "d-conflict")?.statusLabel).toBe("Paused · Blocking 1");
     expect(all.find((i) => i.id === "d-no-step")?.statusLabel).toBe("Needs step");
     expect(all.find((i) => i.id === "t-my-adv")?.statusLabel).toBe("Actionable now");
@@ -1043,7 +1052,9 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     const derived = unwrap(deriveGraphState(g, TODAY));
     const proj = buildProjection(g, derived);
 
-    const spaceFocus = computeFocusHighlight(g, derived, "s-bath", proj);
+    const spaceFocus = computeFocusHighlight(g, derived, "s-bath", proj, {
+      groupMemberIds: new Set(["d-bath-1"]),
+    });
     expect(spaceFocus?.focusKind).toBe("group");
     expect(spaceFocus?.focusEntityType).toBe("space");
     expect(spaceFocus?.focusTitle).toBe("Primary Bath");
@@ -1056,6 +1067,12 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     expect(spaceFocus?.nodeRoles.get("t-other")).toBe("dimmed");
     expect(spaceFocus?.externalBlockerCount).toBe(1);
     expect(spaceFocus?.externalDownstreamCount).toBe(1);
+
+    // Default Space focus without groupMemberIds inherits FULFILLS step and directly blocking Gate per Spec §3.3 Step 2
+    const defaultSpaceFocus = computeFocusHighlight(g, derived, "s-bath", proj);
+    expect(defaultSpaceFocus?.memberIds).toEqual(["d-bath-1", "g-ext-block", "t-bath-step"]);
+    expect(defaultSpaceFocus?.externalBlockerCount).toBe(0);
+    expect(defaultSpaceFocus?.externalDownstreamCount).toBe(1);
 
     // Bundle focus with explicit groupMemberIds
     const bundleFocus = computeFocusHighlight(g, derived, "b-glaze", proj, {
@@ -1077,7 +1094,7 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     expect(contactFocus?.nodeRoles.get("d-bath-1")).toBe("downstream_immediate");
   });
 
-  it("handles contact fallbacks, follow-up due today, ready statuses, and blocked/deferred upstream rollups", () => {
+  it("handles contact fallbacks, follow-up due today, overdue Passive Watch, ready statuses, and blocked/deferred upstream rollups", () => {
     let g = createEmptyGraph();
     g = unwrapGraph(createSpace(g, { id: "s-root", title: "Upstairs" }, CTX));
     g = unwrapGraph(
@@ -1162,6 +1179,18 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
         CTX,
       ),
     );
+    g = unwrapGraph(
+      createGate(
+        g,
+        {
+          id: "g-watch-overdue",
+          title: "Seasonal Rain Window",
+          ball_in_court: "none",
+          follow_up_date: "2026-05-08",
+        },
+        CTX,
+      ),
+    );
     g = unwrapGraph(addInBundleEdge(g, "t-fb-sel", "b-sel", CTX));
     g = unwrapGraph(addInBundleEdge(g, "t-fb-one", "b-one", CTX));
     g = unwrapGraph(addInBundleEdge(g, "t-fb-multi", "b-multi", CTX));
@@ -1175,6 +1204,7 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     g = unwrapGraph(addDependsOnEdge(g, "d-sink", "t-fb-multi", CTX));
     g = unwrapGraph(addDependsOnEdge(g, "d-sink", "t-fb-none", CTX));
     g = unwrapGraph(addDependsOnEdge(g, "d-sink", "t-due-today", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "d-sink", "g-watch-overdue", CTX));
 
     // Ready-to-complete deliverable & ready-to-unlock gate
     g = unwrapGraph(
@@ -1222,8 +1252,16 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     expect(all.find((i) => i.id === "t-fb-sel")?.statusLabel).toBe("Waiting on Rivera Plumbing");
     expect(all.find((i) => i.id === "t-fb-one")?.statusLabel).toBe("Waiting on Summit Tile");
     expect(all.find((i) => i.id === "t-fb-multi")?.statusLabel).toBe("Waiting on 2 candidates");
-    expect(all.find((i) => i.id === "t-fb-none")?.statusLabel).toBe("Waiting on third party");
+    expect(all.find((i) => i.id === "t-fb-none")).toMatchObject({
+      visualState: "waiting_external",
+      statusLabel: "Waiting on external",
+    });
     expect(all.find((i) => i.id === "t-due-today")?.statusLabel).toBe("Follow-up due today");
+    expect(all.find((i) => i.id === "g-watch-overdue")).toMatchObject({
+      visualState: "actionable",
+      statusLabel: "Overdue 2d",
+      needsMyAction: true,
+    });
     expect(all.find((i) => i.id === "d-ready")?.statusLabel).toBe("Ready to complete");
     expect(all.find((i) => i.id === "d-ready")?.needsMyAction).toBe(true);
     expect(all.find((i) => i.id === "g-ready")?.statusLabel).toBe("Ready to unlock");
@@ -1248,5 +1286,167 @@ describe("focus.ts — Focus Mode subgraph resolution (AC-5)", () => {
     const sinkFocus = computeFocusHighlight(g, derived, "d-sink", proj);
     expect(sinkFocus?.nodeRoles.get("d-def-up")).toBe("upstream_root");
     expect(sinkFocus?.nodeRoles.get("t-def-step")).toBe("dimmed");
+  });
+
+  it("resolves default Group Focus members with Spec §3.3 Step 2 inheritance parity for Space, Bundle, and Contact", () => {
+    let g = createEmptyGraph();
+    g = unwrapGraph(createSpace(g, { id: "s-kitchen", title: "Kitchen" }, CTX));
+    g = unwrapGraph(
+      createBundle(g, { id: "b-cabinets", title: "Cabinet Package", kind: "vendor_quote" }, CTX),
+    );
+    g = unwrapGraph(createContact(g, { id: "c-wood", name: "Cedar Millwork" }, CTX));
+    g = unwrapGraph(createContact(g, { id: "c-rejected", name: "Declined Bidder" }, CTX));
+
+    // Deliverable in Space & Bundle; active fulfilling task + canceled deliverable whose task must NOT inherit
+    g = unwrapGraph(
+      createDeliverable(g, { id: "d-cab", title: "Upper Cabinets", priority: "P1" }, CTX),
+    );
+    g = unwrapGraph(
+      createDeliverable(
+        g,
+        { id: "d-canceled", title: "Canceled Pantry", status: "canceled", priority: "P2" },
+        CTX,
+      ),
+    );
+    g = unwrapGraph(createTask(g, { id: "t-hang", title: "Hang Upper Cabinets" }, CTX));
+    g = unwrapGraph(createTask(g, { id: "t-old-pantry", title: "Old Pantry Step" }, CTX));
+
+    // Task parent/child inheritance in Space & Bundle
+    g = unwrapGraph(createTask(g, { id: "t-prep-parent", title: "Prep Kitchen Wall" }, CTX));
+    g = unwrapGraph(
+      createTask(
+        g,
+        { id: "t-prep-child", title: "Locate Wall Studs", parent_id: "t-prep-parent" },
+        CTX,
+      ),
+    );
+
+    // Gates matched via direct DEPENDS_ON dependent and via ADVANCES task
+    g = unwrapGraph(createGate(g, { id: "g-dep", title: "Paint Cured" }, CTX));
+    g = unwrapGraph(createGate(g, { id: "g-adv", title: "Cabinet Delivery Confirmed" }, CTX));
+
+    // Umbrella Gate + sub-Gate for Contact ancestor HAS_CONTACT inheritance
+    g = unwrapGraph(createGate(g, { id: "g-umb-contact", title: "Millwork Signoffs" }, CTX));
+    g = unwrapGraph(
+      createGate(
+        g,
+        { id: "g-sub-contact", title: "Finish Sample Approved", parent_id: "g-umb-contact" },
+        CTX,
+      ),
+    );
+
+    g = unwrapGraph(addInSpaceEdge(g, "d-cab", "s-kitchen", CTX));
+    g = unwrapGraph(addInSpaceEdge(g, "d-canceled", "s-kitchen", CTX));
+    g = unwrapGraph(addInSpaceEdge(g, "t-prep-parent", "s-kitchen", CTX));
+
+    g = unwrapGraph(addInBundleEdge(g, "d-cab", "b-cabinets", CTX));
+    g = unwrapGraph(addInBundleEdge(g, "t-prep-parent", "b-cabinets", CTX));
+
+    g = unwrapGraph(addFulfillsEdge(g, "t-hang", "d-cab", CTX));
+    g = unwrapGraph(addFulfillsEdge(g, "t-old-pantry", "d-canceled", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "d-cab", "g-dep", CTX));
+    g = unwrapGraph(addAdvancesEdge(g, "t-prep-child", "g-adv", CTX));
+
+    g = unwrapGraph(addHasContactEdge(g, "b-cabinets", "c-wood", "selected", CTX));
+    g = unwrapGraph(addHasContactEdge(g, "b-cabinets", "c-rejected", "rejected", CTX));
+    g = unwrapGraph(addHasContactEdge(g, "g-umb-contact", "c-wood", null, CTX));
+
+    const derived = unwrap(deriveGraphState(g, TODAY));
+    const proj = buildProjection(g, derived);
+
+    // Space inheritance: direct deliverable + non-canceled FULFILLS task + parent/child task + DEPENDS_ON gate + ADVANCES gate (excludes t-old-pantry from canceled deliverable)
+    const spaceFocus = computeFocusHighlight(g, derived, "s-kitchen", proj);
+    expect(spaceFocus?.memberIds).toEqual([
+      "d-cab",
+      "g-adv",
+      "g-dep",
+      "t-hang",
+      "t-prep-child",
+      "t-prep-parent",
+    ]);
+
+    // Bundle full Space-parity inheritance
+    const bundleFocus = computeFocusHighlight(g, derived, "b-cabinets", proj);
+    expect(bundleFocus?.memberIds).toEqual([
+      "d-cab",
+      "g-adv",
+      "g-dep",
+      "t-hang",
+      "t-prep-child",
+      "t-prep-parent",
+    ]);
+
+    // Contact inheritance: Gate ancestor HAS_CONTACT (g-umb-contact -> g-sub-contact), Deliverable via non-rejected Bundle (d-cab), and Tasks via task_contact_fallbacks (t-hang via d-cab bundle, t-prep-parent via direct bundle)
+    const woodFocus = computeFocusHighlight(g, derived, "c-wood", proj);
+    expect(woodFocus?.memberIds).toEqual([
+      "d-cab",
+      "g-sub-contact",
+      "g-umb-contact",
+      "t-hang",
+      "t-prep-parent",
+    ]);
+
+    // Rejected Bundle contact matches NO deliverables or tasks
+    const rejectedFocus = computeFocusHighlight(g, derived, "c-rejected", proj);
+    expect(rejectedFocus?.memberIds).toEqual([]);
+  });
+
+  it("restricts Group Focus memberSet to visible projection nodes so hidden resolved/deferred members do not inflate counts or highlight phantom chains", () => {
+    let g = createEmptyGraph();
+    g = unwrapGraph(createSpace(g, { id: "s-patio", title: "Patio" }, CTX));
+
+    // Visible active member
+    g = unwrapGraph(
+      createDeliverable(g, { id: "d-patio-live", title: "Pour Patio Pad", priority: "P1" }, CTX),
+    );
+    // Hidden resolved member and hidden deferred member
+    g = unwrapGraph(
+      createTask(
+        g,
+        { id: "t-patio-done", title: "Clear Patio Brush", status: "done", priority: "P2" },
+        CTX,
+      ),
+    );
+    g = unwrapGraph(
+      createDeliverable(
+        g,
+        { id: "d-patio-paused", title: "Pergola Frame", status: "deferred", priority: "P2" },
+        CTX,
+      ),
+    );
+
+    // External blocker & downstream attached ONLY to the hidden deferred member
+    g = unwrapGraph(createTask(g, { id: "t-phantom-up", title: "Order Cedar Posts" }, CTX));
+    g = unwrapGraph(createTask(g, { id: "t-phantom-down", title: "Stain Pergola" }, CTX));
+
+    g = unwrapGraph(addInSpaceEdge(g, "d-patio-live", "s-patio", CTX));
+    g = unwrapGraph(addInSpaceEdge(g, "t-patio-done", "s-patio", CTX));
+    g = unwrapGraph(addInSpaceEdge(g, "d-patio-paused", "s-patio", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "d-patio-paused", "t-phantom-up", CTX));
+    g = unwrapGraph(addDependsOnEdge(g, "t-phantom-down", "d-patio-paused", CTX));
+
+    const derived = unwrap(deriveGraphState(g, TODAY));
+    // Projection hides resolved and deferred items
+    const proj = buildProjection(g, derived, {
+      includeResolved: false,
+      includeDeferred: false,
+    });
+
+    const defaultFocus = computeFocusHighlight(g, derived, "s-patio", proj);
+    expect(defaultFocus?.memberIds).toEqual(["d-patio-live"]);
+    expect(defaultFocus?.externalBlockerCount).toBe(0);
+    expect(defaultFocus?.externalDownstreamCount).toBe(0);
+    expect(defaultFocus?.nodeRoles.get("t-phantom-up")).toBe("dimmed");
+    expect(defaultFocus?.nodeRoles.get("t-phantom-down")).toBe("dimmed");
+
+    // Same invariant when caller passes explicit groupMemberIds including hidden nodes
+    const explicitFocus = computeFocusHighlight(g, derived, "s-patio", proj, {
+      groupMemberIds: new Set(["d-patio-live", "t-patio-done", "d-patio-paused"]),
+    });
+    expect(explicitFocus?.memberIds).toEqual(["d-patio-live"]);
+    expect(explicitFocus?.externalBlockerCount).toBe(0);
+    expect(explicitFocus?.externalDownstreamCount).toBe(0);
+    expect(explicitFocus?.nodeRoles.get("t-phantom-up")).toBe("dimmed");
+    expect(explicitFocus?.nodeRoles.get("t-phantom-down")).toBe("dimmed");
   });
 });
