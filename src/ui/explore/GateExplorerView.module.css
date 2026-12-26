@@ -1,0 +1,407 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.titleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.primaryButton,
+.secondaryButton,
+.unlockButton,
+.unlockEarlyButton,
+.disabledUnlockButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.primaryButton,
+.unlockButton {
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  cursor: pointer;
+}
+
+.primaryButton:hover,
+.unlockButton:hover {
+  background: var(--color-accent-strong);
+  border-color: var(--color-accent-strong);
+}
+
+.secondaryButton,
+.unlockEarlyButton {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.secondaryButton:hover,
+.unlockEarlyButton:hover {
+  background: var(--color-surface-subtle);
+}
+
+.disabledUnlockButton {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sectionToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.treeList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.treeItem {
+  padding-left: calc(var(--depth, 0) * 16px);
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .treeItem {
+    padding-left: calc(var(--depth, 0) * 20px);
+  }
+}
+
+.rowCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.rowTop {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.chevronButton {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+}
+
+.chevronButton:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.rowBodyButton {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rowBodyButton:hover {
+  background: var(--color-surface-subtle);
+}
+
+.parentPathCue {
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gateTitle {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.badgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem var(--space-2);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.pillReady {
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  border-color: var(--color-status-ready-border);
+}
+
+.pillCalendar {
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+  border-color: var(--color-status-calendar-border);
+}
+
+.pillBlocked {
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  border-color: var(--color-status-blocked-border);
+}
+
+.pillOverdue {
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  border-color: var(--color-status-overdue-border);
+}
+
+.pillNudge {
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  border-color: var(--color-status-nudge-border);
+}
+
+.priorityP0 {
+  background: var(--color-priority-p0-bg);
+  color: var(--color-priority-p0-ink);
+  border-color: var(--color-priority-p0);
+}
+
+.priorityP1 {
+  background: var(--color-priority-p1-bg);
+  color: var(--color-priority-p1-ink);
+  border-color: var(--color-priority-p1);
+}
+
+.priorityP2 {
+  background: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
+  border-color: var(--color-priority-p2);
+}
+
+.priorityP3 {
+  background: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
+  border-color: var(--color-priority-p3);
+}
+
+.interactiveRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-1);
+}
+
+.pillButton,
+.contactChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 36px;
+  padding: 0.25rem var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pillButton:hover,
+.contactChip:hover {
+  border-color: var(--color-accent);
+}
+
+.pillButtonAlert {
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  border-color: var(--color-status-blocked-border);
+}
+
+.overdueInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  border: 1px solid var(--color-status-overdue-border);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--color-surface-subtle);
+}
+
+.guardText {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-ink-muted);
+}
+
+.calmNote {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
+  font-size: 0.875rem;
+}
+
+.emptyCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.emptyBody {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.primaryButton:focus-visible,
+.secondaryButton:focus-visible,
+.unlockButton:focus-visible,
+.unlockEarlyButton:focus-visible,
+.disabledUnlockButton:focus-visible,
+.chevronButton:focus-visible,
+.rowBodyButton:focus-visible,
+.pillButton:focus-visible,
+.contactChip:focus-visible,
+.sectionToggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
