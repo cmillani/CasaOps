@@ -45,7 +45,7 @@ This specification defines the **Phase 2 client-side multi-device synchronizatio
 1. **Strict `src/domain/` Purity:** `src/domain/syncState.ts` must compile under `tsconfig.domain.json` (`lib: ["ES2023"]`, `types: []`, `strict: true`, `noUncheckedIndexedAccess: true`) with zero Firebase, React, DOM, IndexedDB, network, or implicit clock imports.
 2. **Offline-First Local Authority:** `IndexedDbStorageAdapter` remains the immediate write target for every user edit (<10 ms local commit, works 100% without signal). Remote sync is layered cleanly **above** local storage—never replacing it.
 3. **Zero Silent Data Loss & Atomic $G_{\text{prec}}$ Safety:**
-   - Older remote snapshots (`schema_version < SCHEMA_VERSION`) run through `migrateSnapshot()` before `validateGraph()`.
+   - Older remote snapshots (`schema_version < SCHEMA_VERSION`) run through `migrateSnapshotEnvelope()` (`src/domain/snapshotMigration.ts`) before `validateGraph()`.
    - Newer remote snapshots (`schema_version > SCHEMA_VERSION`) are rejected cleanly with `UNSUPPORTED_REMOTE_SCHEMA`—and stale clients are blocked (both client-side and in `firestore.rules`) from downgrading a newer cloud `schema_version`.
    - Every remote snapshot passes `validateGraph()` (`docs/specs/domain-engine.md` §4.5) **before** mutating local IndexedDB.
    - Concurrent offline edits **never** trigger silent last-write-wins overwrites; Firestore `runTransaction` rejects stale `expected_remote_revision` writes and surfaces `Two Versions Found` with readable changed-item highlights, symmetric undo via `Data & Sync → Restore Previous Data`, and 1-click dual backup downloads.
@@ -149,7 +149,10 @@ export type SyncDecision =
     }
   | { readonly action: "pull_remote"; readonly replace_unmodified_demo: boolean }
   | { readonly action: "push_local"; readonly expected_remote_revision: number }
-  | { readonly action: "prompt_initial_link"; readonly reason: "local_only_upload" | "both_have_data" }
+  | {
+      readonly action: "prompt_initial_link";
+      readonly reason: "local_only_upload" | "both_have_data" | "remote_reset_upload";
+    }
   | { readonly action: "conflict"; readonly remote_revision: number };
 
 export function evaluateSyncAction(input: {
@@ -174,11 +177,22 @@ export function evaluateSyncAction(input: {
 
 **Case B — Steady-State Sync (`watermark !== null && watermark.household_id === household_id`):**
 
-Compute:
+Compute shared flags:
 - `local_dirty = (local.local_revision !== watermark.synced_local_revision) && (local.payload_checksum !== watermark.synced_payload_checksum)`
   *(If the user makes an edit and clicks Undo back to the exact synced checksum, `local_dirty` is `false` — eliminating spurious pushes and false conflicts.)*
-- `remote_changed = remote.exists && (remote.remote_revision > watermark.base_sync_revision)`
 - `checksums_match = (local.payload_checksum !== null && local.payload_checksum === remote.payload_checksum) || (!local.has_data && !remote.exists)`
+
+**Step B0 — Remote Reset / Revision Regression Guard (evaluated FIRST, before steady-state table):**
+If `watermark.base_sync_revision > 0 && (!remote.exists || remote.remote_revision < watermark.base_sync_revision)` (for example, `state/current` was manually deleted in Firebase Console, and optionally re-created at a lower revision by another device):
+1. If `!remote.exists`:
+   - If `!local.has_data`: return `fast_forward_watermark (target_remote_revision: 0)`.
+   - If `local.has_data`: return `prompt_initial_link ("remote_reset_upload")` (explicit confirmation to re-upload this device at `expected_remote_revision = 0`; `remote` and `diff` are `null`, with no `Use Cloud Version` button since no remote document exists).
+2. If `remote.exists` (`remote.remote_revision < watermark.base_sync_revision`):
+   - If `checksums_match`: return `fast_forward_watermark (target_remote_revision: remote.remote_revision)` (both sides hold the exact same graph).
+   - Otherwise: return `conflict (remote_revision: remote.remote_revision)` (surfaces `Two Versions Found` with both real snapshots and readable diff so an unexpected cloud reset never silently overwrites local data or loops on stale revision).
+
+**Step B1 — Normal Steady-State Table (`!remote.exists` only when `base_sync_revision === 0`, or `remote.remote_revision >= watermark.base_sync_revision`):**
+- `remote_changed = remote.exists && (remote.remote_revision > watermark.base_sync_revision)`
 
 | `local_dirty` | `remote_changed` | `checksums_match` | Decision |
 | :---: | :---: | :---: | :--- |
@@ -189,8 +203,6 @@ Compute:
 | `true` | `false` | `false` | `push_local (expected_remote_revision = watermark.base_sync_revision)` |
 | `true` | `true` | `true` | `fast_forward_watermark (target = remote.remote_revision)` (both devices converged identically) |
 | `true` | `true` | `false` | `conflict (remote_revision = remote.remote_revision)` |
-
-*(Defensive anomaly check: if `watermark.base_sync_revision > 0` and `!remote.exists` — e.g., manual console deletion of `state/current` — return `conflict (remote_revision: 0)` if `local.has_data`, or `fast_forward_watermark (0)` if local is also empty, never silently wiping or overwriting an unexpected remote reset.)*
 
 ### 2.3 Pure Read-Only Conflict Diff Summary (`computeGraphDiffSummary`)
 
@@ -256,7 +268,7 @@ export function computeGraphDiffSummary(
 
 ## 3. Minimal Backwards-Compatible `StorageAdapter` Extension (`src/storage/`)
 
-`IndexedDbStorageAdapter` and `InMemoryStorageAdapter` preserve 100% of their Phase 1 contract (`docs/specs/local-storage-and-backup.md`), adding 4 narrow hooks using the existing IndexedDB `meta` and `pre_import_backup` object stores (**zero IndexedDB schema version bump** — `SYNC_WATERMARK_KEY = "sync_watermark"` lives alongside `"backup_meta"` in the existing `meta` store):
+`IndexedDbStorageAdapter` and `InMemoryStorageAdapter` preserve 100% of their Phase 1 contract (`docs/specs/local-storage-and-backup.md`), adding 4 narrow hooks using the existing IndexedDB v1 `"snapshots"` and `"meta"` object stores (**zero IndexedDB schema version bump** — `META_KEY_SYNC_WATERMARK = "sync_watermark"` lives alongside `META_KEY_STATE = "state"` inside `"meta"`, and symmetric undo reuses key `SNAPSHOT_KEY_PRE_IMPORT_BACKUP = "pre_import_backup"` inside `"snapshots"`):
 
 ```ts
 // Additions to StorageChangeEvent in src/storage/storageAdapter.ts:
@@ -306,7 +318,7 @@ savePreImportBackup(
 
 #### Atomic Guarantees
 1. **`applyRemoteSnapshot`:**
-   - Runs `migrateSnapshot()` (if `snapshot.schema_version < SCHEMA_VERSION`) and `validatePayload` (`validateGraph`) **before** opening the IndexedDB write transaction.
+   - Runs `migrateSnapshotEnvelope()` (if `snapshot.schema_version < SCHEMA_VERSION`) and `validatePayload` (`validateGraph`) **before** opening the IndexedDB write transaction.
    - Verifies `expected_local_revision` inside the transaction (returning `REVISION_CONFLICT` if a local edit or sibling tab mutated storage concurrently while the pull was in flight).
    - Optionally saves the displaced local snapshot to `pre_import_backup` (`save_pre_import_backup: true` on conflict/initial-link replacement; `false` on clean background pulls).
    - Writes the remote snapshot, bumps local `BackupMetadata.revision`, mirrors `base_sync_revision` and `last_synced_at` into `BackupMetadata`, stores `SyncWatermark` with the newly bumped `synced_local_revision` and computed `synced_payload_checksum`, and broadcasts `SNAPSHOT_UPDATED (cause: "remote_sync")` to sibling tabs.
@@ -338,7 +350,7 @@ export interface HouseholdAccess {
   readonly member_count: number;
 }
 
-export interface RemoteHouseholdDocument<TPayload> {
+export interface RemoteHouseholdDocument {
   readonly household_id: string;
   readonly exists: boolean;
   readonly remote_revision: number;              // 0 when !exists
@@ -381,7 +393,7 @@ export interface SyncAdapter<TPayload = CasaOpsGraph> {
   signOut(): Promise<Result<void, SyncError>>;
 
   listAuthorizedHouseholds(uid: string): Promise<Result<readonly HouseholdAccess[], SyncError>>;
-  pullRemoteState(householdId: string): Promise<Result<RemoteHouseholdDocument<TPayload>, SyncError>>;
+  pullRemoteState(householdId: string): Promise<Result<RemoteHouseholdDocument, SyncError>>;
   pushRemoteState(input: PushRemoteInput<TPayload>): Promise<Result<PushRemoteResult, SyncError>>;
   subscribeRemoteState(
     householdId: string,
@@ -394,7 +406,7 @@ export interface SyncAdapter<TPayload = CasaOpsGraph> {
 
 ### 4.2 `SyncCoordinator` Lifecycle, Locking, Lie-Fi Timeout & Conflict Protocol (`src/storage/syncCoordinator.ts`)
 
-`SyncCoordinator` composes `StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>` + `SyncAdapter<CasaOpsGraph>` + pure domain logic (`migrateSnapshot`, `validateGraph`, `canonicalStringify`, `computeSha256Hex`, `evaluateSyncAction`, `computeGraphDiffSummary`, `classifyCloudSyncPayloadSize`, `sanitizeSyncActorLabel`).
+`SyncCoordinator` composes `StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>` + `SyncAdapter<CasaOpsGraph>` + storage checksum helpers (`sha256Hex` / `sha256HexSync` from `src/storage/checksum.ts`) + pure domain logic (`migrateSnapshotEnvelope`, `validateGraph`, `canonicalStringify`, `evaluateSyncAction`, `computeGraphDiffSummary`, `classifyCloudSyncPayloadSize`, `sanitizeSyncActorLabel`).
 
 #### Core State Exposed to UI (`SyncStateSnapshot`)
 
@@ -410,12 +422,16 @@ export interface SyncComparisonSide {
 }
 
 export interface SyncConflictState {
-  readonly kind: "concurrent_conflict" | "initial_link_both" | "initial_link_upload";
+  readonly kind:
+    | "concurrent_conflict"
+    | "initial_link_both"
+    | "initial_link_upload"
+    | "remote_reset_upload";
   readonly household_id: string;
   readonly household_name: string;
   readonly local: SyncComparisonSide;
-  readonly remote: SyncComparisonSide | null;    // null only for "initial_link_upload"
-  readonly diff: GraphDiffSummary | null;        // null only for "initial_link_upload"
+  readonly remote: SyncComparisonSide | null;    // null only for "initial_link_upload" and "remote_reset_upload"
+  readonly diff: GraphDiffSummary | null;        // null only for "initial_link_upload" and "remote_reset_upload"
   readonly local_exceeds_cloud_limit: boolean;   // true when local > 900 KB (disables Keep This Device, keeps Use Cloud enabled)
   readonly remote_schema_unsupported: boolean;   // true when remote.schema_version > SCHEMA_VERSION (blocks Keep This Device downgrade)
 }
@@ -450,11 +466,11 @@ export interface SyncStateSnapshot {
    - When a sync pass completes a push from `offline_pending` to `synced`, `queued_sync_completed_seq` increments so the UI shows a calm 3-second toast (*"Offline changes synced"*).
 3. **Debounced Auto-Push (`1000 ms`) & Real-Time Pull (`onSnapshot`):**
    - Local edits from normal app actions (`save`) schedule `syncNow()` after `1000 ms` (coalescing rapid edits into a single Firestore write).
-   - `subscribeRemoteState` triggers `syncNow()` immediately when `event.remote_revision > watermark.base_sync_revision` (and `event.payload_checksum !== localChecksum`).
+   - `subscribeRemoteState` triggers `syncNow()` immediately on `REMOTE_DELETED` or when `event.remote_revision !== watermark.base_sync_revision` (and `event.payload_checksum !== localChecksum`).
 4. **Remote Schema Migration, Validation & Downgrade Protection:**
    - Before validating any pulled remote snapshot:
      - If `remote.schema_version > SCHEMA_VERSION`: reject with `UNSUPPORTED_REMOTE_SCHEMA` (`status: "error"`, never mutating local IndexedDB, never allowing `Keep This Device` to downgrade Cloud).
-     - If `remote.schema_version < SCHEMA_VERSION`: run `migrateSnapshot()` first, then validate the migrated payload via `validateGraph()`.
+     - If `remote.schema_version < SCHEMA_VERSION`: run `migrateSnapshotEnvelope()` first, then validate the migrated payload via `validateGraph()`.
      - If `validateGraph()` fails: reject with `INVALID_REMOTE_SNAPSHOT` (`status: "error"`, never mutating local IndexedDB).
 5. **Cloud Size Guard (`720 KB` Warning / `900 KB` Ceiling + Recovery Pull):**
    - Before every push, compute `canonicalStringify(local.payload)` and `classifyCloudSyncPayloadSize(...)`:
@@ -730,10 +746,10 @@ One responsive Layer 4 modal shell (`SyncModal`) renders all blocking or explici
    - Actions: `Check Again` (primary), `Sign Out` (secondary).
 2. **`Household Selection` (auto-opens when 2+ households match):**
    - Lists each authorized household as a full-width `>= 44px` selectable card + `Sign Out`.
-3. **`Initial Link — Local Only Upload` (`initial_link_upload`):**
-   - Heading: `Upload Household Plan to Cloud Sync?`
+3. **`Initial Link / Remote Reset Upload` (`initial_link_upload` or `remote_reset_upload`):**
+   - Heading: `Upload Household Plan to Cloud Sync?` (or `Cloud Household Was Reset — Re-upload Plan?` for `remote_reset_upload`, explaining that no remote snapshot currently exists).
    - Shows local summary (`N items: X tasks, Y spaces, Z contacts`) and target household name (`North House`).
-   - Actions: `Upload to Cloud` (primary), `Decide Later` (pauses sync; edits stay on this device), `Sign Out`.
+   - Actions: `Upload to Cloud` (primary; pushes with `expected_remote_revision = 0`), `Decide Later` (pauses sync; edits stay on this device), `Sign Out`.
 4. **`Two Versions Found` (`concurrent_conflict` or `initial_link_both`):**
    - Heading: `Two Versions Found` (conflict) or `Choose Which Household Plan to Keep` (initial link).
    - Plain-language intro: *"Both this device and <household_name> have changes. Review the differences below — nothing is overwritten until you choose."*
