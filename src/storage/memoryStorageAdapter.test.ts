@@ -1781,12 +1781,37 @@ describe("InMemoryStorageAdapter", () => {
       }
     });
 
-    it("AC-3 & AC-5: applyRemoteSnapshot applies remote data, bumps revision, mirrors meta, stores watermark, handles pre_import_backup and expected_local_revision", async () => {
+    it("AC-3, AC-5 & AC-10: applyRemoteSnapshot tracks backup freshness on fresh storage and preserves first_modified_at & nudge_dismissed_* across remote pulls", async () => {
+      // Fresh storage: applyRemoteSnapshot initializes first_modified_at and unexported_change_count = 1
+      const freshAdapter = createV1Adapter();
+      const freshPull = await freshAdapter.applyRemoteSnapshot(
+        makeV1Snapshot(["Entryway"], "2026-06-01T08:00:00.000Z"),
+        makePartialWatermark({ base_sync_revision: 1 }),
+        {
+          expected_local_revision: 0,
+          save_pre_import_backup: true,
+          now: "2026-06-01T08:05:00.000Z",
+        },
+      );
+      expect(freshPull.ok).toBe(true);
+      if (!freshPull.ok) return;
+      expect(freshPull.value.pre_import_backup_saved).toBe(false);
+      expect(freshPull.value.meta.revision).toBe(1);
+      expect(freshPull.value.meta.unexported_change_count).toBe(1);
+      expect(freshPull.value.meta.first_modified_at).toBe("2026-06-01T08:05:00.000Z");
+      expect(freshPull.value.meta.last_modified_at).toBe("2026-06-01T08:05:00.000Z");
+      expect(freshPull.value.meta.nudge_dismissed_at).toBeNull();
+      expect(freshPull.value.meta.nudge_dismissed_change_count).toBeNull();
+
       const adapter = createV1Adapter();
 
       const localSnap = makeV1Snapshot(["Kitchen"], "2026-06-01T09:00:00.000Z", "local");
       const saved = await adapter.save(localSnap, { now: "2026-06-01T09:00:00.000Z" });
       expect(saved.ok).toBe(true);
+
+      // Dismiss nudge after local edit so we can verify remote pulls preserve dismissal metadata
+      const dismissed = await adapter.dismissBackupNudge("2026-06-01T09:30:00.000Z");
+      expect(dismissed.ok).toBe(true);
 
       // Optimistic conflict
       const conflict = await adapter.applyRemoteSnapshot(
@@ -1820,6 +1845,11 @@ describe("InMemoryStorageAdapter", () => {
 
       expect(applied.value.pre_import_backup_saved).toBe(true);
       expect(applied.value.meta.revision).toBe(2);
+      expect(applied.value.meta.unexported_change_count).toBe(2);
+      expect(applied.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(applied.value.meta.last_modified_at).toBe("2026-06-01T10:06:00.000Z");
+      expect(applied.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(applied.value.meta.nudge_dismissed_change_count).toBe(1);
       expect(applied.value.meta.base_sync_revision).toBe(4);
       expect(applied.value.meta.last_synced_at).toBe("2026-06-01T10:05:00.000Z");
       expect(applied.value.meta.payload_checksum).toBe(expectedChecksum);
@@ -1837,16 +1867,26 @@ describe("InMemoryStorageAdapter", () => {
       expect(await adapter.getSyncWatermark()).toEqual(ok(applied.value.watermark));
 
       // Clean pull with save_pre_import_backup: false preserves existing pre_import_backup
+      // and keeps incrementing unexported_change_count while preserving first_modified_at & nudge_dismissed_*
       const cloudSnap2 = makeV1Snapshot(["Patio"], "2026-06-01T11:00:00.000Z", "cloud-2");
       const applied2 = await adapter.applyRemoteSnapshot(
         cloudSnap2,
         makePartialWatermark({ base_sync_revision: 5 }),
-        { expected_local_revision: 2, save_pre_import_backup: false },
+        {
+          expected_local_revision: 2,
+          save_pre_import_backup: false,
+          now: "2026-06-01T11:05:00.000Z",
+        },
       );
       expect(applied2.ok).toBe(true);
       if (!applied2.ok) return;
       expect(applied2.value.pre_import_backup_saved).toBe(false);
       expect(applied2.value.meta.revision).toBe(3);
+      expect(applied2.value.meta.unexported_change_count).toBe(3);
+      expect(applied2.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(applied2.value.meta.last_modified_at).toBe("2026-06-01T11:05:00.000Z");
+      expect(applied2.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(applied2.value.meta.nudge_dismissed_change_count).toBe(1);
 
       // Displaced local snapshot is restorable from pre_import_backup
       const summary = await adapter.getPreImportBackupSummary();

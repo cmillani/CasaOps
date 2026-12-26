@@ -1923,12 +1923,13 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
       const nextRevision = currentMeta.revision + 1;
       const updatedMeta: BackupMetadata = {
         revision: nextRevision,
-        first_modified_at: null,
+        first_modified_at:
+          currentMeta.unexported_change_count === 0 ? now : (currentMeta.first_modified_at ?? now),
         last_modified_at: now,
         last_exported_at: currentMeta.last_exported_at,
-        unexported_change_count: 0,
-        nudge_dismissed_at: null,
-        nudge_dismissed_change_count: null,
+        unexported_change_count: currentMeta.unexported_change_count + 1,
+        nudge_dismissed_at: currentMeta.nudge_dismissed_at,
+        nudge_dismissed_change_count: currentMeta.nudge_dismissed_change_count,
         payload_checksum: payloadChecksum,
         base_sync_revision: partialWatermark.base_sync_revision,
         last_synced_at: partialWatermark.last_synced_at,

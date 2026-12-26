@@ -2186,6 +2186,11 @@ describe("IndexedDbStorageAdapter", () => {
       // Empty store had no displaced local data, so pre_import_backup_saved is false
       expect(applied.value.pre_import_backup_saved).toBe(false);
       expect(applied.value.meta.revision).toBe(1);
+      expect(applied.value.meta.unexported_change_count).toBe(1);
+      expect(applied.value.meta.first_modified_at).toBe("2026-06-01T12:05:00.000Z");
+      expect(applied.value.meta.last_modified_at).toBe("2026-06-01T12:05:00.000Z");
+      expect(applied.value.meta.nudge_dismissed_at).toBeNull();
+      expect(applied.value.meta.nudge_dismissed_change_count).toBeNull();
       expect(applied.value.meta.base_sync_revision).toBe(7);
       expect(applied.value.meta.last_synced_at).toBe("2026-06-01T12:00:00.000Z");
       expect(applied.value.meta.payload_checksum).toBe(expectedChecksum);
@@ -2226,7 +2231,7 @@ describe("IndexedDbStorageAdapter", () => {
       tabB.close();
     });
 
-    it("AC-3 & AC-5: applyRemoteSnapshot saves displaced local snapshot to pre_import_backup iff save_pre_import_backup is true and honors expected_local_revision", async () => {
+    it("AC-3, AC-5 & AC-10: applyRemoteSnapshot saves displaced local snapshot to pre_import_backup iff save_pre_import_backup is true, preserves backup freshness/nudge metadata, and honors expected_local_revision", async () => {
       const idb = new IDBFactory();
       const adapter = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
         indexedDB: idb,
@@ -2240,6 +2245,10 @@ describe("IndexedDbStorageAdapter", () => {
       expect(saved.ok).toBe(true);
       if (!saved.ok) return;
       expect(saved.value.revision).toBe(1);
+
+      // Dismiss nudge after local edit so we can verify remote pulls preserve dismissal metadata
+      const dismissed = await adapter.dismissBackupNudge("2026-06-01T09:30:00.000Z");
+      expect(dismissed.ok).toBe(true);
 
       // Optimistic conflict: wrong expected_local_revision aborts cleanly without side effects
       const conflictRes = await adapter.applyRemoteSnapshot(
@@ -2271,6 +2280,11 @@ describe("IndexedDbStorageAdapter", () => {
       if (!appliedWithBackup.ok) return;
       expect(appliedWithBackup.value.pre_import_backup_saved).toBe(true);
       expect(appliedWithBackup.value.meta.revision).toBe(2);
+      expect(appliedWithBackup.value.meta.unexported_change_count).toBe(2);
+      expect(appliedWithBackup.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(appliedWithBackup.value.meta.last_modified_at).toBe("2026-06-01T10:00:00.000Z");
+      expect(appliedWithBackup.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(appliedWithBackup.value.meta.nudge_dismissed_change_count).toBe(1);
 
       const backupSummary = await adapter.getPreImportBackupSummary();
       expect(backupSummary.ok).toBe(true);
@@ -2281,6 +2295,7 @@ describe("IndexedDbStorageAdapter", () => {
       }
 
       // Clean background pull with save_pre_import_backup: false leaves existing pre_import_backup intact
+      // and continues incrementing unexported_change_count while preserving first_modified_at & nudge_dismissed_*
       const cloudSnap2 = makeSnapshot({ label: "Cloud Background Pull V2" });
       const appliedNoBackup = await adapter.applyRemoteSnapshot(
         cloudSnap2,
@@ -2295,6 +2310,11 @@ describe("IndexedDbStorageAdapter", () => {
       if (!appliedNoBackup.ok) return;
       expect(appliedNoBackup.value.pre_import_backup_saved).toBe(false);
       expect(appliedNoBackup.value.meta.revision).toBe(3);
+      expect(appliedNoBackup.value.meta.unexported_change_count).toBe(3);
+      expect(appliedNoBackup.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(appliedNoBackup.value.meta.last_modified_at).toBe("2026-06-01T11:00:00.000Z");
+      expect(appliedNoBackup.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(appliedNoBackup.value.meta.nudge_dismissed_change_count).toBe(1);
 
       // Restoring pre_import_backup recovers the displaced local work
       const restored = await adapter.restorePreImportBackup({ now: "2026-06-01T11:30:00.000Z" });
