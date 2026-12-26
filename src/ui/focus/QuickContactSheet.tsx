@@ -1,6 +1,13 @@
 import type React from "react";
 import { useEffect, useState } from "react";
-import { type Contact, type EntityId, getEntityTitle, getOwnRecordValue } from "../../domain";
+import {
+  type CasaOpsGraph,
+  type Contact,
+  type DerivedGraphState,
+  type EntityId,
+  getEntityTitle,
+  getOwnRecordValue,
+} from "../../domain";
 import { buildContactChannels } from "../format/contacts";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./QuickContactSheet.module.css";
@@ -15,11 +22,90 @@ export interface QuickContactSheetProps {
   readonly onClose: () => void;
 }
 
+interface SnapshotContactEntry {
+  readonly contactId: EntityId;
+  readonly fromBundleId: EntityId | null;
+}
+
+interface OpenedSheetSnapshot {
+  readonly targetKey: string;
+  readonly entries: readonly SnapshotContactEntry[];
+  readonly multipleCandidatesBundleIds: readonly EntityId[];
+}
+
 interface ResolvedContactItem {
   readonly contact: Contact;
   readonly isDirect: boolean;
   readonly fromBundleId: EntityId | null;
   readonly fromBundleTitle: string | null;
+}
+
+function resolveOwningBundleId(
+  contactId: EntityId,
+  bundleIds: readonly EntityId[],
+  graph: CasaOpsGraph,
+): EntityId | null {
+  for (const bundleId of bundleIds) {
+    const hasEdge = graph.edges.has_contact.some(
+      (edge) =>
+        edge.entity_id === bundleId && edge.contact_id === contactId && edge.role !== "rejected",
+    );
+    if (hasEdge) {
+      return bundleId;
+    }
+  }
+  return bundleIds[0] ?? null;
+}
+
+function buildInitialSnapshot(
+  target: QuickContactTarget,
+  targetKey: string,
+  graph: CasaOpsGraph,
+  derived: DerivedGraphState,
+): OpenedSheetSnapshot {
+  const entries: SnapshotContactEntry[] = [];
+  let multipleCandidatesBundleIds: readonly EntityId[] = [];
+
+  if (target.entityType === "gate") {
+    const seen = new Set<EntityId>();
+    for (const edge of graph.edges.has_contact) {
+      if (
+        edge.entity_id === target.entityId &&
+        edge.role !== "rejected" &&
+        !seen.has(edge.contact_id)
+      ) {
+        seen.add(edge.contact_id);
+        entries.push({ contactId: edge.contact_id, fromBundleId: null });
+      }
+    }
+    return { targetKey, entries, multipleCandidatesBundleIds };
+  }
+
+  const fallback = getOwnRecordValue(derived.task_contact_fallbacks, target.entityId);
+  if (fallback !== undefined) {
+    if (fallback.kind === "direct") {
+      for (const contactId of fallback.contact_ids) {
+        entries.push({ contactId, fromBundleId: null });
+      }
+    } else if (fallback.kind === "inherited_single_candidate") {
+      entries.push({
+        contactId: fallback.contact_id,
+        fromBundleId: fallback.bundle_id,
+      });
+    } else if (fallback.kind === "inherited_selected" || fallback.kind === "multiple_candidates") {
+      if (fallback.kind === "multiple_candidates") {
+        multipleCandidatesBundleIds = [...fallback.bundle_ids];
+      }
+      for (const contactId of fallback.contact_ids) {
+        entries.push({
+          contactId,
+          fromBundleId: resolveOwningBundleId(contactId, fallback.bundle_ids, graph),
+        });
+      }
+    }
+  }
+
+  return { targetKey, entries, multipleCandidatesBundleIds };
 }
 
 export function QuickContactSheet({
@@ -30,13 +116,20 @@ export function QuickContactSheet({
   const isDesktop = useIsDesktop();
   const [savedIds, setSavedIds] = useState<ReadonlySet<EntityId>>(() => new Set());
   const [savingId, setSavingId] = useState<EntityId | null>(null);
+  const [snapshot, setSnapshot] = useState<OpenedSheetSnapshot | null>(null);
 
-  const targetEntityId = target?.entityId ?? null;
+  const targetKey = target !== null ? `${target.entityType}:${target.entityId}` : null;
 
+  // Capture initial contacts/bundles once when opened for a target; reset on close or target switch
   useEffect(() => {
     setSavedIds(new Set());
     setSavingId(null);
-  }, [targetEntityId]);
+    if (target === null || targetKey === null) {
+      setSnapshot(null);
+      return;
+    }
+    setSnapshot(buildInitialSnapshot(target, targetKey, graph, derived));
+  }, [targetKey]);
 
   useEffect(() => {
     if (target === null) {
@@ -53,9 +146,14 @@ export function QuickContactSheet({
     };
   }, [target, onClose]);
 
-  if (target === null) {
+  if (target === null || targetKey === null) {
     return null;
   }
+
+  const activeSnapshot =
+    snapshot !== null && snapshot.targetKey === targetKey
+      ? snapshot
+      : buildInitialSnapshot(target, targetKey, graph, derived);
 
   const directContactIds = new Set<EntityId>();
   for (const edge of graph.edges.has_contact) {
@@ -65,71 +163,18 @@ export function QuickContactSheet({
   }
 
   const resolvedItems: ResolvedContactItem[] = [];
-  let multipleCandidatesBundleId: EntityId | null = null;
-  let multipleCandidatesBundleTitle: string | null = null;
-
-  if (target.entityType === "gate") {
-    for (const contactId of directContactIds) {
-      const contact = getOwnRecordValue(graph.contacts, contactId);
-      if (contact !== undefined) {
-        resolvedItems.push({
-          contact,
-          isDirect: true,
-          fromBundleId: null,
-          fromBundleTitle: null,
-        });
-      }
+  for (const entry of activeSnapshot.entries) {
+    const contact = getOwnRecordValue(graph.contacts, entry.contactId);
+    if (contact === undefined) {
+      continue;
     }
-  } else {
-    const fallback = getOwnRecordValue(derived.task_contact_fallbacks, target.entityId);
-    if (fallback !== undefined) {
-      if (fallback.kind === "direct") {
-        for (const contactId of fallback.contact_ids) {
-          const contact = getOwnRecordValue(graph.contacts, contactId);
-          if (contact !== undefined) {
-            resolvedItems.push({
-              contact,
-              isDirect: true,
-              fromBundleId: null,
-              fromBundleTitle: null,
-            });
-          }
-        }
-      } else if (fallback.kind === "inherited_single_candidate") {
-        const contact = getOwnRecordValue(graph.contacts, fallback.contact_id);
-        const bundleTitle = getEntityTitle(graph, fallback.bundle_id);
-        if (contact !== undefined) {
-          resolvedItems.push({
-            contact,
-            isDirect: directContactIds.has(contact.id),
-            fromBundleId: fallback.bundle_id,
-            fromBundleTitle: bundleTitle,
-          });
-        }
-      } else if (
-        fallback.kind === "inherited_selected" ||
-        fallback.kind === "multiple_candidates"
-      ) {
-        const primaryBundleId = fallback.bundle_ids[0] ?? null;
-        const bundleTitle =
-          primaryBundleId !== null ? getEntityTitle(graph, primaryBundleId) : null;
-        if (fallback.kind === "multiple_candidates") {
-          multipleCandidatesBundleId = primaryBundleId;
-          multipleCandidatesBundleTitle = bundleTitle;
-        }
-        for (const contactId of fallback.contact_ids) {
-          const contact = getOwnRecordValue(graph.contacts, contactId);
-          if (contact !== undefined) {
-            resolvedItems.push({
-              contact,
-              isDirect: directContactIds.has(contact.id),
-              fromBundleId: primaryBundleId,
-              fromBundleTitle: bundleTitle,
-            });
-          }
-        }
-      }
-    }
+    resolvedItems.push({
+      contact,
+      isDirect: directContactIds.has(entry.contactId),
+      fromBundleId: entry.fromBundleId,
+      fromBundleTitle:
+        entry.fromBundleId !== null ? getEntityTitle(graph, entry.fromBundleId) : null,
+    });
   }
 
   const handleSaveToTask = async (contactId: EntityId) => {
@@ -150,6 +195,15 @@ export function QuickContactSheet({
 
   const entityTitle = getEntityTitle(graph, target.entityId) ?? "Quick Contact";
   const presentation = isDesktop ? "popover" : "bottom-sheet";
+
+  const candidateBundles = activeSnapshot.multipleCandidatesBundleIds
+    .map((bundleId) => ({
+      id: bundleId,
+      title: getEntityTitle(graph, bundleId),
+    }))
+    .filter(
+      (entry): entry is { readonly id: EntityId; readonly title: string } => entry.title !== null,
+    );
 
   return (
     <div className={isDesktop ? styles.popoverWrapper : styles.backdrop}>
@@ -203,6 +257,9 @@ export function QuickContactSheet({
                 channels.telHref !== null ||
                 channels.mailtoHref !== null;
               const isSaved = item.isDirect || savedIds.has(item.contact.id);
+              const showAttributionRow =
+                target.entityType === "task" &&
+                (item.fromBundleTitle !== null || savedIds.has(item.contact.id));
 
               return (
                 <div key={item.contact.id} className={styles.contactCard}>
@@ -265,9 +322,13 @@ export function QuickContactSheet({
                     </div>
                   )}
 
-                  {target.entityType === "task" && item.fromBundleTitle !== null ? (
+                  {showAttributionRow ? (
                     <div className={styles.inheritedRow}>
-                      <span>From {item.fromBundleTitle} · pins contact directly to this task</span>
+                      <span>
+                        {item.fromBundleTitle !== null
+                          ? `From ${item.fromBundleTitle} · pins contact directly to this task`
+                          : "Pinned directly to this task"}
+                      </span>
                       {isSaved ? (
                         <span className={styles.savedBadge}>Saved to task</span>
                       ) : (
@@ -290,18 +351,21 @@ export function QuickContactSheet({
           </div>
         )}
 
-        {multipleCandidatesBundleId !== null && multipleCandidatesBundleTitle !== null ? (
+        {candidateBundles.length > 0 ? (
           <div className={styles.footer}>
-            <button
-              type="button"
-              className={styles.secondaryButton}
-              onClick={() => {
-                inspectEntity(multipleCandidatesBundleId);
-                onClose();
-              }}
-            >
-              Open {multipleCandidatesBundleTitle}
-            </button>
+            {candidateBundles.map((bundle) => (
+              <button
+                key={bundle.id}
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => {
+                  inspectEntity(bundle.id);
+                  onClose();
+                }}
+              >
+                Open {bundle.title}
+              </button>
+            ))}
           </div>
         ) : null}
       </div>

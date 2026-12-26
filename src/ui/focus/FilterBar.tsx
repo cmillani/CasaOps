@@ -1,5 +1,5 @@
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   compareIds,
   compareStringsDeterministic,
@@ -60,6 +60,49 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
   const isDesktop = useIsDesktop();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<DesktopDropdownKey>(null);
+  const desktopToolbarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (openDropdown === null) {
+      return undefined;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        desktopToolbarRef.current !== null &&
+        target instanceof Node &&
+        !desktopToolbarRef.current.contains(target)
+      ) {
+        setOpenDropdown(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenDropdown(null);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openDropdown]);
+
+  useEffect(() => {
+    if (!sheetOpen) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSheetOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [sheetOpen]);
 
   const segmentFilter =
     segment === "do-now"
@@ -432,7 +475,7 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
   return (
     <div className={styles.wrapper}>
       {isDesktop ? (
-        <div className={styles.desktopToolbar}>
+        <div ref={desktopToolbarRef} className={styles.desktopToolbar}>
           {renderQuickChips()}
 
           <div className={styles.dropdownContainer}>

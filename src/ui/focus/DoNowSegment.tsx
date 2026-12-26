@@ -210,11 +210,9 @@ export function DoNowSegment({
                   if (gate !== undefined) {
                     primaryLabel = "Unlock Gate";
                     const derivedGate = getOwnRecordValue(derived.gates, entityId);
-                    const subGateCount = Object.values(graph.gates).filter(
-                      (g) => g.parent_id === entityId,
-                    ).length;
-                    if (derivedGate?.is_rollup_umbrella || subGateCount > 0) {
-                      subtitle = `All ${subGateCount} sub-gates unlocked`;
+                    const unlockedSubGates = derivedGate?.unlocked_sub_gate_count ?? 0;
+                    if (derivedGate?.is_rollup_umbrella || unlockedSubGates > 0) {
+                      subtitle = `All ${unlockedSubGates} sub-gates unlocked`;
                     } else if (gate.unlock_date !== null) {
                       subtitle = formatUnlockDate(gate.unlock_date, today).text;
                     }

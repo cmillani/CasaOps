@@ -157,7 +157,10 @@ describe("QueueRow", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    expect(screen.getByText("P1 · raised")).toBeInTheDocument();
+    const priorityBadge = screen.getByText("P1 · raised");
+    expect(priorityBadge).toBeInTheDocument();
+    expect(priorityBadge).toHaveAttribute("aria-label", "P1 — High · Elevated by Quartz Counters");
+    expect(priorityBadge).toHaveAttribute("title", "P1 — High · Elevated by Quartz Counters");
     expect(screen.getByText("TBD")).toBeInTheDocument();
     expect(screen.getByText("In Progress")).toBeInTheDocument();
     expect(screen.getByText("Submit measurements")).toBeInTheDocument();

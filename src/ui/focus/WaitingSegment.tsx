@@ -183,6 +183,8 @@ export function WaitingSegment({
       return null;
     }
 
+    const hasSelectedTargets = checkInPopover.selectedIds.length > 0;
+
     return (
       <section className={styles.checkInPopover} aria-label="Check-In Date Popover">
         <div className={styles.popoverHeader}>
@@ -228,6 +230,7 @@ export function WaitingSegment({
           <button
             type="button"
             className={styles.actionSecondary}
+            disabled={!hasSelectedTargets}
             onClick={() => applyCheckInDate(addIsoDays(today, 2))}
           >
             +2d
@@ -235,6 +238,7 @@ export function WaitingSegment({
           <button
             type="button"
             className={styles.actionSecondary}
+            disabled={!hasSelectedTargets}
             onClick={() => applyCheckInDate(addIsoDays(today, 7))}
           >
             +1w
@@ -252,6 +256,7 @@ export function WaitingSegment({
           <button
             type="button"
             className={styles.actionPrimary}
+            disabled={!hasSelectedTargets || checkInPopover.customDate === ""}
             onClick={() => {
               if (checkInPopover.customDate !== "") {
                 applyCheckInDate(checkInPopover.customDate);
@@ -263,6 +268,7 @@ export function WaitingSegment({
           <button
             type="button"
             className={styles.actionSecondary}
+            disabled={!hasSelectedTargets}
             onClick={() => applyCheckInDate(null)}
           >
             Clear
@@ -270,6 +276,23 @@ export function WaitingSegment({
         </div>
       </section>
     );
+  };
+
+  const resolveOwningBundleTitle = (
+    contactId: EntityId,
+    bundleIds: readonly EntityId[],
+  ): string => {
+    for (const bundleId of bundleIds) {
+      const hasEdge = graph.edges.has_contact.some(
+        (edge) =>
+          edge.entity_id === bundleId && edge.contact_id === contactId && edge.role !== "rejected",
+      );
+      if (hasEdge) {
+        return getEntityTitle(graph, bundleId) ?? "Bundle";
+      }
+    }
+    const fallbackId = bundleIds[0];
+    return fallbackId !== undefined ? (getEntityTitle(graph, fallbackId) ?? "Bundle") : "Bundle";
   };
 
   const renderContactContextAndAction = (entityId: EntityId, isGate: boolean) => {
@@ -365,12 +388,8 @@ export function WaitingSegment({
     }
 
     if (fallback.kind === "inherited_selected" || fallback.kind === "inherited_single_candidate") {
-      const bundleId =
-        fallback.kind === "inherited_single_candidate"
-          ? fallback.bundle_id
-          : (fallback.bundle_ids[0] ?? null);
-      const bundleTitle =
-        bundleId !== null ? (getEntityTitle(graph, bundleId) ?? "Bundle") : "Bundle";
+      const bundleIds =
+        fallback.kind === "inherited_single_candidate" ? [fallback.bundle_id] : fallback.bundle_ids;
       const ids =
         fallback.kind === "inherited_single_candidate"
           ? [fallback.contact_id]
@@ -380,11 +399,15 @@ export function WaitingSegment({
           <>
             {ids.map((cId) => {
               const contact = getOwnRecordValue(graph.contacts, cId);
-              return contact !== undefined ? (
+              if (contact === undefined) {
+                return null;
+              }
+              const bundleTitle = resolveOwningBundleTitle(cId, bundleIds);
+              return (
                 <span key={cId} className={styles.contactChip}>
                   {contact.name} · From {bundleTitle}
                 </span>
-              ) : null;
+              );
             })}
           </>
         ),
@@ -401,9 +424,10 @@ export function WaitingSegment({
     }
 
     // multiple_candidates
-    const primaryBundleId = fallback.bundle_ids[0] ?? null;
-    const bundleTitle =
-      primaryBundleId !== null ? (getEntityTitle(graph, primaryBundleId) ?? "Bundle") : "Bundle";
+    const bundleTitles = fallback.bundle_ids
+      .map((bundleId) => getEntityTitle(graph, bundleId))
+      .filter((title): title is string => title !== null);
+    const bundleLabel = bundleTitles.length > 0 ? bundleTitles.join(", ") : "Bundle";
     const count = fallback.contact_ids.length;
     return {
       attribution: (
@@ -415,7 +439,7 @@ export function WaitingSegment({
             onOpenQuickContact({ entityId, entityType: "task" });
           }}
         >
-          {count} candidate vendors in {bundleTitle}
+          {count} candidate vendors in {bundleLabel}
         </button>
       ),
       actionButton: (

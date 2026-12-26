@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type CasaOpsGraph, createEmptyGraph } from "../../domain";
-import { DEFAULT_NOW } from "../../test/domainFixtures";
+import { type CasaOpsGraph, createEmptyGraph, deriveGraphState } from "../../domain";
+import { DEFAULT_NOW, DEFAULT_TODAY } from "../../test/domainFixtures";
 import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
 import { CasaOpsAppContext } from "../state/context";
 import { QuickContactSheet } from "./QuickContactSheet";
@@ -267,5 +268,100 @@ describe("QuickContactSheet", () => {
       </CasaOpsAppContext.Provider>,
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("retains Saved to task badge and remaining candidates when linkContactToEntity mutates graph and recomputes derived state", async () => {
+    restoreViewport = mockViewport("mobile");
+    const onClose = vi.fn();
+
+    function StatefulQuickContactHarness() {
+      const [graph, setGraph] = useState<CasaOpsGraph>(() => buildContactGraph());
+      const derivedRes = deriveGraphState(graph, DEFAULT_TODAY);
+      if (!derivedRes.ok) {
+        throw new Error(derivedRes.error.message);
+      }
+
+      const ctx = createMockAppContext({
+        graph,
+        derived: derivedRes.value,
+        today: DEFAULT_TODAY,
+        linkContactToEntity: async (entityId, contactId) => {
+          setGraph((prev) => ({
+            ...prev,
+            edges: {
+              ...prev.edges,
+              has_contact: [
+                ...prev.edges.has_contact,
+                { entity_id: entityId, contact_id: contactId, role: null },
+              ],
+            },
+          }));
+          return true;
+        },
+      });
+
+      return (
+        <CasaOpsAppContext.Provider value={ctx}>
+          <QuickContactSheet
+            target={{ entityId: "tk_multi", entityType: "task" }}
+            onClose={onClose}
+          />
+        </CasaOpsAppContext.Provider>
+      );
+    }
+
+    render(<StatefulQuickContactHarness />);
+
+    expect(screen.getByText("Pat Kim")).toBeInTheDocument();
+    expect(screen.getByText("Sam Lee")).toBeInTheDocument();
+
+    const saveButtons = screen.getAllByRole("button", { name: "Save to this task" });
+    expect(saveButtons).toHaveLength(2);
+    const firstSave = saveButtons[0];
+    expect(firstSave).toBeDefined();
+    if (firstSave !== undefined) {
+      fireEvent.click(firstSave);
+    }
+
+    await waitFor(() => {
+      expect(screen.getByText("Saved to task")).toBeInTheDocument();
+    });
+    // Remaining candidate stays visible and sheet remains open
+    expect(screen.getByText("Pat Kim")).toBeInTheDocument();
+    expect(screen.getByText("Sam Lee")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Save to this task" })).toHaveLength(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("attributes each contact to its owning bundle across multiple bundles", () => {
+    restoreViewport = mockViewport("desktop");
+    const base = buildContactGraph();
+    const multiBundleGraph: CasaOpsGraph = {
+      ...base,
+      edges: {
+        ...base.edges,
+        in_bundle: [
+          { entity_id: "tk_inherited", bundle_id: "bn_elec" },
+          { entity_id: "tk_inherited", bundle_id: "bn_plumb" },
+        ],
+        has_contact: [
+          { entity_id: "bn_elec", contact_id: "ct_alex", role: "selected" },
+          { entity_id: "bn_plumb", contact_id: "ct_pat", role: "selected" },
+        ],
+      },
+    };
+    const ctx = createMockAppContext({ graph: multiBundleGraph });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QuickContactSheet
+          target={{ entityId: "tk_inherited", entityType: "task" }}
+          onClose={vi.fn()}
+        />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText(/From Electrical Quote/)).toBeInTheDocument();
+    expect(screen.getByText(/From Plumbing Bids/)).toBeInTheDocument();
   });
 });

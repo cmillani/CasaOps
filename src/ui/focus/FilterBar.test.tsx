@@ -244,4 +244,44 @@ describe("FilterBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Bundle: Tile Work" }));
     expect(currentSession.waiting.bundleIds).toEqual([]);
   });
+
+  it("dismisses desktop dropdowns on Escape and outside click, and mobile Filter Bottom Sheet on Escape", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFilterGraph();
+    const ctx = createMockAppContext({ graph });
+
+    const { unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <FilterBar segment="do-now" matchCount={2} totalCount={2} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Desktop Escape dismissal
+    fireEvent.click(screen.getByRole("button", { name: /^Bundle/i }));
+    expect(screen.getByText("Vendor combo or work batch")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByText("Vendor combo or work batch")).not.toBeInTheDocument();
+
+    // Desktop outside-click dismissal
+    fireEvent.click(screen.getByRole("button", { name: /^Bundle/i }));
+    expect(screen.getByText("Vendor combo or work batch")).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByText("Vendor combo or work batch")).not.toBeInTheDocument();
+
+    unmount();
+    restoreViewport();
+
+    // Mobile Filter Bottom Sheet Escape dismissal
+    restoreViewport = mockViewport("mobile");
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <FilterBar segment="do-now" matchCount={2} totalCount={2} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("dialog", { name: /Filter/i })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /Filter/i })).not.toBeInTheDocument();
+  });
 });

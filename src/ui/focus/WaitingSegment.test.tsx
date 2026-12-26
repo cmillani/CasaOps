@@ -315,4 +315,53 @@ describe("WaitingSegment", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlock Gate" }));
     expect(completeOrUnlock).toHaveBeenCalledWith("gt_passive");
   });
+
+  it("attributes each multi-bundle selected contact to its owning bundle and disables Check-In buttons when 0 targets are checked", () => {
+    restoreViewport = mockViewport("desktop");
+    const base = buildWaitingGraph();
+    const multiBundleGraph: CasaOpsGraph = {
+      ...base,
+      edges: {
+        ...base.edges,
+        in_bundle: [
+          { entity_id: "tk_delegated_only", bundle_id: "bn_hvac" },
+          { entity_id: "tk_delegated_only", bundle_id: "bn_paint" },
+          { entity_id: "tk_both_overdue", bundle_id: "bn_paint" },
+        ],
+        has_contact: [
+          { entity_id: "bn_hvac", contact_id: "ct_dana", role: "selected" },
+          { entity_id: "bn_paint", contact_id: "ct_p1", role: "selected" },
+        ],
+      },
+    };
+    const ctx = createMockAppContext({
+      graph: multiBundleGraph,
+      today: "2026-04-10",
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <WaitingSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const delegatedRow = screen
+      .getByText("Follow up on inspection")
+      .closest("[data-entity-id]") as HTMLElement;
+    expect(within(delegatedRow).getByText("Dana Cruz · From HVAC Bundle")).toBeInTheDocument();
+    expect(within(delegatedRow).getByText("Chris Park · From Paint Quotes")).toBeInTheDocument();
+
+    // Uncheck both Check-In targets on tk_both_overdue -> action buttons become disabled
+    const bothRow = screen
+      .getByText("Confirm exterior color")
+      .closest("[data-entity-id]") as HTMLElement;
+    fireEvent.click(within(bothRow).getByRole("button", { name: "Check-In" }));
+    fireEvent.click(screen.getByLabelText("This task"));
+    fireEvent.click(screen.getByLabelText("HOA Approval"));
+
+    expect(screen.getByRole("button", { name: "+2d" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "+1w" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pick Date" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+  });
 });

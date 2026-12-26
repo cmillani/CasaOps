@@ -355,8 +355,10 @@ export function QueueRow({
       <div className={styles.body}>
         <div className={styles.metaLine}>
           <span
+            role="note"
             className={`${styles.priorityBadge} ${getPriorityClass(derivedNode.effective_priority)}`}
             title={priorityTooltip}
+            aria-label={priorityTooltip}
           >
             {priorityDisplay}
           </span>
