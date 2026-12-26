@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useId, useRef, useState } from "react";
-import { shouldSuppressLocalBackupNudge } from "../../domain";
+import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
@@ -67,7 +67,7 @@ function resolveHeaderTrigger(params: {
   readonly isEmpty: boolean;
   readonly changeCount: number;
   readonly showLocalNudgeDot: boolean;
-  readonly syncStatus: string;
+  readonly syncStatus: SyncStatus;
 }): HeaderTriggerDisplay {
   const { isUnsaved, isVolatile, isEmpty, changeCount, showLocalNudgeDot, syncStatus } = params;
 
@@ -513,9 +513,13 @@ export function DataBackupMenu(): React.JSX.Element {
     }
 
     const isRetryable =
+      sync.user !== null &&
       errorCode !== "PERMISSION_DENIED" &&
       errorCode !== "UNSUPPORTED_REMOTE_SCHEMA" &&
-      errorCode !== "NOT_CONFIGURED";
+      errorCode !== "NOT_CONFIGURED" &&
+      errorCode !== "AUTH_CANCELLED" &&
+      errorCode !== "AUTH_POPUP_BLOCKED" &&
+      errorCode !== "AUTH_FAILED";
 
     return (
       <section className={styles.syncSection}>

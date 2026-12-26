@@ -432,9 +432,11 @@ describe("SyncModal", () => {
       expect(openSyncModal).toHaveBeenCalledWith("sign_out");
     });
 
-    it("renders initial_link_both heading and disables Keep This Device when remote schema is unsupported or local exceeds limit", () => {
+    it("renders initial_link_both heading, disables both Use Cloud and Keep Local with Reload App on unsupported remote schema, and disables Keep Local when oversized", async () => {
+      const user = userEvent.setup();
+      const reloadAppForSync = vi.fn();
       const { unmount } = renderModal(
-        {},
+        { reloadAppForSync },
         {
           status: "initial_link",
           conflict: makeConflict({
@@ -448,11 +450,18 @@ describe("SyncModal", () => {
         screen.getByRole("dialog", { name: /Choose Which Household Plan to Keep/i }),
       ).toBeTruthy();
 
+      const useCloudBtn = screen.getByRole("button", {
+        name: /Use Cloud Version/i,
+      }) as HTMLButtonElement;
       const keepBtn = screen.getByRole("button", {
         name: /Keep This Device/i,
       }) as HTMLButtonElement;
+      expect(useCloudBtn.disabled).toBe(true);
       expect(keepBtn.disabled).toBe(true);
       expect(screen.getByText(/newer version of CasaOps/i)).toBeTruthy();
+
+      await user.click(screen.getByRole("button", { name: /Reload App/i }));
+      expect(reloadAppForSync).toHaveBeenCalledTimes(1);
       unmount();
 
       renderModal(
@@ -462,6 +471,7 @@ describe("SyncModal", () => {
           conflict: makeConflict({
             kind: "concurrent_conflict",
             local_exceeds_cloud_limit: true,
+            remote: null,
             diff: null,
           }),
         },
@@ -469,6 +479,9 @@ describe("SyncModal", () => {
       expect(screen.getByText(/exceeds the cloud sync size limit \(900 KB\)/i)).toBeTruthy();
       expect(
         (screen.getByRole("button", { name: /Keep This Device/i }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: /Use Cloud Version/i }) as HTMLButtonElement).disabled,
       ).toBe(true);
     });
   });
@@ -524,14 +537,52 @@ describe("SyncModal", () => {
       expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
     });
 
-    it("traps focus with Tab and Shift+Tab inside the dialog and restores focus on close", async () => {
+    it("traps focus with Tab and Shift+Tab, moves focus on mode switch without losing opener, and restores opener focus on close", async () => {
       const user = userEvent.setup();
       const opener = document.createElement("button");
       opener.textContent = "Opener";
       document.body.appendChild(opener);
       opener.focus();
 
-      const { unmount } = renderModal({ syncModalMode: "sign_out" });
+      const appCtx = createMockAppContext();
+      const baseSyncCtx: CasaOpsSyncContextValue = {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+        isConfigured: true,
+        isSignedIn: true,
+        isSyncModalOpen: true,
+        syncModalMode: "auto",
+        sync: {
+          ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+          status: "conflict",
+          conflict: makeConflict(),
+        },
+      };
+
+      const { rerender, unmount } = render(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /Download Both Copies/i }),
+      );
+
+      // Switch mode while remaining open (compare -> sign_out)
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={{ ...baseSyncCtx, syncModalMode: "sign_out" }}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+
+      const checkbox = screen.getByRole("checkbox", {
+        name: /Also erase household data from this device/i,
+      });
+      expect(document.activeElement).toBe(checkbox);
 
       const dialog = screen.getByRole("dialog");
       const focusables = dialog.querySelectorAll<HTMLElement>(

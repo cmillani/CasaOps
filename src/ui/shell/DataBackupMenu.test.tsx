@@ -593,7 +593,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     unmountLarge();
 
     // Error: PERMISSION_DENIED (no Sync Now)
-    renderMenuWithSync(
+    const { unmount: unmountPerm } = renderMenuWithSync(
       { isSignedIn: true },
       {
         status: "error",
@@ -605,6 +605,24 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
     expect(screen.getByText(/no longer has access to this household/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Sync Now/i })).toBeNull();
+    unmountPerm();
+
+    // Error: signed-out AUTH_POPUP_BLOCKED shows only Sign in with Google (no Sync Now)
+    const signInSync = vi.fn(async () => true);
+    renderMenuWithSync(
+      { signInSync, isSignedIn: false },
+      {
+        status: "error",
+        user: null,
+        last_error: { code: "AUTH_POPUP_BLOCKED", message: "Sign-in popup was blocked." },
+      },
+      { graph },
+    );
+    await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
+    expect(screen.getByText(/Sign-in popup was blocked/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Sync Now/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Sign in with Google/i }));
+    expect(signInSync).toHaveBeenCalledTimes(1);
   });
 
   it("suppresses the local backup nudge box ONLY when sync.status === 'synced'", async () => {

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { DiffItemHighlight, GraphDiffSummary } from "../../domain";
+import type { DiffItemHighlight, GraphDiffSummary, SyncStatus } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import type { SyncConflictState } from "../../storage/syncAdapter";
 import { useCasaOpsApp } from "../state/context";
@@ -141,7 +141,7 @@ type ResolvedModalView =
 
 function resolveModalView(
   syncModalMode: "auto" | "sign_out" | null,
-  status: string,
+  status: SyncStatus,
   conflict: SyncConflictState | null,
 ): ResolvedModalView | null {
   if (syncModalMode === "sign_out") {
@@ -184,6 +184,7 @@ export function SyncModal(): React.JSX.Element | null {
     resolveSyncWithCloud,
     resolveSyncWithLocal,
     downloadBothSyncBackups,
+    reloadAppForSync,
   } = useCasaOpsSync();
 
   const headingId = useId();
@@ -231,24 +232,13 @@ export function SyncModal(): React.JSX.Element | null {
     }
   }, [busy, resolvedView, decideLaterSyncConflict, closeSyncModal]);
 
-  // Focus management: save previous focus, move focus into dialog, restore on close
+  // Save opener focus once on open and restore it on close (never overwritten across mode switches)
   useEffect(() => {
     if (!isVisible) {
       return;
     }
     const activeEl = document.activeElement;
     previousFocusRef.current = activeEl instanceof HTMLElement ? activeEl : null;
-
-    const dialogEl = dialogRef.current;
-    if (dialogEl !== null) {
-      const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      const firstFocusable = focusables[0];
-      if (firstFocusable !== undefined) {
-        firstFocusable.focus();
-      } else {
-        dialogEl.focus();
-      }
-    }
 
     return () => {
       const previous = previousFocusRef.current;
@@ -258,6 +248,24 @@ export function SyncModal(): React.JSX.Element | null {
       }
     };
   }, [isVisible]);
+
+  // Move focus to the first focusable control whenever the modal opens or switches modes
+  useEffect(() => {
+    if (!isVisible || resolvedMode === null) {
+      return;
+    }
+    const dialogEl = dialogRef.current;
+    if (dialogEl === null) {
+      return;
+    }
+    const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+    const firstFocusable = focusables[0];
+    if (firstFocusable !== undefined) {
+      firstFocusable.focus();
+    } else {
+      dialogEl.focus();
+    }
+  }, [isVisible, resolvedMode]);
 
   // Keyboard Escape + focus trap inside dialog
   useEffect(() => {
@@ -666,6 +674,7 @@ export function SyncModal(): React.JSX.Element | null {
             }}
             onDecideLater={decideLaterSyncConflict}
             onSignOut={() => openSyncModal("sign_out")}
+            onReloadApp={reloadAppForSync}
           />
         ) : null}
       </div>
@@ -682,6 +691,7 @@ interface ConflictComparisonContentProps {
   readonly onKeepLocal: () => void;
   readonly onDecideLater: () => void;
   readonly onSignOut: () => void;
+  readonly onReloadApp: () => void;
 }
 
 function ConflictComparisonContent({
@@ -693,9 +703,11 @@ function ConflictComparisonContent({
   onKeepLocal,
   onDecideLater,
   onSignOut,
+  onReloadApp,
 }: ConflictComparisonContentProps): React.JSX.Element {
   const localDiff = buildSideDiffRows(conflict.diff, "local");
   const remoteDiff = buildSideDiffRows(conflict.diff, "remote");
+  const useCloudDisabled = busy || conflict.remote === null || conflict.remote_schema_unsupported;
   const keepLocalDisabled =
     busy || conflict.local_exceeds_cloud_limit || conflict.remote_schema_unsupported;
 
@@ -821,9 +833,18 @@ function ConflictComparisonContent({
         <div className={styles.alertNotice} role="alert">
           <AlertTriangle size={18} aria-hidden="true" />
           <p className={styles.alertText}>
-            Cloud uses a newer version of CasaOps. Keep This Device is disabled to prevent
-            downgrading your household — reload to update this app first.
+            Cloud uses a newer version of CasaOps. Reload to update this app before choosing a
+            version so nothing is downgraded or lost.
           </p>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonPrimary} ${styles.buttonInline}`}
+            disabled={busy}
+            onClick={onReloadApp}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            <span>Reload App</span>
+          </button>
         </div>
       ) : null}
 
@@ -842,7 +863,7 @@ function ConflictComparisonContent({
           <button
             type="button"
             className={`${styles.button} ${styles.buttonPrimary}`}
-            disabled={busy}
+            disabled={useCloudDisabled}
             onClick={onUseCloud}
           >
             Use Cloud Version
