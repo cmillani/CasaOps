@@ -1,0 +1,416 @@
+import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
+import type React from "react";
+import { useEffect } from "react";
+import type { PrimaryPillar } from "../routing/hashRouter";
+import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import styles from "./AppShell.module.css";
+import { DataBackupMenu } from "./DataBackupMenu";
+
+export interface AppShellProps {
+  readonly exploreSlot?: React.ReactNode;
+  readonly graphSlot?: React.ReactNode;
+  readonly children: React.ReactNode;
+}
+
+const NAV_ITEMS: readonly {
+  readonly pillar: PrimaryPillar;
+  readonly label: string;
+  readonly icon: typeof CheckSquare;
+}[] = [
+  { pillar: "focus", label: "Focus", icon: CheckSquare },
+  { pillar: "explore", label: "Explore", icon: Compass },
+  { pillar: "graph", label: "Graph", icon: GitBranch },
+];
+
+function isEditableElement(node: EventTarget | null): boolean {
+  if (!(node instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = node.tagName.toLowerCase();
+  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
+    return true;
+  }
+  if (node.isContentEditable) {
+    return true;
+  }
+  const editableHost = node.closest("[contenteditable]");
+  if (editableHost !== null) {
+    const attr = editableHost.getAttribute("contenteditable");
+    if (attr !== "false") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasOpenModalInDom(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
+export function AppShell(props: AppShellProps): React.JSX.Element {
+  const {
+    bootStatus,
+    route,
+    navigatePillar,
+    openQuickSearch,
+    openCapture,
+    quickSearchOpen,
+    importModalOpen,
+    captureContext,
+    pendingDialog,
+    refinement,
+    isRefinementNoteFocused,
+    persistenceMode,
+    isEmpty,
+    unsavedState,
+    databaseVersionChanged,
+    errorNotice,
+    dismissErrorNotice,
+    exportBackupJson,
+    retrySaveUnsaved,
+    downloadUnsavedBackup,
+    requestDiscardUnsaved,
+  } = useCasaOpsApp();
+
+  const isDesktop = useIsDesktop();
+  const isModalActive =
+    quickSearchOpen || importModalOpen || captureContext !== null || pendingDialog !== null;
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isModalActive || hasOpenModalInDom()) {
+        return;
+      }
+      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openQuickSearch();
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      if (event.key === "/") {
+        event.preventDefault();
+        openQuickSearch();
+        return;
+      }
+
+      if (event.key.toLowerCase() === "c" && !databaseVersionChanged) {
+        event.preventDefault();
+        openCapture();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isModalActive, openQuickSearch, openCapture, databaseVersionChanged]);
+
+  const activePillarLabel =
+    route.pillar === "focus" ? "Focus" : route.pillar === "explore" ? "Explore" : "Graph";
+
+  const renderMainContent = (): React.JSX.Element => {
+    if (bootStatus === "loading") {
+      return (
+        <div
+          role="status"
+          className={styles.skeletonWrap}
+          aria-busy="true"
+          aria-label="Loading household data"
+        >
+          <div className={styles.skeletonHeader} />
+          <div className={styles.skeletonRow} />
+          <div className={styles.skeletonRow} />
+          <div className={styles.skeletonRow} />
+        </div>
+      );
+    }
+
+    if (route.pillar === "explore") {
+      if (props.exploreSlot !== undefined) {
+        return <>{props.exploreSlot}</>;
+      }
+      return (
+        <section className={styles.placeholderCard} aria-label="Explore placeholder">
+          <h1 className={styles.placeholderTitle}>Explore</h1>
+          <p className={styles.placeholderCopy}>
+            Browse by room, vendor combo, or contact — coming next. Use Quick Search (⌘K) or tap any
+            chip in Focus to inspect them now.
+          </p>
+          <div className={styles.placeholderActions}>
+            <button
+              type="button"
+              className={`${styles.placeholderButton} ${styles.placeholderButtonPrimary}`}
+              onClick={() => navigatePillar("focus")}
+            >
+              Back to Focus
+            </button>
+            <button
+              type="button"
+              className={styles.placeholderButton}
+              onClick={() => openQuickSearch()}
+            >
+              Open Quick Search
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    if (route.pillar === "graph") {
+      if (props.graphSlot !== undefined) {
+        return <>{props.graphSlot}</>;
+      }
+      return (
+        <section className={styles.placeholderCard} aria-label="Graph placeholder">
+          <h1 className={styles.placeholderTitle}>Graph</h1>
+          <p className={styles.placeholderCopy}>
+            Dependency map — coming next. Tap any item in Focus to see what blocks it and what it
+            unlocks.
+          </p>
+          <div className={styles.placeholderActions}>
+            <button
+              type="button"
+              className={`${styles.placeholderButton} ${styles.placeholderButtonPrimary}`}
+              onClick={() => navigatePillar("focus")}
+            >
+              Back to Focus
+            </button>
+            <button
+              type="button"
+              className={styles.placeholderButton}
+              onClick={() => openQuickSearch()}
+            >
+              Open Quick Search
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    return <>{props.children}</>;
+  };
+
+  return (
+    <div className={styles.shell}>
+      {isDesktop ? (
+        <aside className={styles.rail}>
+          <div className={styles.brand}>CasaOps</div>
+          <button
+            type="button"
+            className={styles.captureRailButton}
+            disabled={databaseVersionChanged}
+            onClick={() => openCapture()}
+          >
+            <span className={styles.captureLabel}>
+              <Plus size={18} aria-hidden="true" />
+              <span>Capture</span>
+            </span>
+            <span className={styles.kbdHint} aria-hidden="true">
+              C
+            </span>
+          </button>
+          <nav aria-label="Primary navigation" className={styles.railNav}>
+            {NAV_ITEMS.map(({ pillar, label, icon: Icon }) => {
+              const isActive = route.pillar === pillar;
+              return (
+                <button
+                  key={pillar}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  className={`${styles.railNavButton} ${
+                    isActive ? styles.railNavButtonActive : ""
+                  }`}
+                  onClick={() => navigatePillar(pillar)}
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      ) : null}
+
+      <div className={styles.contentColumn}>
+        {isDesktop ? (
+          <header className={styles.headerDesktop}>
+            <button
+              type="button"
+              className={styles.searchBarTrigger}
+              onClick={() => openQuickSearch()}
+            >
+              <span className={styles.searchTriggerInner}>
+                <Search size={16} aria-hidden="true" />
+                <span>Search everything…</span>
+              </span>
+              <span className={styles.kbdHint} aria-hidden="true">
+                ⌘K
+              </span>
+            </button>
+            <div className={styles.headerActions}>
+              <DataBackupMenu />
+            </div>
+          </header>
+        ) : (
+          <header className={styles.headerMobile}>
+            <h1 className={styles.mobileTitle}>CasaOps · {activePillarLabel}</h1>
+            <div className={styles.headerActions}>
+              <button
+                type="button"
+                className={styles.mobileIconButton}
+                aria-label="Quick Search"
+                onClick={() => openQuickSearch()}
+              >
+                <Search size={18} aria-hidden="true" />
+              </button>
+              <DataBackupMenu />
+            </div>
+          </header>
+        )}
+
+        <div className={styles.banners}>
+          {databaseVersionChanged ? (
+            <div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
+              <p className={styles.bannerMessage}>
+                CasaOps was updated in another tab. Reload this page to continue safely.
+              </p>
+              <div className={styles.bannerActions}>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={() => {
+                    window.location.reload();
+                  }}
+                >
+                  Reload
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {unsavedState !== null ? (
+            <div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
+              <p className={styles.bannerMessage}>
+                {unsavedState.pendingRemoteRevision !== null
+                  ? "Browser storage is full, and another tab saved newer changes — download an unsaved backup or discard & reload."
+                  : "Browser storage is full — your latest change is not saved locally."}
+              </p>
+              <div className={styles.bannerActions}>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={() => {
+                    void retrySaveUnsaved();
+                  }}
+                >
+                  Retry Save
+                </button>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={() => {
+                    downloadUnsavedBackup();
+                  }}
+                >
+                  Download Unsaved Backup
+                </button>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={requestDiscardUnsaved}
+                >
+                  Discard &amp; Reload
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {persistenceMode === "volatile" ? (
+            <div className={`${styles.banner} ${styles.bannerWarning}`} role="status">
+              <p className={styles.bannerMessage}>
+                {isEmpty
+                  ? "Temporary browser session — items stay in this tab only."
+                  : "Temporary browser session — export JSON to save your changes."}
+              </p>
+              {!isEmpty ? (
+                <div className={styles.bannerActions}>
+                  <button
+                    type="button"
+                    className={styles.bannerButton}
+                    onClick={() => {
+                      void exportBackupJson();
+                    }}
+                  >
+                    Export JSON
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {errorNotice !== null ? (
+            <div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
+              <p className={styles.bannerMessage}>{errorNotice}</p>
+              <div className={styles.bannerActions}>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  aria-label="Dismiss error"
+                  onClick={dismissErrorNotice}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <main className={`${styles.main} ${!isDesktop ? styles.mainMobilePad : ""}`}>
+          {renderMainContent()}
+        </main>
+      </div>
+
+      {!isDesktop && !isRefinementNoteFocused ? (
+        <>
+          <button
+            type="button"
+            aria-label="Capture new item"
+            disabled={databaseVersionChanged}
+            className={`${styles.fab} ${refinement !== null ? styles.fabWithRefinement : ""}`}
+            onClick={() => openCapture()}
+          >
+            <Plus size={24} aria-hidden="true" />
+          </button>
+
+          <nav aria-label="Primary navigation" className={styles.bottomNav}>
+            {NAV_ITEMS.map(({ pillar, label, icon: Icon }) => {
+              const isActive = route.pillar === pillar;
+              return (
+                <button
+                  key={pillar}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  className={`${styles.bottomNavButton} ${
+                    isActive ? styles.bottomNavButtonActive : ""
+                  }`}
+                  onClick={() => navigatePillar(pillar)}
+                >
+                  <Icon size={20} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </>
+      ) : null}
+    </div>
+  );
+}
