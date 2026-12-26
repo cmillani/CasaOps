@@ -674,18 +674,42 @@ env:
 
 After implementation PRs merge to `main`, the homeowner performs one ~5-minute setup outside Git:
 1. Create a Firebase project on the **Spark Plan** (no billing card attached → \$0 maximum financial exposure).
-2. Enable **Authentication → Sign-in method → Google**, and add `<owner>.github.io` under **Settings → Authorized domains**.
+2. Enable **Authentication → Sign-in method → Google** only (keep Anonymous, Email/Password, and other providers **disabled**). Under **Settings → Authorized domains**, add your active production hostname (`<your-custom-domain>` **or** `<owner>.github.io` if using the default GitHub Pages host; remove `localhost` too if you will never sign into production from a local dev server).
 3. Create **Cloud Firestore** in Production mode in the lowest-latency region (e.g., `southamerica-east1`).
 4. Paste the repository's reviewed `firestore.rules` into **Firestore → Rules** and publish.
-5. Register a Web App in Project Settings and save the 4 client identifiers (`apiKey`, `authDomain`, `projectId`, `appId`) under **GitHub Repo → Settings → Secrets and variables → Actions → Variables** as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`.
+5. Register a Web App in Project Settings and save the 4 public client identifiers (`apiKey`, `authDomain`, `projectId`, `appId`) under **GitHub Repo → Settings → Secrets and variables → Actions → Variables** as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`.
 6. Restrict the Web API Key in Google Cloud Console:
-   - **Application restrictions (HTTP referrers):** `https://<owner>.github.io/*`, `https://<projectId>.firebaseapp.com/*` (or your configured `VITE_FIREBASE_AUTH_DOMAIN`, required because Firebase's hosted `/__/auth/handler` popup calls Identity Toolkit from `authDomain`), and `http://localhost:*`.
-   - **API restrictions (3 required APIs):** **Identity Toolkit API**, **Token Service API** (`securetoken.googleapis.com` — required for hourly auth token refresh!), and **Cloud Firestore API**.
+   - **Application restrictions (Websites / HTTP referrers) — minimal production list (2 entries):**
+     - `https://<your-custom-domain>/*` *(or `https://<owner>.github.io/*` if you do not use a custom domain; you do not need both when GitHub Pages redirects to your custom domain)*
+     - `https://<projectId>.firebaseapp.com/*` *(or your configured `VITE_FIREBASE_AUTH_DOMAIN`, required because Firebase's hosted `/__/auth/handler` popup calls Identity Toolkit from `authDomain`)*
+     - *Optional (omit for production-only hardening):* `http://localhost:*` — only add if you intentionally run local `npm run dev` against production Firebase instead of the local Emulator.
+   - **API restrictions (3 required APIs only):** **Identity Toolkit API**, **Token Service API** (`securetoken.googleapis.com` — required for hourly auth token refresh!), and **Cloud Firestore API**.
 7. Re-run `Deploy PWA to GitHub Pages`, sign in once on CasaOps, copy the shown Account ID (`uid`), and create **only** the metadata document `households/home` in Firestore Console with exact field types:
    - `name` (`string`): e.g. `"North House"`
    - `member_uids` (`array` of `string`): `["<your_uid>"]` (add a partner's UID later to share the household)
    - `created_at` (`string`): ISO timestamp, e.g. `"2026-10-01T12:00:00Z"`
    - **Do NOT create `state/current` manually** — CasaOps initializes `households/home/state/current` automatically at `revision: 1` on first upload.
+
+### 5.6 Auditable Firebase Permissions Matrix & Client-Key Threat Model
+
+Use this baseline table when auditing future specs (for example, `#14` photo attachments or `#21` multi-user collaboration). Any PR requiring a new Google Cloud API, auth provider, domain, or Firestore rule capability **must** update this matrix explicitly:
+
+| Control Surface | Required for `#15` (Baseline) | Must Remain Disabled / Omitted |
+| :--- | :--- | :--- |
+| **Billing / Plan** | Firebase **Spark Plan** (no billing card attached) | Blaze / pay-as-you-go billing card |
+| **Auth Providers** | **Google** OAuth only | Anonymous, Email/Password, Phone, unverified providers |
+| **Auth Authorized Domains** | Active production host (`<your-custom-domain>` or `<owner>.github.io`) + `<projectId>.firebaseapp.com` | Unused fallback hosts; omit `localhost` for production-only projects |
+| **API Key HTTP Referrers** | `https://<active-production-host>/*` + `https://<projectId>.firebaseapp.com/*` | Wildcard `*`, unused fallback hosts, `http://localhost:*` (unless explicitly developing against prod) |
+| **API Key Allowed APIs** | `Identity Toolkit API`, `Token Service API` (`securetoken.googleapis.com`), `Cloud Firestore API` | All other GCP/Firebase APIs (e.g., Cloud Storage, Maps, AI/Gemini, Functions) until explicitly specified |
+| **Firestore Rules (`firestore.rules`)** | Deny-by-default; `member_uids` allowlist read/list on `households/{id}`; monotonic-revision + non-downgrading + `<= 900 KB` UTF-8 write on `state/current` | Client `create`/`update`/`delete` on `households/{id}`; `list`/`delete` on `state/current`; unauthenticated access |
+
+#### Public Client-Config Threat Model
+- **Public by design:** The 4 `VITE_FIREBASE_*` values are compiled into the static JS bundle and are visible to anyone inspecting the site. They identify the Firebase project—they are **not** secrets and hold **zero** admin privileges.
+- **Actual security boundary:** Data confidentiality and integrity are enforced server-side by `firestore.rules` (Google-authenticated `request.auth.uid in member_uids`) plus Google OAuth Authorized Domains. HTTP Referrer restrictions are a browser-level anti-abuse/quota hygiene layer (spoofable outside a browser via `curl`).
+- **Residual risk surface (accepted on Spark Plan):**
+  1. An uninvited person could sign in with their own Google account and create an Auth user entry, but receives `PERMISSION_DENIED` (`Access Pending`) with zero Firestore read/write access.
+  2. A targeted script with spoofed `Referer` headers could consume daily Spark free-tier quotas, temporarily pausing Cloud Sync (`offline_pending`) until daily quota reset while local IndexedDB continues working 100% offline at **\$0 financial risk**.
+  3. The primary real-world compromise vector is the homeowner's Google account or an unlocked shared device—mitigated by Google account 2FA/passkeys and CasaOps's shared-device `Sign Out & Erase Device` flow.
 
 ---
 
