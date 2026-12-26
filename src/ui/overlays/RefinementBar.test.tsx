@@ -1,0 +1,300 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDeliverable, createEmptyGraph, createGate, createTask } from "../../domain";
+import { createMockAppContext } from "../../test/uiTestHelpers";
+import {
+  CasaOpsAppContext,
+  type CasaOpsAppContextValue,
+  type RefinementState,
+} from "../state/context";
+import { RefinementBar } from "./RefinementBar";
+
+const NOW = "2026-04-10T10:00:00Z";
+const TODAY = "2026-04-10";
+
+function buildSampleGraph() {
+  let graph = createEmptyGraph();
+  const taskRes = createTask(
+    graph,
+    { title: "Request electrical quotes", ball_in_court: "external" },
+    { now: NOW, nextId: () => "task_1" },
+  );
+  if (!taskRes.ok) throw new Error(taskRes.error.message);
+  graph = taskRes.value.graph;
+
+  const delivRes = createDeliverable(
+    graph,
+    { title: "Kitchen Lighting" },
+    { now: NOW, nextId: () => "deliv_1" },
+  );
+  if (!delivRes.ok) throw new Error(delivRes.error.message);
+  graph = delivRes.value.graph;
+
+  const gateRes = createGate(
+    graph,
+    { title: "HOA Approval" },
+    { now: NOW, nextId: () => "gate_1" },
+  );
+  if (!gateRes.ok) throw new Error(gateRes.error.message);
+  graph = gateRes.value.graph;
+
+  return graph;
+}
+
+function renderBar(overrides: Partial<CasaOpsAppContextValue> = {}) {
+  const ctx = createMockAppContext({
+    graph: buildSampleGraph(),
+    today: TODAY,
+    ...overrides,
+  });
+  const rendered = render(
+    <CasaOpsAppContext.Provider value={ctx}>
+      <RefinementBar />
+    </CasaOpsAppContext.Provider>,
+  );
+  return { ctx, ...rendered };
+}
+
+function makeRefinement(overrides: Partial<RefinementState> = {}): RefinementState {
+  return {
+    id: 1,
+    summary: "Handed off Request electrical quotes",
+    targetEntityId: "task_1",
+    targetEntityType: "task",
+    showDatePresets: true,
+    showNoteAction: true,
+    canUndo: true,
+    undoLabel: "Hand off",
+    promotions: [],
+    ...overrides,
+  };
+}
+
+describe("RefinementBar", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("renders nothing when refinement is null", () => {
+    const { container } = renderBar({ refinement: null });
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("renders summary, Undo with accessible label, Dismiss, date presets, and + Note", () => {
+    renderBar({ refinement: makeRefinement() });
+
+    const bar = screen.getByRole("status");
+    expect(bar).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("Handed off Request electrical quotes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /undo hand off/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /dismiss/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+2d" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+1w" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pick Date" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Note" })).toBeInTheDocument();
+  });
+
+  it("triggers scoped Undo and Dismiss buttons", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({ refinement: makeRefinement() });
+
+    await user.click(screen.getByRole("button", { name: /undo hand off/i }));
+    expect(ctx.undoLastAction).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(ctx.dismissRefinement).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open after [+2d], [+1w], and [Pick Date] so user can sequentially add a note", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({ refinement: makeRefinement() });
+
+    await user.click(screen.getByRole("button", { name: "+2d" }));
+    expect(ctx.updateCheckInDates).toHaveBeenCalledWith(
+      [{ id: "task_1", entityType: "task" }],
+      "2026-04-12",
+      { preserveRefinementChain: true },
+    );
+    expect(await screen.findByText(/Check-in set to Apr 12/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Note" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "+1w" }));
+    expect(ctx.updateCheckInDates).toHaveBeenCalledWith(
+      [{ id: "task_1", entityType: "task" }],
+      "2026-04-17",
+      { preserveRefinementChain: true },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Pick Date" }));
+    const dateInput = screen.getByLabelText(/pick check-in date/i);
+    fireEvent.change(dateInput, { target: { value: "2026-04-20" } });
+    await waitFor(() => {
+      expect(ctx.updateCheckInDates).toHaveBeenCalledWith(
+        [{ id: "task_1", entityType: "task" }],
+        "2026-04-20",
+        { preserveRefinementChain: true },
+      );
+    });
+    expect(screen.getByText(/Check-in set to Apr 20/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Note" })).toBeInTheDocument();
+  });
+
+  it("notifies setRefinementNoteFocused on [+ Note] focus/blur and saves a note", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({ refinement: makeRefinement() });
+
+    await user.click(screen.getByRole("button", { name: "+ Note" }));
+    const input = screen.getByLabelText(/add a note/i);
+    expect(ctx.setRefinementNoteFocused).toHaveBeenCalledWith(true);
+
+    const saveBtn = screen.getByRole("button", { name: /^save$/i });
+    expect(saveBtn).toBeDisabled();
+
+    await user.type(input, "Called electrician, awaiting callback");
+    expect(saveBtn).toBeEnabled();
+
+    await user.click(saveBtn);
+    await waitFor(() => {
+      expect(ctx.addNoteToEntity).toHaveBeenCalledWith(
+        "task_1",
+        "Called electrician, awaiting callback",
+      );
+    });
+    expect(screen.getByText(/Note added/i)).toBeInTheDocument();
+    expect(ctx.setRefinementNoteFocused).toHaveBeenLastCalledWith(false);
+  });
+
+  it("closes inline [+ Note] on Escape first without dismissing the bar, then dismisses on second Escape", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({ refinement: makeRefinement() });
+
+    await user.click(screen.getByRole("button", { name: "+ Note" }));
+    expect(screen.getByLabelText(/add a note/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText(/add a note/i)).not.toBeInTheDocument();
+    expect(ctx.dismissRefinement).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(ctx.dismissRefinement).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses auto-dismiss timer while hovered, focused, picking date, or typing note, and dismisses when idle", () => {
+    vi.useFakeTimers();
+    const { ctx } = renderBar({
+      refinement: makeRefinement(),
+      refinementAutoDismissMs: 5000,
+    });
+
+    const bar = screen.getByRole("status");
+
+    // Hover pauses timer
+    fireEvent.mouseEnter(bar);
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(ctx.dismissRefinement).not.toHaveBeenCalled();
+
+    // Mouse leave resumes timer
+    fireEvent.mouseLeave(bar);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(ctx.dismissRefinement).not.toHaveBeenCalled();
+
+    // Opening Pick Date pauses timer
+    fireEvent.click(screen.getByRole("button", { name: "Pick Date" }));
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(ctx.dismissRefinement).not.toHaveBeenCalled();
+
+    // Closing Pick Date and blurring resumes timer
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.blur(bar);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(ctx.dismissRefinement).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves open [+ Note] draft when canUndo flips false during external sync on same refinement id", async () => {
+    const user = userEvent.setup();
+    const baseCtx = createMockAppContext({
+      graph: buildSampleGraph(),
+      today: TODAY,
+      refinement: makeRefinement({ id: 7, canUndo: true }),
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={baseCtx}>
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "+ Note" }));
+    const input = screen.getByLabelText(/add a note/i);
+    await user.type(input, "Draft stays intact");
+
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={{
+          ...baseCtx,
+          refinement: makeRefinement({ id: 7, canUndo: false, undoLabel: null }),
+        }}
+      >
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByRole("button", { name: /undo/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/add a note/i)).toHaveValue("Draft stays intact");
+  });
+
+  it("dispatches all promotion action kinds accurately", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({
+      refinement: makeRefinement({
+        showDatePresets: false,
+        showNoteAction: false,
+        promotions: [
+          { label: "Mark Deliverable Done", kind: "complete_entity", entityId: "deliv_1" },
+          { label: "Unlock Gate", kind: "unlock_gate", entityId: "gate_1" },
+          { label: "+ Add Step", kind: "add_step", entityId: "task_1" },
+          { label: "+ Add Deliv Step", kind: "add_step", entityId: "deliv_1" },
+          { label: "Cancel Parent", kind: "cancel_entity", entityId: "task_1" },
+          { label: "Inspect", kind: "inspect_entity", entityId: "gate_1" },
+          { label: "Restore Previous Data", kind: "restore_pre_import" },
+        ],
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Mark Deliverable Done" }));
+    expect(ctx.completeOrUnlock).toHaveBeenCalledWith("deliv_1");
+
+    await user.click(screen.getByRole("button", { name: "Unlock Gate" }));
+    expect(ctx.completeOrUnlock).toHaveBeenCalledWith("gate_1");
+
+    await user.click(screen.getByRole("button", { name: "+ Add Step" }));
+    expect(ctx.openCapture).toHaveBeenCalledWith({
+      initialEntityType: "task",
+      parentTaskId: "task_1",
+    });
+
+    await user.click(screen.getByRole("button", { name: "+ Add Deliv Step" }));
+    expect(ctx.openCapture).toHaveBeenCalledWith({
+      initialEntityType: "task",
+      fulfillsDeliverableId: "deliv_1",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Cancel Parent" }));
+    expect(ctx.requestCancelEntity).toHaveBeenCalledWith("task_1");
+
+    await user.click(screen.getByRole("button", { name: "Inspect" }));
+    expect(ctx.inspectEntity).toHaveBeenCalledWith("gate_1");
+
+    await user.click(screen.getByRole("button", { name: "Restore Previous Data" }));
+    expect(ctx.requestRestorePreImportBackup).toHaveBeenCalledTimes(1);
+  });
+});

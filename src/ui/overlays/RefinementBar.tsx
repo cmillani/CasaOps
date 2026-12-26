@@ -1,0 +1,430 @@
+import { Calendar, Plus, Undo2, X } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getEntityTitle } from "../../domain";
+import { addIsoDays, formatShortDate } from "../format/dates";
+import { type RefinementPromotionAction, useCasaOpsApp } from "../state/context";
+import styles from "./RefinementBar.module.css";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function RefinementBar(): React.JSX.Element | null {
+  const {
+    refinement,
+    refinementAutoDismissMs,
+    dismissRefinement,
+    setRefinementNoteFocused,
+    today,
+    graph,
+    updateCheckInDates,
+    addNoteToEntity,
+    undoLastAction,
+    completeOrUnlock,
+    openCapture,
+    requestCancelEntity,
+    inspectEntity,
+    requestRestorePreImportBackup,
+  } = useCasaOpsApp();
+
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocusWithin, setIsFocusWithin] = useState(false);
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [pickedDate, setPickedDate] = useState("");
+  const [isNoteOpen, setIsNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [statusOverride, setStatusOverride] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [timerRevision, setTimerRevision] = useState(0);
+
+  const noteInputRef = useRef<HTMLInputElement | null>(null);
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const lastRefinementIdRef = useRef<number | null>(null);
+
+  const refinementId = refinement?.id ?? null;
+
+  // Reset local interaction state only when refinement session id changes or clears.
+  // Preserves open note drafts if only canUndo flips on the same refinement id (external sync).
+  useEffect(() => {
+    if (lastRefinementIdRef.current !== refinementId) {
+      lastRefinementIdRef.current = refinementId;
+      setIsDatePickerOpen(false);
+      setPickedDate("");
+      setIsNoteOpen(false);
+      setNoteDraft("");
+      setStatusOverride(null);
+      setIsBusy(false);
+      setIsHovered(false);
+      setIsFocusWithin(false);
+      setRefinementNoteFocused(false);
+      setTimerRevision((prev) => prev + 1);
+    }
+  }, [refinementId, setRefinementNoteFocused]);
+
+  // Ensure keyboard protection flag is always cleared on unmount.
+  useEffect(() => {
+    return () => {
+      setRefinementNoteFocused(false);
+    };
+  }, [setRefinementNoteFocused]);
+
+  // Focus inline note input when opened.
+  useEffect(() => {
+    if (isNoteOpen) {
+      noteInputRef.current?.focus();
+    }
+  }, [isNoteOpen]);
+
+  // Focus date input when opened.
+  useEffect(() => {
+    if (isDatePickerOpen) {
+      dateInputRef.current?.focus();
+    }
+  }, [isDatePickerOpen]);
+
+  const closeNoteInput = useCallback(() => {
+    setIsNoteOpen(false);
+    setNoteDraft("");
+    setRefinementNoteFocused(false);
+    setTimerRevision((prev) => prev + 1);
+  }, [setRefinementNoteFocused]);
+
+  // Escape closes inline note first, then date picker, then dismisses the bar.
+  useEffect(() => {
+    if (refinement === null) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      if (isNoteOpen) {
+        closeNoteInput();
+        return;
+      }
+      if (isDatePickerOpen) {
+        setIsDatePickerOpen(false);
+        setTimerRevision((prev) => prev + 1);
+        return;
+      }
+      dismissRefinement();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [refinement, isNoteOpen, isDatePickerOpen, closeNoteInput, dismissRefinement]);
+
+  // Non-racing auto-dismiss idle timer.
+  const isPaused = isHovered || isFocusWithin || isDatePickerOpen || isNoteOpen || isBusy;
+  useEffect(() => {
+    if (refinement === null || refinementAutoDismissMs <= 0 || isPaused) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      dismissRefinement();
+    }, refinementAutoDismissMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [refinement, refinementAutoDismissMs, isPaused, dismissRefinement, timerRevision]);
+
+  if (refinement === null) {
+    return null;
+  }
+
+  const targetEntityId = refinement.targetEntityId;
+  const targetEntityType = refinement.targetEntityType;
+  const canSetDate =
+    refinement.showDatePresets &&
+    targetEntityId !== null &&
+    (targetEntityType === "task" || targetEntityType === "gate");
+  const canAddNote = refinement.showNoteAction && targetEntityId !== null;
+  const targetTitle = targetEntityId !== null ? getEntityTitle(graph, targetEntityId) : null;
+
+  const applyCheckInDate = async (isoDate: string) => {
+    if (!canSetDate || targetEntityId === null) {
+      return;
+    }
+    if (targetEntityType !== "task" && targetEntityType !== "gate") {
+      return;
+    }
+    setIsBusy(true);
+    try {
+      const ok = await updateCheckInDates(
+        [{ id: targetEntityId, entityType: targetEntityType }],
+        isoDate,
+        { preserveRefinementChain: true },
+      );
+      if (ok) {
+        const formatted = formatShortDate(isoDate, today);
+        setStatusOverride(
+          targetTitle !== null
+            ? `Check-in set to ${formatted} · ${targetTitle}`
+            : `Check-in set to ${formatted}`,
+        );
+        setIsDatePickerOpen(false);
+        setTimerRevision((prev) => prev + 1);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSaveNote = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = noteDraft.trim();
+    if (trimmed === "" || targetEntityId === null) {
+      return;
+    }
+    setIsBusy(true);
+    try {
+      const ok = await addNoteToEntity(targetEntityId, trimmed);
+      if (ok) {
+        setStatusOverride(targetTitle !== null ? `Note added · ${targetTitle}` : "Note added");
+        setIsNoteOpen(false);
+        setNoteDraft("");
+        setRefinementNoteFocused(false);
+        setTimerRevision((prev) => prev + 1);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handlePromotion = async (promo: RefinementPromotionAction) => {
+    setIsBusy(true);
+    try {
+      switch (promo.kind) {
+        case "complete_entity":
+        case "unlock_gate":
+          if (promo.entityId !== undefined) {
+            await completeOrUnlock(promo.entityId);
+          }
+          break;
+        case "add_step":
+          if (promo.entityId !== undefined) {
+            if (Object.hasOwn(graph.deliverables, promo.entityId)) {
+              openCapture({
+                initialEntityType: "task",
+                fulfillsDeliverableId: promo.entityId,
+              });
+            } else {
+              openCapture({
+                initialEntityType: "task",
+                parentTaskId: promo.entityId,
+              });
+            }
+          }
+          break;
+        case "cancel_entity":
+          if (promo.entityId !== undefined) {
+            await requestCancelEntity(promo.entityId);
+          }
+          break;
+        case "inspect_entity":
+          if (promo.entityId !== undefined) {
+            inspectEntity(promo.entityId);
+          }
+          break;
+        case "restore_pre_import":
+          await requestRestorePreImportBackup();
+          break;
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleUndo = async () => {
+    setIsBusy(true);
+    try {
+      await undoLastAction();
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const hasSecondaryRow =
+    canSetDate || canAddNote || refinement.promotions.length > 0 || isDatePickerOpen || isNoteOpen;
+  const undoAriaLabel =
+    refinement.undoLabel !== null && refinement.undoLabel.trim() !== ""
+      ? `Undo ${refinement.undoLabel}`
+      : "Undo";
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`${styles.container} ${isNoteOpen ? styles.containerNoteActive : ""}`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setIsFocusWithin(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setIsFocusWithin(false);
+        }
+      }}
+    >
+      <div className={styles.rowPrimary}>
+        <p className={styles.summary}>{statusOverride ?? refinement.summary}</p>
+        <div className={styles.primaryActions}>
+          {refinement.canUndo && (
+            <button
+              type="button"
+              className={styles.undoButton}
+              aria-label={undoAriaLabel}
+              title={undoAriaLabel}
+              disabled={isBusy}
+              onClick={() => {
+                void handleUndo();
+              }}
+            >
+              <Undo2 size={16} aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={styles.dismissButton}
+            aria-label="Dismiss"
+            onClick={dismissRefinement}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {hasSecondaryRow && (
+        <div className={styles.rowSecondary}>
+          {isNoteOpen ? (
+            <form
+              className={styles.inlineForm}
+              onSubmit={(event) => {
+                void handleSaveNote(event);
+              }}
+            >
+              <input
+                ref={noteInputRef}
+                type="text"
+                className={styles.inlineInput}
+                aria-label="Add a note"
+                placeholder="Add a quick note…"
+                value={noteDraft}
+                onChange={(event) => setNoteDraft(event.target.value)}
+                onFocus={() => setRefinementNoteFocused(true)}
+                onBlur={() => setRefinementNoteFocused(false)}
+              />
+              <button
+                type="submit"
+                className={styles.promotionButton}
+                disabled={isBusy || noteDraft.trim() === ""}
+              >
+                Save
+              </button>
+              <button type="button" className={styles.actionButton} onClick={closeNoteInput}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <>
+              {canSetDate && (
+                <>
+                  <button
+                    type="button"
+                    className={styles.actionButton}
+                    disabled={isBusy}
+                    onClick={() => {
+                      void applyCheckInDate(addIsoDays(today, 2));
+                    }}
+                  >
+                    +2d
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.actionButton}
+                    disabled={isBusy}
+                    onClick={() => {
+                      void applyCheckInDate(addIsoDays(today, 7));
+                    }}
+                  >
+                    +1w
+                  </button>
+                  {isDatePickerOpen ? (
+                    <>
+                      <input
+                        ref={dateInputRef}
+                        type="date"
+                        className={styles.dateInput}
+                        aria-label="Pick check-in date"
+                        value={pickedDate}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          setPickedDate(next);
+                          if (ISO_DATE_RE.test(next)) {
+                            void applyCheckInDate(next);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={styles.actionButton}
+                        onClick={() => {
+                          setIsDatePickerOpen(false);
+                          setTimerRevision((prev) => prev + 1);
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.actionButton}
+                      disabled={isBusy}
+                      onClick={() => {
+                        setIsDatePickerOpen(true);
+                      }}
+                    >
+                      <Calendar size={15} aria-hidden="true" />
+                      <span>Pick Date</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {canAddNote && (
+                <button
+                  type="button"
+                  className={styles.actionButton}
+                  disabled={isBusy}
+                  onClick={() => {
+                    setIsDatePickerOpen(false);
+                    setIsNoteOpen(true);
+                  }}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>+ Note</span>
+                </button>
+              )}
+
+              {refinement.promotions.map((promo, index) => (
+                <button
+                  key={`${promo.kind}-${promo.entityId ?? "global"}-${index}`}
+                  type="button"
+                  className={styles.promotionButton}
+                  disabled={isBusy}
+                  onClick={() => {
+                    void handlePromotion(promo);
+                  }}
+                >
+                  {promo.label}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
