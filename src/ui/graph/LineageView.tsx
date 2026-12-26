@@ -12,6 +12,7 @@ import {
   type IsoDate,
   type Priority,
 } from "../../domain";
+import { expandSpaceIds, matchesBundleSet, matchesSpaceSet } from "./filters";
 import { computeFocusHighlight } from "./focus";
 import styles from "./LineageView.module.css";
 import { projectGraphCanvas } from "./projection";
@@ -235,19 +236,15 @@ function formatEntityTypeLabel(node: GraphNodeViewModel): string {
   return node.executionType !== null ? `Task · ${node.executionLabel}` : "Task";
 }
 
-function expandDescendantSpaceIds(spaceId: EntityId, graph: CasaOpsGraph): ReadonlySet<EntityId> {
-  const result = new Set<EntityId>([spaceId]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const space of Object.values(graph.spaces)) {
-      if (space.parent_id !== null && result.has(space.parent_id) && !result.has(space.id)) {
-        result.add(space.id);
-        added = true;
-      }
-    }
+function getScrollBehavior(): ScrollBehavior {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return "auto";
   }
-  return result;
+  return "smooth";
 }
 
 function collectConnectedBlockableIds(graph: CasaOpsGraph): ReadonlySet<EntityId> {
@@ -442,14 +439,17 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
         ? landingResolution.group.id
         : null;
 
-  // Smoothly scroll Focused Card into view when re-centering on a new node
+  // Scroll Focused Card into view when re-centering on a new node
   useEffect(() => {
     if (
       effectiveFocusId !== null &&
       prevEffectiveFocusRef.current !== null &&
       prevEffectiveFocusRef.current !== effectiveFocusId
     ) {
-      centerCardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      centerCardRef.current?.scrollIntoView?.({
+        behavior: getScrollBehavior(),
+        block: "nearest",
+      });
     }
     prevEffectiveFocusRef.current = effectiveFocusId;
   }, [effectiveFocusId]);
@@ -545,73 +545,29 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
     };
   }, [landingResolution, graph, derived, filters, today, pinnedCompletedId, allNodesById]);
 
-  // Space & Bundle membership helper for Focus… bottom sheet filtering
+  // Space & Bundle membership helper for Focus… bottom sheet filtering (canonical parity with Map)
   const nodeMatchesSheetFilters = useMemo(() => {
-    const expandedSpaces =
-      sheetSpaceId !== "" ? expandDescendantSpaceIds(sheetSpaceId, graph) : null;
+    const expandedSpaces = sheetSpaceId !== "" ? expandSpaceIds([sheetSpaceId], graph) : null;
+    const bundleSet = sheetBundleId !== "" ? new Set<EntityId>([sheetBundleId]) : null;
+    const spaceMemo = new Map<EntityId, boolean>();
+    const bundleMemo = new Map<EntityId, boolean>();
 
     return (node: GraphNodeViewModel): boolean => {
-      if (expandedSpaces !== null) {
-        let matchesSpace = node.spaceIds.some((id) => expandedSpaces.has(id));
-        if (!matchesSpace && node.entityType === "gate") {
-          for (const edge of graph.edges.advances) {
-            if (edge.gate_id === node.id) {
-              const advNode = allNodesById.get(edge.task_id);
-              if (advNode?.spaceIds.some((id) => expandedSpaces.has(id))) {
-                matchesSpace = true;
-                break;
-              }
-            }
-          }
-          if (!matchesSpace) {
-            for (const edge of graph.edges.depends_on) {
-              if (edge.to_id === node.id) {
-                const depNode = allNodesById.get(edge.from_id);
-                if (depNode?.spaceIds.some((id) => expandedSpaces.has(id))) {
-                  matchesSpace = true;
-                  break;
-                }
-              }
-            }
-          }
-        }
-        if (!matchesSpace) {
-          return false;
-        }
+      if (
+        expandedSpaces !== null &&
+        !matchesSpaceSet(node.id, expandedSpaces, graph, new Set(), spaceMemo)
+      ) {
+        return false;
       }
-
-      if (sheetBundleId !== "") {
-        let matchesBundle = node.bundleIds.includes(sheetBundleId);
-        if (!matchesBundle && node.entityType === "gate") {
-          for (const edge of graph.edges.advances) {
-            if (edge.gate_id === node.id) {
-              const advNode = allNodesById.get(edge.task_id);
-              if (advNode?.bundleIds.includes(sheetBundleId)) {
-                matchesBundle = true;
-                break;
-              }
-            }
-          }
-          if (!matchesBundle) {
-            for (const edge of graph.edges.depends_on) {
-              if (edge.to_id === node.id) {
-                const depNode = allNodesById.get(edge.from_id);
-                if (depNode?.bundleIds.includes(sheetBundleId)) {
-                  matchesBundle = true;
-                  break;
-                }
-              }
-            }
-          }
-        }
-        if (!matchesBundle) {
-          return false;
-        }
+      if (
+        bundleSet !== null &&
+        !matchesBundleSet(node.id, bundleSet, graph, new Set(), bundleMemo)
+      ) {
+        return false;
       }
-
       return true;
     };
-  }, [sheetSpaceId, sheetBundleId, graph, allNodesById]);
+  }, [sheetSpaceId, sheetBundleId, graph]);
 
   const sortedSpaces = useMemo(
     () =>
@@ -1039,7 +995,10 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
     } = singleNodeData;
 
     const handleScrollToSubGates = (): void => {
-      subGatesSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      subGatesSectionRef.current?.scrollIntoView?.({
+        behavior: getScrollBehavior(),
+        block: "start",
+      });
     };
 
     // Case 1: 0 operational blockers, 0 future unlock_date, 0 locked sub-gates
@@ -1204,20 +1163,35 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
 
             {inheritedCauses.length > 0 ? (
               <div className={styles.nodeRowList}>
-                {inheritedCauses.map((cause) => (
-                  <button
-                    key={`inherited-${cause.id}`}
-                    type="button"
-                    className={styles.nodeRowBtn}
-                    onClick={() => onPushFocus(cause.id)}
-                  >
-                    <span className={styles.nodeRowTitle}>
-                      {cause.kind === "deliverable"
-                        ? `Blocked via Deliverable: ${cause.title}`
-                        : `Blocked via Parent Task: ${cause.title}`}
-                    </span>
-                  </button>
-                ))}
+                {inheritedCauses.map((cause) => {
+                  const causeNode = allNodesById.get(cause.id);
+                  return (
+                    <button
+                      key={`inherited-${cause.id}`}
+                      type="button"
+                      className={styles.nodeRowBtn}
+                      onClick={() => onPushFocus(cause.id)}
+                    >
+                      <span className={styles.nodeRowHeader}>
+                        <span className={styles.nodeRowTitle}>
+                          {cause.kind === "deliverable"
+                            ? `Blocked via Deliverable: ${cause.title}`
+                            : `Blocked via Parent Task: ${cause.title}`}
+                        </span>
+                        {causeNode !== undefined ? (
+                          <span
+                            className={statusPillClassName(
+                              causeNode.visualState,
+                              causeNode.isOverdue,
+                            )}
+                          >
+                            {causeNode.statusLabel}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             ) : null}
 
@@ -2131,25 +2105,28 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
                   <p className={styles.emptyNotice}>No matching bottlenecks</p>
                 ) : (
                   <div className={styles.nodeRowList}>
-                    {filteredBottlenecks.map((item) => (
-                      <button
-                        key={`bn-${item.id}`}
-                        type="button"
-                        className={styles.nodeRowBtn}
-                        onClick={() => handleSelectFromSheet(item.id)}
-                      >
-                        <span className={styles.nodeRowHeader}>
-                          <span className={styles.nodeRowTitle}>{item.title}</span>
-                          <span className={statusPillClassName(item.visualState)}>
-                            {item.statusLabel}
+                    {filteredBottlenecks.map((item) => {
+                      const isOverdue = allNodesById.get(item.id)?.isOverdue ?? false;
+                      return (
+                        <button
+                          key={`bn-${item.id}`}
+                          type="button"
+                          className={styles.nodeRowBtn}
+                          onClick={() => handleSelectFromSheet(item.id)}
+                        >
+                          <span className={styles.nodeRowHeader}>
+                            <span className={styles.nodeRowTitle}>{item.title}</span>
+                            <span className={statusPillClassName(item.visualState, isOverdue)}>
+                              {item.statusLabel}
+                            </span>
                           </span>
-                        </span>
-                        <span className={styles.nodeRowMeta}>
-                          <span>{item.effectivePriority}</span>
-                          {renderImpactBadge(item.impactBadgeKind, item.totalBlastRadius)}
-                        </span>
-                      </button>
-                    ))}
+                          <span className={styles.nodeRowMeta}>
+                            <span>{item.effectivePriority}</span>
+                            {renderImpactBadge(item.impactBadgeKind, item.totalBlastRadius)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 

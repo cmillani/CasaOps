@@ -13,8 +13,10 @@ import {
   type Space,
   type Task,
 } from "../../domain";
+import tokensCss from "../styles/tokens.css?raw";
 import { getTopBottlenecks } from "./focus";
 import { LineageView, type LineageViewProps } from "./LineageView";
+import lineageViewCss from "./LineageView.module.css?raw";
 import lineageViewSource from "./LineageView.tsx?raw";
 import type { GraphFilterState } from "./types";
 
@@ -1031,12 +1033,178 @@ describe("LineageView — Edge Cases & Interactions", () => {
     renderLineage(allResolvedGraph, { focusId: null, bottlenecksAll: [], bottlenecksMine: [] });
     expect(screen.getByText(/No active chains visible/i)).toBeInTheDocument();
   });
+
+  it("matches multi-hop Gate->Gate chains under Space and Bundle filters, shows overdue bottleneck pill, inherited cause status pill, and honors prefers-reduced-motion", () => {
+    const base = createEmptyGraph();
+    const graph: CasaOpsGraph = {
+      ...base,
+      spaces: {
+        space_bath: makeSpace("space_bath", "Primary Bathroom"),
+      },
+      bundles: {
+        bundle_glazing: makeBundle("bundle_glazing", "Glazing Package"),
+      },
+      contacts: {
+        contact_inspector: makeContact("contact_inspector", "Jordan Lee", "Inspector"),
+      },
+      gates: {
+        gate_upstream: makeGate("gate_upstream", "Utility Permit Clearance", {
+          ball_in_court: "external",
+          follow_up_date: "2026-10-01", // overdue relative to TODAY (2026-10-03)
+        }),
+        gate_downstream: makeGate("gate_downstream", "Building Inspection Approval"),
+      },
+      deliverables: {
+        deliv_shower: makeDeliverable("deliv_shower", "Shower Enclosure"),
+      },
+      tasks: {
+        task_install: makeTask("task_install", "Install Shower Glass"),
+      },
+      edges: {
+        ...base.edges,
+        depends_on: [
+          { from_id: "gate_downstream", to_id: "gate_upstream" },
+          { from_id: "deliv_shower", to_id: "gate_downstream" },
+        ],
+        fulfills: [{ task_id: "task_install", deliverable_id: "deliv_shower" }],
+        in_space: [{ entity_id: "deliv_shower", space_id: "space_bath" }],
+        in_bundle: [{ entity_id: "deliv_shower", bundle_id: "bundle_glazing" }],
+        has_contact: [
+          { entity_id: "gate_upstream", contact_id: "contact_inspector", role: "selected" },
+        ],
+      },
+    };
+
+    const originalMatchMedia = window.matchMedia;
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const derived = mustDerive(graph, TODAY);
+      const bottlenecksAll = getTopBottlenecks(graph, derived, TODAY, {
+        limit: 5,
+        needsMyActionOnly: false,
+      });
+
+      const { rerender } = render(
+        <LineageView
+          graph={graph}
+          derived={derived}
+          today={TODAY}
+          focusId="task_install"
+          graphFocusStack={["task_install"]}
+          filters={createDefaultFilters()}
+          bottlenecksAll={bottlenecksAll}
+          bottlenecksMine={bottlenecksAll}
+          pinnedCompletedId={null}
+          onPushFocus={vi.fn()}
+          onPopFocus={vi.fn()}
+          onSelectFocus={vi.fn()}
+          onUpdateFilters={vi.fn()}
+          onInspectEntity={vi.fn()}
+          onSwitchToMap={vi.fn()}
+          onUndoPinned={vi.fn()}
+          onShowResolved={vi.fn()}
+          onOpenCapture={vi.fn()}
+          onBackToFocus={vi.fn()}
+        />,
+      );
+
+      // 1. Inherited cause row renders parent Deliverable's semantic status pill ("Blocked")
+      const band1 = screen.getByRole("region", { name: /blocked by/i });
+      fireEvent.click(within(band1).getByRole("button", { name: /Blocked by 1/i }));
+      const inheritedBtn = within(band1).getByRole("button", {
+        name: /Blocked via Deliverable: Shower Enclosure/i,
+      });
+      expect(within(inheritedBtn).getByText("Blocked")).toBeInTheDocument();
+
+      // 2. Focus… sheet multi-hop Gate->Gate matches combined Space + Bundle filter AND applies overdue class
+      fireEvent.click(screen.getByRole("button", { name: /focus/i }));
+      const dialog = screen.getByRole("dialog", { name: /focus/i });
+      fireEvent.change(within(dialog).getByLabelText(/Filter by Space/i), {
+        target: { value: "space_bath" },
+      });
+      fireEvent.change(within(dialog).getByLabelText(/Filter by Bundle/i), {
+        target: { value: "bundle_glazing" },
+      });
+
+      const overdueBtn = within(dialog).getByRole("button", {
+        name: /Utility Permit Clearance.*Overdue 2d/i,
+      });
+      const overduePill = within(overdueBtn).getByText("Overdue 2d");
+      expect(overduePill.className).toMatch(/state_waiting_overdue/);
+
+      fireEvent.click(within(dialog).getByRole("tab", { name: /^Gates$/i }));
+      expect(within(dialog).getByText("Utility Permit Clearance")).toBeInTheDocument();
+      expect(within(dialog).getByText("Building Inspection Approval")).toBeInTheDocument();
+
+      // 3. Re-centering respects prefers-reduced-motion: reduce (behavior: "auto")
+      rerender(
+        <LineageView
+          graph={graph}
+          derived={derived}
+          today={TODAY}
+          focusId="gate_upstream"
+          graphFocusStack={["task_install", "gate_upstream"]}
+          filters={createDefaultFilters()}
+          bottlenecksAll={bottlenecksAll}
+          bottlenecksMine={bottlenecksAll}
+          pinnedCompletedId={null}
+          onPushFocus={vi.fn()}
+          onPopFocus={vi.fn()}
+          onSelectFocus={vi.fn()}
+          onUpdateFilters={vi.fn()}
+          onInspectEntity={vi.fn()}
+          onSwitchToMap={vi.fn()}
+          onUndoPinned={vi.fn()}
+          onShowResolved={vi.fn()}
+          onOpenCapture={vi.fn()}
+          onBackToFocus={vi.fn()}
+        />,
+      );
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "nearest" });
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });
 
-describe("LineageView — Code-Split Purity", () => {
+describe("LineageView — Code-Split Purity & Canonical CSS Tokens", () => {
   it("keeps LineageView cleanly decoupled from React Flow and Dagre modules", () => {
     expect(lineageViewSource).not.toMatch(/@xyflow\/react/);
     expect(lineageViewSource).not.toMatch(/@dagrejs\/dagre/);
     expect(lineageViewSource).not.toMatch(/from\s+["']\.\/layout["']/);
+  });
+
+  it("uses only canonical CSS custom properties defined in tokens.css with no hardcoded white text", () => {
+    const definedTokens = new Set(
+      Array.from(tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (match) => match[1]),
+    );
+    const usedTokens = Array.from(
+      lineageViewCss.matchAll(/var\(\s*(--[a-z0-9-]+)/gi),
+      (match) => match[1],
+    );
+    const undefinedTokens = usedTokens.filter((token) => !definedTokens.has(token));
+
+    expect(undefinedTokens).toEqual([]);
+    expect(lineageViewCss).not.toMatch(/#fff(?:fff)?\b/i);
   });
 });
