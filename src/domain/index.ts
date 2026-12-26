@@ -142,6 +142,31 @@ export {
   type SnapshotMigrationStep,
   type SnapshotMigrationStepError,
 } from "./snapshotMigration";
+export {
+  CLOUD_SYNC_WARN_BYTES,
+  type CloudSyncSizeResult,
+  type CloudSyncSizeStatus,
+  classifyCloudSyncPayloadSize,
+  computeGraphDiffSummary,
+  DEFAULT_SYNC_ACTOR_LABEL,
+  type DiffEntityKind,
+  type DiffHighlightBucket,
+  type DiffItemHighlight,
+  evaluateSyncAction,
+  type GraphDiffSummary,
+  type LocalSyncSnapshotInfo,
+  MAX_CLOUD_SYNC_BYTES,
+  MAX_SYNC_ACTOR_LABEL_LENGTH,
+  type RemoteSyncSnapshotInfo,
+  type SyncDecision,
+  type SyncError,
+  type SyncErrorCode,
+  type SyncStatus,
+  type SyncWatermark,
+  sanitizeSyncActorLabel,
+  shouldSuppressLocalBackupNudge,
+  validateSyncWatermark,
+} from "./syncState";
 export { validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
 export type * from "./types";
 export {
