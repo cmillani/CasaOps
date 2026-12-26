@@ -1,8 +1,13 @@
 import {
   AlertTriangle,
+  Cloud,
+  CloudCheck,
+  CloudOff,
   Download,
   HardDrive,
   History,
+  LogOut,
+  RefreshCw,
   Sparkles,
   Trash2,
   Upload,
@@ -10,9 +15,11 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useId, useRef, useState } from "react";
+import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./DataBackupMenu.module.css";
 
 function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
@@ -35,6 +42,160 @@ function formatDateShort(isoTimestamp: string): string {
   return isoTimestamp.slice(0, 10);
 }
 
+function formatShortTimestamp(isoTimestamp: string | null): string | null {
+  if (isoTimestamp === null || isoTimestamp.length < 16) {
+    return null;
+  }
+  return isoTimestamp.slice(0, 16).replace("T", " ");
+}
+
+type TriggerTone = "default" | "unsaved" | "volatile" | "danger" | "warning" | "info" | "ready";
+type TriggerIconKind = "alert" | "hard_drive" | "cloud" | "cloud_off" | "cloud_check";
+type MobileDotKind = "none" | "nudge" | "danger" | "warning";
+
+interface HeaderTriggerDisplay {
+  readonly desktopLabel: string;
+  readonly ariaLabel: string;
+  readonly tone: TriggerTone;
+  readonly icon: TriggerIconKind;
+  readonly mobileDot: MobileDotKind;
+}
+
+function resolveHeaderTrigger(params: {
+  readonly isUnsaved: boolean;
+  readonly isVolatile: boolean;
+  readonly isEmpty: boolean;
+  readonly changeCount: number;
+  readonly showLocalNudgeDot: boolean;
+  readonly syncStatus: SyncStatus;
+}): HeaderTriggerDisplay {
+  const { isUnsaved, isVolatile, isEmpty, changeCount, showLocalNudgeDot, syncStatus } = params;
+
+  // Priority 1: Local storage full / unsaved in memory
+  if (isUnsaved) {
+    return {
+      desktopLabel: "Unsaved",
+      ariaLabel: "Unsaved — browser storage is full, backup needed",
+      tone: "unsaved",
+      icon: "alert",
+      mobileDot: "none",
+    };
+  }
+
+  // Priority 2: Volatile browser session
+  if (isVolatile) {
+    return {
+      desktopLabel: isEmpty ? "Temporary" : "Temporary · Backup",
+      ariaLabel: isEmpty
+        ? "Temporary browser session"
+        : "Temporary browser session — export backup",
+      tone: "volatile",
+      icon: "alert",
+      mobileDot: "none",
+    };
+  }
+
+  // Priorities 3-8 when Cloud Sync is configured and active/signed-in
+  if (syncStatus === "conflict") {
+    return {
+      desktopLabel: "Sync · Review",
+      ariaLabel: "Cloud sync — two versions need review",
+      tone: "danger",
+      icon: "cloud",
+      mobileDot: "danger",
+    };
+  }
+
+  if (syncStatus === "error") {
+    return {
+      desktopLabel: "Sync · Paused",
+      ariaLabel: "Cloud sync paused — tap for details",
+      tone: "danger",
+      icon: "cloud",
+      mobileDot: "danger",
+    };
+  }
+
+  if (
+    syncStatus === "access_pending" ||
+    syncStatus === "household_select" ||
+    syncStatus === "initial_link"
+  ) {
+    return {
+      desktopLabel: "Sync · Connect",
+      ariaLabel: "Cloud sync — finish connecting",
+      tone: "warning",
+      icon: "cloud",
+      mobileDot: "warning",
+    };
+  }
+
+  if (syncStatus === "offline_pending") {
+    return {
+      desktopLabel: "Saved Offline",
+      ariaLabel: "Saved offline — will sync when online",
+      tone: "warning",
+      icon: "cloud_off",
+      mobileDot: "warning",
+    };
+  }
+
+  if (syncStatus === "syncing" || syncStatus === "connecting") {
+    return {
+      desktopLabel: "Syncing…",
+      ariaLabel: "Syncing household",
+      tone: "info",
+      icon: "cloud",
+      mobileDot: "none",
+    };
+  }
+
+  if (syncStatus === "synced") {
+    return {
+      desktopLabel: "Synced",
+      ariaLabel: "Cloud sync up to date",
+      tone: "ready",
+      icon: "cloud_check",
+      mobileDot: "none",
+    };
+  }
+
+  // Priority 9 (local_only) & Phase 1 (unconfigured)
+  if (changeCount === 0) {
+    return {
+      desktopLabel: "Backup · Up to date",
+      ariaLabel: "Backup — Up to date",
+      tone: "default",
+      icon: "hard_drive",
+      mobileDot: showLocalNudgeDot ? "nudge" : "none",
+    };
+  }
+
+  const noun = changeCount === 1 ? "change" : "changes";
+  return {
+    desktopLabel: `Backup · ${changeCount} ${noun}`,
+    ariaLabel: `Backup — ${changeCount} ${noun} since last backup`,
+    tone: "default",
+    icon: "hard_drive",
+    mobileDot: showLocalNudgeDot ? "nudge" : "none",
+  };
+}
+
+function renderTriggerIcon(kind: TriggerIconKind, size: number): React.JSX.Element {
+  switch (kind) {
+    case "alert":
+      return <AlertTriangle size={size} aria-hidden="true" />;
+    case "cloud":
+      return <Cloud size={size} aria-hidden="true" />;
+    case "cloud_off":
+      return <CloudOff size={size} aria-hidden="true" />;
+    case "cloud_check":
+      return <CloudCheck size={size} aria-hidden="true" />;
+    case "hard_drive":
+      return <HardDrive size={size} aria-hidden="true" />;
+  }
+}
+
 export function DataBackupMenu(): React.JSX.Element {
   const {
     meta,
@@ -54,6 +215,9 @@ export function DataBackupMenu(): React.JSX.Element {
     requestClearLocalData,
   } = useCasaOpsApp();
 
+  const { sync, openSyncModal, signInSync, syncNow, reopenSyncConflict, reloadAppForSync } =
+    useCasaOpsSync();
+
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -67,30 +231,22 @@ export function DataBackupMenu(): React.JSX.Element {
     returnFocusOnEscapeRef: triggerRef,
   });
 
+  const isSyncConfigured = sync.status !== "unconfigured";
+  const suppressLocalNudge = shouldSuppressLocalBackupNudge(sync.status);
+
   const isUnsaved = unsavedState !== null;
   const isVolatile = persistenceMode === "volatile";
   const changeCount = meta.unexported_change_count;
-  const showNudgeDot = !isUnsaved && !isVolatile && freshness.should_nudge;
+  const showLocalNudge = !isUnsaved && !isVolatile && freshness.should_nudge && !suppressLocalNudge;
 
-  let desktopLabel: string;
-  let triggerAriaLabel: string;
-
-  if (isUnsaved) {
-    desktopLabel = "Unsaved";
-    triggerAriaLabel = "Unsaved — browser storage is full, backup needed";
-  } else if (isVolatile) {
-    desktopLabel = isEmpty ? "Temporary" : "Temporary · Backup";
-    triggerAriaLabel = isEmpty
-      ? "Temporary browser session"
-      : "Temporary browser session — export backup";
-  } else if (changeCount === 0) {
-    desktopLabel = "Backup · Up to date";
-    triggerAriaLabel = "Backup — Up to date";
-  } else {
-    const noun = changeCount === 1 ? "change" : "changes";
-    desktopLabel = `Backup · ${changeCount} ${noun}`;
-    triggerAriaLabel = `Backup — ${changeCount} ${noun} since last backup`;
-  }
+  const trigger = resolveHeaderTrigger({
+    isUnsaved,
+    isVolatile,
+    isEmpty,
+    changeCount,
+    showLocalNudgeDot: showLocalNudge,
+    syncStatus: sync.status,
+  });
 
   let freshnessLine: string;
   if (changeCount === 0) {
@@ -104,13 +260,319 @@ export function DataBackupMenu(): React.JSX.Element {
     }
   }
 
-  const triggerClassName = isUnsaved
-    ? `${isDesktop ? styles.triggerDesktop : styles.triggerMobile} ${styles.triggerUnsaved}`
-    : isVolatile
-      ? `${isDesktop ? styles.triggerDesktop : styles.triggerMobile} ${styles.triggerVolatile}`
-      : isDesktop
-        ? styles.triggerDesktop
-        : styles.triggerMobile;
+  const baseTriggerClass = isDesktop ? styles.triggerDesktop : styles.triggerMobile;
+  const toneClassMap: Record<TriggerTone, string> = {
+    default: "",
+    unsaved: ` ${styles.triggerUnsaved}`,
+    volatile: ` ${styles.triggerVolatile}`,
+    danger: ` ${styles.triggerSyncDanger}`,
+    warning: ` ${styles.triggerSyncWarning}`,
+    info: ` ${styles.triggerSyncInfo}`,
+    ready: ` ${styles.triggerSyncReady}`,
+  };
+  const triggerClassName = `${baseTriggerClass}${toneClassMap[trigger.tone]}`;
+
+  const popoverAriaLabel = isSyncConfigured ? "Data and Sync" : "Data and Backup";
+  const popoverTitle = isSyncConfigured ? "Data & Sync" : "Data & Backup";
+  const closeButtonAriaLabel = isSyncConfigured
+    ? "Close Data and Sync menu"
+    : "Close Data and Backup menu";
+
+  const saveBackupLabel = isSyncConfigured
+    ? isUnsaved
+      ? "Download Unsaved Backup"
+      : "Save Backup File"
+    : isUnsaved
+      ? "Download Unsaved Backup (JSON)"
+      : "Save Backup File (JSON)";
+
+  const signedInAccount = sync.user?.email || sync.user?.display_name || null;
+
+  const renderCloudSyncSection = (): React.JSX.Element | null => {
+    if (!isSyncConfigured) {
+      return null;
+    }
+
+    const openSignOutFromMenu = (): void => {
+      setOpen(false);
+      openSyncModal("sign_out");
+    };
+
+    if (sync.status === "local_only") {
+      return (
+        <section className={styles.syncSection}>
+          <p className={styles.sectionLabel}>Cloud Sync</p>
+          <p className={styles.syncReassurance}>
+            Keep your household synced across phone and computer. Stored privately in your own
+            Firebase account (free tier) — only people you allow can access it, and local backup
+            files always stay available.
+          </p>
+          <button
+            type="button"
+            className={`${styles.actionButton} ${styles.primaryButton}`}
+            onClick={() => {
+              void signInSync();
+            }}
+          >
+            <Cloud size={16} aria-hidden="true" />
+            <span>Sign in with Google</span>
+          </button>
+        </section>
+      );
+    }
+
+    if (sync.status === "connecting") {
+      return (
+        <section className={styles.syncSection}>
+          <p className={styles.sectionLabel}>Cloud Sync</p>
+          <div className={styles.syncCard}>
+            <p className={styles.syncStatusLine}>Connecting to Cloud Sync…</p>
+            {signedInAccount !== null ? (
+              <p className={styles.syncAccountLine}>
+                <span className={styles.ellipsisText} title={`Signed in as ${signedInAccount}`}>
+                  Signed in as {signedInAccount}
+                </span>
+              </p>
+            ) : null}
+          </div>
+          {sync.user !== null ? (
+            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          ) : null}
+        </section>
+      );
+    }
+
+    if (
+      sync.status === "access_pending" ||
+      sync.status === "household_select" ||
+      sync.status === "initial_link"
+    ) {
+      const setupPrompt =
+        sync.status === "access_pending"
+          ? "Finish connecting your account to a household to start syncing."
+          : sync.status === "household_select"
+            ? "Choose which household to sync on this device."
+            : "Finish setting up Cloud Sync for this device.";
+
+      return (
+        <section className={styles.syncSection}>
+          <p className={styles.sectionLabel}>Cloud Sync</p>
+          <div className={styles.syncCard}>
+            <p className={styles.syncStatusLine}>{setupPrompt}</p>
+            {signedInAccount !== null ? (
+              <p className={styles.syncAccountLine}>
+                <span className={styles.ellipsisText} title={`Signed in as ${signedInAccount}`}>
+                  Signed in as {signedInAccount}
+                </span>
+              </p>
+            ) : null}
+          </div>
+          <div className={styles.actionGroup}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              onClick={() => {
+                setOpen(false);
+                openSyncModal("auto");
+              }}
+            >
+              <Cloud size={16} aria-hidden="true" />
+              <span>Open Setup</span>
+            </button>
+            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    if (
+      sync.status === "synced" ||
+      sync.status === "syncing" ||
+      sync.status === "offline_pending"
+    ) {
+      const householdName =
+        sync.active_household?.name ?? sync.watermark?.household_name ?? "Household";
+      const memberCount = sync.active_household?.member_count ?? null;
+      const householdHeader =
+        memberCount !== null
+          ? `${householdName} · ${memberCount} ${memberCount === 1 ? "member" : "members"}`
+          : householdName;
+
+      const syncedAtShort = formatShortTimestamp(sync.watermark?.last_synced_at ?? null);
+      const statusText =
+        sync.status === "syncing"
+          ? "Syncing changes…"
+          : sync.status === "offline_pending"
+            ? "Saved on this device — will sync automatically when you're back online."
+            : syncedAtShort !== null
+              ? `Synced · ${syncedAtShort}`
+              : "Synced";
+
+      return (
+        <section className={styles.syncSection}>
+          <p className={styles.sectionLabel}>Cloud Sync</p>
+          <div className={styles.syncCard}>
+            <p className={styles.syncHouseholdLine}>
+              <span className={styles.ellipsisText} title={householdHeader}>
+                {householdHeader}
+              </span>
+            </p>
+            {signedInAccount !== null ? (
+              <p className={styles.syncAccountLine}>
+                <span className={styles.ellipsisText} title={`Signed in as ${signedInAccount}`}>
+                  Signed in as {signedInAccount}
+                </span>
+              </p>
+            ) : null}
+            <p className={styles.syncStatusLine}>{statusText}</p>
+          </div>
+
+          {sync.payload_size_status === "warning" ? (
+            <div className={styles.sizeWarningBox} role="status">
+              <p className={styles.sizeWarningText}>
+                Household plan is at ~80% of the cloud sync size limit. Trim old notes or archive
+                completed items if needed.
+              </p>
+            </div>
+          ) : null}
+
+          <div className={styles.actionGroup}>
+            <button
+              type="button"
+              className={styles.actionButton}
+              disabled={sync.status === "syncing"}
+              onClick={() => {
+                void syncNow();
+              }}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Sync Now</span>
+            </button>
+            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    if (sync.status === "conflict") {
+      return (
+        <section className={styles.syncSection}>
+          <p className={styles.sectionLabel}>Cloud Sync</p>
+          <div className={styles.syncAlertBox} role="alert">
+            <p className={styles.syncAlertText}>
+              Two versions found — sync is paused so nothing is overwritten. New edits stay saved on
+              this device until you choose.
+            </p>
+          </div>
+          <div className={styles.actionGroup}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              onClick={() => {
+                setOpen(false);
+                void reopenSyncConflict();
+              }}
+            >
+              <Cloud size={16} aria-hidden="true" />
+              <span>Review &amp; Choose</span>
+            </button>
+            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    // sync.status === "error"
+    const errorCode = sync.last_error?.code;
+    let errorMessage: string;
+    if (errorCode === "UNSUPPORTED_REMOTE_SCHEMA") {
+      errorMessage =
+        "Your household was updated by a newer version of CasaOps. Reload to update this app — your local edits stay safe on this device.";
+    } else if (errorCode === "PAYLOAD_TOO_LARGE_FOR_SYNC") {
+      errorMessage =
+        "This device's household plan exceeds the cloud sync size limit (900 KB). Trim old notes or save a backup file; local saves still work normally.";
+    } else if (errorCode === "PERMISSION_DENIED") {
+      errorMessage =
+        "This account no longer has access to this household. Contact your household owner or sign out.";
+    } else {
+      errorMessage =
+        sync.last_error?.message ||
+        "Cloud sync paused due to an error. Try syncing again or sign out.";
+    }
+
+    const isRetryable =
+      sync.user !== null &&
+      errorCode !== "PERMISSION_DENIED" &&
+      errorCode !== "UNSUPPORTED_REMOTE_SCHEMA" &&
+      errorCode !== "NOT_CONFIGURED" &&
+      errorCode !== "AUTH_CANCELLED" &&
+      errorCode !== "AUTH_POPUP_BLOCKED" &&
+      errorCode !== "AUTH_FAILED";
+
+    return (
+      <section className={styles.syncSection}>
+        <p className={styles.sectionLabel}>Cloud Sync</p>
+        <div className={styles.syncAlertBox} role="alert">
+          <p className={styles.syncAlertText}>{errorMessage}</p>
+        </div>
+        <div className={styles.actionGroup}>
+          {errorCode === "UNSUPPORTED_REMOTE_SCHEMA" ? (
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              onClick={() => {
+                reloadAppForSync();
+              }}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Reload App</span>
+            </button>
+          ) : isRetryable ? (
+            <button
+              type="button"
+              className={styles.actionButton}
+              onClick={() => {
+                void syncNow();
+              }}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Sync Now</span>
+            </button>
+          ) : null}
+
+          {sync.user !== null ? (
+            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              onClick={() => {
+                void signInSync();
+              }}
+            >
+              <Cloud size={16} aria-hidden="true" />
+              <span>Sign in with Google</span>
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  };
 
   return (
     <div ref={containerRef} className={styles.container}>
@@ -118,7 +580,7 @@ export function DataBackupMenu(): React.JSX.Element {
         ref={triggerRef}
         type="button"
         className={triggerClassName}
-        aria-label={triggerAriaLabel}
+        aria-label={trigger.ariaLabel}
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         aria-haspopup="dialog"
@@ -131,35 +593,31 @@ export function DataBackupMenu(): React.JSX.Element {
           </>
         ) : isDesktop ? (
           <>
-            {isVolatile ? (
-              <AlertTriangle size={15} aria-hidden="true" />
-            ) : (
-              <HardDrive size={15} aria-hidden="true" />
-            )}
-            <span>{desktopLabel}</span>
+            {renderTriggerIcon(trigger.icon, 15)}
+            <span>{trigger.desktopLabel}</span>
           </>
         ) : (
           <>
-            {isVolatile ? (
-              <AlertTriangle size={18} aria-hidden="true" />
-            ) : (
-              <HardDrive size={18} aria-hidden="true" />
-            )}
-            {showNudgeDot ? (
+            {renderTriggerIcon(trigger.icon, 18)}
+            {trigger.mobileDot === "nudge" ? (
               <span className={styles.nudgeDot} data-nudge-dot="true" aria-hidden="true" />
+            ) : trigger.mobileDot === "danger" ? (
+              <span className={styles.syncDotDanger} data-sync-dot="danger" aria-hidden="true" />
+            ) : trigger.mobileDot === "warning" ? (
+              <span className={styles.syncDotWarning} data-sync-dot="warning" aria-hidden="true" />
             ) : null}
           </>
         )}
       </button>
 
       {open ? (
-        <div id={popoverId} role="dialog" aria-label="Data and Backup" className={styles.popover}>
+        <div id={popoverId} role="dialog" aria-label={popoverAriaLabel} className={styles.popover}>
           <div className={styles.headerRow}>
-            <h2 className={styles.title}>Data &amp; Backup</h2>
+            <h2 className={styles.title}>{popoverTitle}</h2>
             <button
               type="button"
               className={styles.closeButton}
-              aria-label="Close Data and Backup menu"
+              aria-label={closeButtonAriaLabel}
               onClick={() => {
                 setOpen(false);
                 triggerRef.current?.focus();
@@ -168,6 +626,14 @@ export function DataBackupMenu(): React.JSX.Element {
               <X size={16} aria-hidden="true" />
             </button>
           </div>
+
+          {isSyncConfigured ? (
+            <>
+              {renderCloudSyncSection()}
+              <div className={styles.divider} />
+              <p className={styles.sectionLabel}>Local Backup</p>
+            </>
+          ) : null}
 
           <div className={styles.summaryBlock}>
             {isUnsaved ? (
@@ -197,7 +663,7 @@ export function DataBackupMenu(): React.JSX.Element {
             )}
           </div>
 
-          {!isUnsaved && !isVolatile && freshness.should_nudge ? (
+          {showLocalNudge ? (
             <div className={styles.nudgeBox} role="status">
               <p className={styles.nudgeText}>
                 It has been a while since your last backup file. Save a quick JSON copy to keep your
@@ -229,9 +695,7 @@ export function DataBackupMenu(): React.JSX.Element {
                 }}
               >
                 <Download size={16} aria-hidden="true" />
-                <span>
-                  {isUnsaved ? "Download Unsaved Backup (JSON)" : "Save Backup File (JSON)"}
-                </span>
+                <span>{saveBackupLabel}</span>
               </button>
             ) : null}
 
