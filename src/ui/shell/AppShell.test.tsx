@@ -431,6 +431,10 @@ describe("AppShell", () => {
       label: "specsPreviewTarget",
       override: { specsPreviewTarget: { entityType: "task", entityId: "t1" } },
     },
+    {
+      label: "discoveryExpansionTaskId",
+      override: { discoveryExpansionTaskId: "t_disc" },
+    },
   ])("suppresses global shortcuts when $label is active (AC-1)", async ({ override }) => {
     const user = userEvent.setup();
     restoreViewport = mockViewport("desktop");
@@ -442,5 +446,48 @@ describe("AppShell", () => {
     await user.keyboard("{Control>}k{/Control}/c");
     expect(openQuickSearch).not.toHaveBeenCalled();
     expect(openCapture).not.toHaveBeenCalled();
+  });
+
+  it("passes contextual CaptureContext when clicking + Capture from Focus -> Do Now and Focus -> Waiting", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const openCapture = vi.fn();
+
+    const { unmount } = renderShell({
+      openCapture,
+      route: {
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Capture/i }));
+    expect(openCapture).toHaveBeenLastCalledWith({ sourceView: "focus_do_now" });
+    unmount();
+
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+
+    renderShell({
+      openCapture,
+      route: {
+        pillar: "focus",
+        focusSegment: "waiting",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Capture new item/i }));
+    expect(openCapture).toHaveBeenLastCalledWith({
+      defaultBallInCourt: "external",
+      sourceView: "focus_waiting",
+    });
   });
 });

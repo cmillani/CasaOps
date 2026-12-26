@@ -456,4 +456,47 @@ describe("DoNowSegment", () => {
     fireEvent.click(screen.getByRole("button", { name: /Review blocked items/i }));
     expect(navigateFocusSegment).toHaveBeenCalledWith("blocked");
   });
+
+  it("renders Expand quick action on eligible discovery tasks and calls openDiscoveryExpansion", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_disc: makeBaseTask("tk_disc", "Research heat pump options", {
+          execution_type: "discovery",
+        }),
+        tk_diy: makeBaseTask("tk_diy", "Tighten cabinet hinge", {
+          execution_type: "diy",
+        }),
+      },
+    };
+    const openDiscoveryExpansion = vi.fn();
+    const ctx = createMockAppContext({
+      graph,
+      today: DEFAULT_TODAY,
+      openDiscoveryExpansion,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <DoNowSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const rows = screen.getAllByTestId("actionable-row");
+    const discRow = rows.find((row) => row.textContent?.includes("Research heat pump options"));
+    const diyRow = rows.find((row) => row.textContent?.includes("Tighten cabinet hinge"));
+    expect(discRow).toBeDefined();
+    expect(diyRow).toBeDefined();
+
+    if (discRow !== undefined) {
+      const expandBtn = within(discRow).getByRole("button", { name: /^Expand$/i });
+      fireEvent.click(expandBtn);
+      expect(openDiscoveryExpansion).toHaveBeenCalledWith("tk_disc");
+    }
+
+    if (diyRow !== undefined) {
+      expect(within(diyRow).queryByRole("button", { name: /^Expand$/i })).not.toBeInTheDocument();
+    }
+  });
 });

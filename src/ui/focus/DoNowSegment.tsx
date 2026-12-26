@@ -99,6 +99,7 @@ export function DoNowSegment({
     completeOrUnlock,
     handOffEntity,
     openCapture,
+    openDiscoveryExpansion,
     resumeDeferredTargets,
     requestDeferEntity,
     dismissCancellationReviewItem,
@@ -640,6 +641,11 @@ export function DoNowSegment({
           <div className={styles.list}>
             {filteredActionable.map((entityId) => {
               const isGate = getOwnRecordValue(graph.gates, entityId) !== undefined;
+              const task = getOwnRecordValue(graph.tasks, entityId);
+              const isEligibleDiscovery =
+                task !== undefined &&
+                task.execution_type === "discovery" &&
+                task.status !== "canceled";
               const contactAction = getContactActionKind(entityId, isGate, graph, derived);
 
               return (
@@ -669,6 +675,15 @@ export function DoNowSegment({
                         >
                           Hand Off
                         </button>
+                        {isEligibleDiscovery ? (
+                          <button
+                            type="button"
+                            className={styles.actionSecondary}
+                            onClick={() => openDiscoveryExpansion(entityId)}
+                          >
+                            Expand
+                          </button>
+                        ) : null}
                         {contactAction.kind === "contact" ? (
                           <button
                             type="button"

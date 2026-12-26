@@ -15,8 +15,12 @@ export function RefinementBar(): React.JSX.Element | null {
     dismissRefinement,
     isRefinementNoteFocused,
     setRefinementNoteFocused,
+    restoredRefinementNote,
+    clearRestoredRefinementNote,
     pendingDialog,
     captureContext,
+    discoveryExpansionTaskId,
+    hasLayer4ModalOpen,
     quickSearchOpen,
     importModalOpen,
     bulkWireModal,
@@ -27,7 +31,9 @@ export function RefinementBar(): React.JSX.Element | null {
     today,
     graph,
     updateCheckInDates,
+    setEntityBallInCourt,
     addNoteToEntity,
+    undoRefinementNote,
     undoLastAction,
     completeOrUnlock,
     openCapture,
@@ -43,7 +49,11 @@ export function RefinementBar(): React.JSX.Element | null {
   const [pickedDate, setPickedDate] = useState("");
   const [isNoteOpen, setIsNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
-  const [statusOverride, setStatusOverride] = useState<string | null>(null);
+  const [noteFocusSeq, setNoteFocusSeq] = useState(0);
+  const [statusOverride, setStatusOverride] = useState<{
+    readonly text: string;
+    readonly baseSummary: string;
+  } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [timerRevision, setTimerRevision] = useState(0);
 
@@ -53,6 +63,8 @@ export function RefinementBar(): React.JSX.Element | null {
   const lastRefinementIdRef = useRef<number | null>(null);
 
   const refinementId = refinement?.id ?? null;
+  const isLayer4Open =
+    hasLayer4ModalOpen || captureContext !== null || discoveryExpansionTaskId !== null;
 
   // Reset local interaction state only when refinement session id changes or clears.
   // Preserves open note drafts if only canUndo flips on the same refinement id (external sync).
@@ -72,6 +84,44 @@ export function RefinementBar(): React.JSX.Element | null {
     }
   }, [refinementId, setRefinementNoteFocused]);
 
+  // Clear local statusOverride whenever the provider updates refinement.summary on the same session.
+  const currentSummary = refinement?.summary ?? null;
+  useEffect(() => {
+    if (
+      statusOverride !== null &&
+      currentSummary !== null &&
+      currentSummary !== statusOverride.baseSummary
+    ) {
+      setStatusOverride(null);
+    }
+  }, [currentSummary, statusOverride]);
+
+  // Reset hover/focus pause flags while hidden behind a Layer 4 modal so the timer resumes cleanly on close.
+  useEffect(() => {
+    if (isLayer4Open) {
+      setIsHovered(false);
+      setIsFocusWithin(false);
+      setRefinementNoteFocused(false);
+    }
+  }, [isLayer4Open, setRefinementNoteFocused]);
+
+  // Consume restoredRefinementNote signal after [Undo Note] to reopen and focus the inline input prefilled.
+  useEffect(() => {
+    if (
+      refinement !== null &&
+      refinement.targetEntityId !== null &&
+      restoredRefinementNote !== null &&
+      !isLayer4Open
+    ) {
+      setIsDatePickerOpen(false);
+      setIsNoteOpen(true);
+      setNoteDraft(restoredRefinementNote.text);
+      setStatusOverride(null);
+      setNoteFocusSeq((prev) => prev + 1);
+      clearRestoredRefinementNote();
+    }
+  }, [refinement, restoredRefinementNote, isLayer4Open, clearRestoredRefinementNote]);
+
   // Ensure keyboard protection flag is always cleared on unmount.
   useEffect(() => {
     return () => {
@@ -79,19 +129,20 @@ export function RefinementBar(): React.JSX.Element | null {
     };
   }, [setRefinementNoteFocused]);
 
-  // Focus inline note input when opened.
+  // Focus inline note input when opened, restored, or once async action finishes.
   useEffect(() => {
-    if (isNoteOpen) {
+    if (isNoteOpen && !isLayer4Open && !isBusy) {
+      void noteFocusSeq;
       noteInputRef.current?.focus();
     }
-  }, [isNoteOpen]);
+  }, [isNoteOpen, isLayer4Open, isBusy, noteFocusSeq]);
 
   // Focus date input when opened.
   useEffect(() => {
-    if (isDatePickerOpen) {
+    if (isDatePickerOpen && !isLayer4Open) {
       dateInputRef.current?.focus();
     }
-  }, [isDatePickerOpen]);
+  }, [isDatePickerOpen, isLayer4Open]);
 
   // Resync focus-within state when inline controls close or async mutations finish so
   // unmounted/disabled elements cannot leave isFocusWithin stuck true and stall auto-dismiss.
@@ -120,7 +171,7 @@ export function RefinementBar(): React.JSX.Element | null {
 
   const hasHigherModalOpen =
     pendingDialog !== null ||
-    captureContext !== null ||
+    isLayer4Open ||
     quickSearchOpen ||
     importModalOpen ||
     bulkWireModal !== null ||
@@ -132,7 +183,7 @@ export function RefinementBar(): React.JSX.Element | null {
   // Escape closes inline note first, then date picker, then dismisses the bar,
   // yielding to higher-layer modals and drawers.
   useEffect(() => {
-    if (refinement === null) {
+    if (refinement === null || isLayer4Open) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -164,6 +215,7 @@ export function RefinementBar(): React.JSX.Element | null {
     };
   }, [
     refinement,
+    isLayer4Open,
     hasHigherModalOpen,
     hasDrawerOpen,
     isNoteOpen,
@@ -172,8 +224,9 @@ export function RefinementBar(): React.JSX.Element | null {
     dismissRefinement,
   ]);
 
-  // Non-racing auto-dismiss idle timer.
-  const isPaused = isHovered || isFocusWithin || isDatePickerOpen || isNoteOpen || isBusy;
+  // Non-racing auto-dismiss idle timer (pauses automatically while Layer 4 is open).
+  const isPaused =
+    isLayer4Open || isHovered || isFocusWithin || isDatePickerOpen || isNoteOpen || isBusy;
   useEffect(() => {
     if (refinement === null || refinementAutoDismissMs <= 0 || isPaused) {
       return;
@@ -186,7 +239,7 @@ export function RefinementBar(): React.JSX.Element | null {
     };
   }, [refinement, refinementAutoDismissMs, isPaused, dismissRefinement, timerRevision]);
 
-  if (refinement === null) {
+  if (refinement === null || isLayer4Open) {
     return null;
   }
 
@@ -198,6 +251,13 @@ export function RefinementBar(): React.JSX.Element | null {
     (targetEntityType === "task" || targetEntityType === "gate");
   const canAddNote = refinement.showNoteAction && targetEntityId !== null;
   const targetTitle = targetEntityId !== null ? getEntityTitle(graph, targetEntityId) : null;
+  const noteButtonLabel =
+    refinement.noteActionLabel !== undefined &&
+    refinement.noteActionLabel !== null &&
+    refinement.noteActionLabel.trim() !== ""
+      ? refinement.noteActionLabel
+      : "+ Note";
+  const hasDualUndo = refinement.canUndoNote === true;
 
   const applyCheckInDate = async (isoDate: string) => {
     if (!canSetDate || targetEntityId === null) {
@@ -215,11 +275,13 @@ export function RefinementBar(): React.JSX.Element | null {
       );
       if (ok) {
         const formatted = formatShortDate(isoDate, today);
-        setStatusOverride(
-          targetTitle !== null
-            ? `Check-in set to ${formatted} · ${targetTitle}`
-            : `Check-in set to ${formatted}`,
-        );
+        setStatusOverride({
+          text:
+            targetTitle !== null
+              ? `Check-in set to ${formatted} · ${targetTitle}`
+              : `Check-in set to ${formatted}`,
+          baseSummary: refinement.summary,
+        });
         setIsDatePickerOpen(false);
         setTimerRevision((prev) => prev + 1);
       }
@@ -236,9 +298,12 @@ export function RefinementBar(): React.JSX.Element | null {
     }
     setIsBusy(true);
     try {
-      const ok = await addNoteToEntity(targetEntityId, trimmed);
+      const ok = await addNoteToEntity(targetEntityId, trimmed, { source: "refinement_bar" });
       if (ok) {
-        setStatusOverride(targetTitle !== null ? `Note added · ${targetTitle}` : "Note added");
+        setStatusOverride({
+          text: targetTitle !== null ? `Note added to "${targetTitle}"` : "Note added",
+          baseSummary: refinement.summary,
+        });
         setIsNoteOpen(false);
         setNoteDraft("");
         setRefinementNoteFocused(false);
@@ -280,8 +345,17 @@ export function RefinementBar(): React.JSX.Element | null {
           }
           break;
         case "inspect_entity":
+        case "open_entity":
           if (promo.entityId !== undefined) {
             inspectEntity(promo.entityId);
+          }
+          break;
+        case "set_gate_turn":
+          if (promo.entityId !== undefined && promo.gateTurn !== undefined) {
+            await setEntityBallInCourt(promo.entityId, promo.gateTurn, {
+              preserveFollowUpDate: true,
+              preserveRefinementChain: true,
+            });
           }
           break;
         case "restore_pre_import":
@@ -311,12 +385,41 @@ export function RefinementBar(): React.JSX.Element | null {
     }
   };
 
+  const handleUndoNote = async () => {
+    setIsBusy(true);
+    try {
+      setStatusOverride(null);
+      await undoRefinementNote();
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const hasSecondaryRow =
-    canSetDate || canAddNote || refinement.promotions.length > 0 || isDatePickerOpen || isNoteOpen;
+    hasDualUndo ||
+    canSetDate ||
+    canAddNote ||
+    refinement.promotions.length > 0 ||
+    isDatePickerOpen ||
+    isNoteOpen;
+
   const undoAriaLabel =
     refinement.undoLabel !== null && refinement.undoLabel.trim() !== ""
       ? `Undo ${refinement.undoLabel}`
       : "Undo";
+
+  const dualUndoSessionLabel =
+    refinement.flipUndoLabel !== undefined &&
+    refinement.flipUndoLabel !== null &&
+    refinement.flipUndoLabel.trim() !== ""
+      ? refinement.flipUndoLabel.trim()
+      : refinement.undoLabel !== null && refinement.undoLabel.trim() !== ""
+        ? /^undo\b/i.test(refinement.undoLabel.trim())
+          ? refinement.undoLabel.trim()
+          : `Undo ${refinement.undoLabel.trim()}`
+        : "Undo";
+
+  const showPrimaryUndo = refinement.canUndo && (!hasDualUndo || isNoteOpen);
 
   return (
     <div
@@ -334,9 +437,9 @@ export function RefinementBar(): React.JSX.Element | null {
       }}
     >
       <div className={styles.rowPrimary}>
-        <p className={styles.summary}>{statusOverride ?? refinement.summary}</p>
+        <p className={styles.summary}>{statusOverride?.text ?? refinement.summary}</p>
         <div className={styles.primaryActions}>
-          {refinement.canUndo && (
+          {showPrimaryUndo && (
             <button
               type="button"
               className={styles.undoButton}
@@ -395,6 +498,35 @@ export function RefinementBar(): React.JSX.Element | null {
             </form>
           ) : (
             <>
+              {hasDualUndo && (
+                <>
+                  <button
+                    type="button"
+                    className={styles.undoButton}
+                    disabled={isBusy}
+                    onClick={() => {
+                      void handleUndoNote();
+                    }}
+                  >
+                    <Undo2 size={15} aria-hidden="true" />
+                    <span>Undo Note</span>
+                  </button>
+                  {refinement.canUndo && (
+                    <button
+                      type="button"
+                      className={styles.actionButton}
+                      disabled={isBusy}
+                      onClick={() => {
+                        void handleUndo();
+                      }}
+                    >
+                      <Undo2 size={15} aria-hidden="true" />
+                      <span>{dualUndoSessionLabel}</span>
+                    </button>
+                  )}
+                </>
+              )}
+
               {canSetDate && (
                 <>
                   <button
@@ -471,7 +603,7 @@ export function RefinementBar(): React.JSX.Element | null {
                   }}
                 >
                   <Plus size={15} aria-hidden="true" />
-                  <span>+ Note</span>
+                  <span>{noteButtonLabel}</span>
                 </button>
               )}
 
