@@ -164,8 +164,9 @@ describe("SyncModal", () => {
       expect(dialog.getAttribute("aria-modal")).toBe("true");
       expect(screen.getByText(/Your household data stays saved on this device/i)).toBeTruthy();
       expect(
-        screen.getByText(/Your Cloud copy also remains in your Firebase household/i),
+        screen.getByText(/Your Cloud copy also remains in your household cloud account/i),
       ).toBeTruthy();
+      expect(screen.queryByText(/Firebase/i)).toBeNull();
 
       const checkbox = screen.getByRole("checkbox", {
         name: /Also erase household data from this device/i,
@@ -196,7 +197,7 @@ describe("SyncModal", () => {
           /You haven't connected a household yet\. Signing out keeps all local data on this device\./i,
         ),
       ).toBeTruthy();
-      expect(screen.queryByText(/Firebase household/i)).toBeNull();
+      expect(screen.queryByText(/household cloud account/i)).toBeNull();
     });
 
     it("updates lead copy dynamically and toggles unsynced warning copy when erase checkbox is toggled", async () => {
@@ -225,7 +226,7 @@ describe("SyncModal", () => {
 
       expect(
         screen.getByText(
-          /Signing out will erase household data from this device\. Your Cloud copy remains safe in your household\./i,
+          /Signing out will erase household data from this device\. Your Cloud copy remains safe in your household cloud account\./i,
         ),
       ).toBeTruthy();
       expect(
@@ -267,7 +268,8 @@ describe("SyncModal", () => {
       ).toBeTruthy();
       expect(screen.getByText(/Signed in as Jordan Lee/i)).toBeTruthy();
       expect(screen.getByText(/Setting up your own household for the first time\?/i)).toBeTruthy();
-      expect(screen.getByText(/member_uids/i)).toBeTruthy();
+      expect(screen.getByText(/member list in your cloud setup/i)).toBeTruthy();
+      expect(screen.queryByText(/member_uids|Firebase Console/i)).toBeNull();
 
       const uidChip = screen.getByTitle("uid-synthetic-9876543210-very-long-account-id");
       expect(uidChip.textContent).toBe("uid-synthetic-9876543210-very-long-account-id");
@@ -394,7 +396,8 @@ describe("SyncModal", () => {
       expect(
         screen.getByRole("dialog", { name: /Cloud Household Was Reset — Re-upload Plan\?/i }),
       ).toBeTruthy();
-      expect(screen.getByText(/no remote snapshot currently exists/i)).toBeTruthy();
+      expect(screen.getByText(/no cloud copy currently exists for this household/i)).toBeTruthy();
+      expect(screen.queryByText(/remote snapshot/i)).toBeNull();
       expect(screen.getByText(/900 KB/i)).toBeTruthy();
 
       const uploadBtn = screen.getByRole("button", {
@@ -405,7 +408,7 @@ describe("SyncModal", () => {
   });
 
   describe("Mode 5: Two Versions Found / Initial Link Both", () => {
-    it("renders concurrent_conflict comparison cards with UTC timestamps, aligned Keep/Cloud columns, download feedback, and symmetric actions", async () => {
+    it("renders concurrent_conflict comparison cards with local timestamps, aligned Keep/Cloud columns, single restore note, download feedback, and symmetric actions", async () => {
       const user = userEvent.setup();
       const resolveSyncWithCloud = vi.fn(async () => true);
       const resolveSyncWithLocal = vi.fn(async () => true);
@@ -452,9 +455,12 @@ describe("SyncModal", () => {
       // Zero checkboxes in conflict mode (read-only differences)
       expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 
-      // This Device card assertions (UTC timestamp + accurate breakdown including other)
+      // This Device card assertions (local human-readable timestamp without UTC jargon + accurate breakdown)
       const localCard = screen.getByTestId("sync-compare-local");
-      expect(within(localCard).getByText(/2026-04-14 14:20 UTC/i)).toBeTruthy();
+      expect(within(localCard).getByText(/Last edited:/i).textContent).not.toContain("UTC");
+      expect(within(localCard).getByText(/Last edited:/i).textContent).not.toContain(
+        "Not recorded",
+      );
       expect(
         within(localCard).getByText(/11 items \(5 tasks, 2 spaces, 1 contact, 3 other\)/i),
       ).toBeTruthy();
@@ -467,7 +473,7 @@ describe("SyncModal", () => {
 
       // Cloud Household card assertions
       const remoteCard = screen.getByTestId("sync-compare-remote");
-      expect(within(remoteCard).getByText(/2026-04-14 14:15 UTC/i)).toBeTruthy();
+      expect(within(remoteCard).getByText(/Last updated:/i).textContent).not.toContain("UTC");
       expect(within(remoteCard).getByText(/by Alex Rivera/i)).toBeTruthy();
       expect(within(remoteCard).getByText("Schedule electrician")).toBeTruthy();
       expect(within(remoteCard).getByText(/1 note · 2 links/i)).toBeTruthy();
@@ -486,12 +492,9 @@ describe("SyncModal", () => {
         ),
       ).toBe(true);
 
-      // Resolution helper text & actions
+      // Single concise restore note above the buttons
       expect(
-        screen.getByText(/Saves this device's version in Data & Sync → Restore Previous Data/i),
-      ).toBeTruthy();
-      expect(
-        screen.getByText(/Saves the Cloud version in Data & Sync → Restore Previous Data/i),
+        screen.getByText(/The other version is kept in Data & Sync → Restore Previous Data\./i),
       ).toBeTruthy();
 
       await user.click(useCloudBtn);
@@ -612,7 +615,7 @@ describe("SyncModal", () => {
       expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
     });
 
-    it("traps focus with Tab and Shift+Tab, moves focus on mode switch without losing opener, and restores opener focus on close", async () => {
+    it("focuses dialog container without pre-scrolling body, traps focus with Tab and Shift+Tab, and restores opener focus on close", async () => {
       const user = userEvent.setup();
       const opener = document.createElement("button");
       opener.textContent = "Opener";
@@ -641,9 +644,9 @@ describe("SyncModal", () => {
         </CasaOpsAppContext.Provider>,
       );
 
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: /Download Both Copies/i }),
-      );
+      const initialDialog = screen.getByRole("dialog");
+      expect(document.activeElement).toBe(initialDialog);
+      expect(screen.getByTestId("sync-modal-body").scrollTop).toBe(0);
 
       // Switch mode while remaining open (compare -> sign_out)
       rerender(
@@ -654,12 +657,9 @@ describe("SyncModal", () => {
         </CasaOpsAppContext.Provider>,
       );
 
-      const checkbox = screen.getByRole("checkbox", {
-        name: /Also erase household data from this device/i,
-      });
-      expect(document.activeElement).toBe(checkbox);
-
       const dialog = screen.getByRole("dialog");
+      expect(document.activeElement).toBe(dialog);
+
       const focusables = dialog.querySelectorAll<HTMLElement>(
         'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
@@ -670,7 +670,10 @@ describe("SyncModal", () => {
       expect(first).toBeDefined();
       expect(last).toBeDefined();
 
-      last?.focus();
+      // Shift+Tab from dialog wraps to last focusable control
+      await user.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(document.activeElement).toBe(last);
+
       await user.keyboard("{Tab}");
       expect(document.activeElement).toBe(first);
 

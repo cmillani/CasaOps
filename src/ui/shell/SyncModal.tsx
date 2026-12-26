@@ -70,10 +70,19 @@ function formatCompactCountSummary(summary: CasaOpsPayloadSummary): string {
 }
 
 function formatShortTimestamp(isoTimestamp: string | null): string {
-  if (isoTimestamp === null || isoTimestamp.length < 16) {
+  if (isoTimestamp === null) {
     return "Not recorded";
   }
-  return `${isoTimestamp.slice(0, 16).replace("T", " ")} UTC`;
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return isoTimestamp.length >= 16 ? isoTimestamp.slice(0, 16).replace("T", " ") : "Not recorded";
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 function formatMemberCount(count: number): string {
@@ -194,6 +203,7 @@ export function SyncModal(): React.JSX.Element | null {
 
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -258,21 +268,17 @@ export function SyncModal(): React.JSX.Element | null {
     };
   }, [isVisible]);
 
-  // Move focus to the first focusable control whenever the modal opens or switches modes
+  // Focus dialog container with preventScroll and reset body scrollTop to 0 so mobile never pre-scrolls
   useEffect(() => {
     if (!isVisible || resolvedMode === null) {
       return;
     }
     const dialogEl = dialogRef.current;
-    if (dialogEl === null) {
-      return;
+    if (dialogEl !== null) {
+      dialogEl.focus({ preventScroll: true });
     }
-    const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    const firstFocusable = focusables[0];
-    if (firstFocusable !== undefined) {
-      firstFocusable.focus();
-    } else {
-      dialogEl.focus();
+    if (bodyRef.current !== null) {
+      bodyRef.current.scrollTop = 0;
     }
   }, [isVisible, resolvedMode]);
 
@@ -308,7 +314,7 @@ export function SyncModal(): React.JSX.Element | null {
       }
       const current = document.activeElement;
       if (event.shiftKey) {
-        if (current === first || !dialogEl.contains(current)) {
+        if (current === first || current === dialogEl || !dialogEl.contains(current)) {
           event.preventDefault();
           last.focus();
         }
@@ -416,10 +422,10 @@ export function SyncModal(): React.JSX.Element | null {
       : "You haven't connected a household yet. Signing out keeps all local data on this device.";
   } else if (eraseLocal) {
     signOutLeadText =
-      "Signing out will erase household data from this device. Your Cloud copy remains safe in your household.";
+      "Signing out will erase household data from this device. Your Cloud copy remains safe in your household cloud account.";
   } else {
     signOutLeadText =
-      "Your household data stays saved on this device. Your Cloud copy also remains in your Firebase household (you can delete it anytime in Firebase Console).";
+      "Your household data stays saved on this device. Your Cloud copy also remains in your household cloud account.";
   }
 
   return (
@@ -440,7 +446,7 @@ export function SyncModal(): React.JSX.Element | null {
               </h2>
             </div>
 
-            <div className={styles.body}>
+            <div ref={bodyRef} className={styles.body}>
               {sharedNotices}
 
               <p className={styles.intro}>{signOutLeadText}</p>
@@ -514,7 +520,7 @@ export function SyncModal(): React.JSX.Element | null {
               </button>
             </div>
 
-            <div className={styles.body}>
+            <div ref={bodyRef} className={styles.body}>
               {sharedNotices}
 
               <p className={styles.intro}>
@@ -573,9 +579,8 @@ export function SyncModal(): React.JSX.Element | null {
                   Setting up your own household for the first time?
                 </summary>
                 <p className={styles.mutedNote}>
-                  Add this Account ID to your household&apos;s{" "}
-                  <code className={styles.inlineCode}>member_uids</code> list in Firebase Console,
-                  then tap Check Again.
+                  Add this Account ID to your household&apos;s member list in your cloud setup, then
+                  tap Check Again.
                 </p>
               </details>
             </div>
@@ -632,7 +637,7 @@ export function SyncModal(): React.JSX.Element | null {
               </button>
             </div>
 
-            <div className={styles.body}>
+            <div ref={bodyRef} className={styles.body}>
               {sharedNotices}
 
               <p className={styles.intro}>
@@ -697,12 +702,12 @@ export function SyncModal(): React.JSX.Element | null {
               </h2>
             </div>
 
-            <div className={styles.body}>
+            <div ref={bodyRef} className={styles.body}>
               {sharedNotices}
 
               <p className={styles.intro}>
                 {resolvedView.conflict.kind === "remote_reset_upload"
-                  ? `No remote snapshot currently exists for ${resolvedView.conflict.household_name}. Re-upload the household plan on this device to restore Cloud Sync?`
+                  ? `No cloud copy currently exists for this household (${resolvedView.conflict.household_name}). Re-upload the household plan on this device to restore Cloud Sync?`
                   : `Your Cloud household ${resolvedView.conflict.household_name} is currently empty. Upload the household plan from this device to start syncing?`}
               </p>
 
@@ -777,6 +782,7 @@ export function SyncModal(): React.JSX.Element | null {
         {resolvedView.mode === "compare" ? (
           <ConflictComparisonContent
             headingId={headingId}
+            bodyRef={bodyRef}
             conflict={resolvedView.conflict}
             busy={busy}
             sharedNotices={sharedNotices}
@@ -799,6 +805,7 @@ export function SyncModal(): React.JSX.Element | null {
 
 interface ConflictComparisonContentProps {
   readonly headingId: string;
+  readonly bodyRef: React.RefObject<HTMLDivElement | null>;
   readonly conflict: SyncConflictState;
   readonly busy: boolean;
   readonly sharedNotices: React.ReactNode;
@@ -812,6 +819,7 @@ interface ConflictComparisonContentProps {
 
 function ConflictComparisonContent({
   headingId,
+  bodyRef,
   conflict,
   busy,
   sharedNotices,
@@ -846,7 +854,7 @@ function ConflictComparisonContent({
         </h2>
       </div>
 
-      <div className={styles.body}>
+      <div ref={bodyRef} className={styles.body} data-testid="sync-modal-body">
         {sharedNotices}
 
         <p className={styles.intro}>
@@ -1005,34 +1013,28 @@ function ConflictComparisonContent({
       </div>
 
       <div className={styles.footer}>
-        <div className={styles.resolutionGrid}>
-          <div className={styles.resolutionOption}>
-            <button
-              type="button"
-              className={`${styles.button} ${styles.buttonChoice}`}
-              disabled={keepLocalDisabled}
-              onClick={onKeepLocal}
-            >
-              Keep This Device
-            </button>
-            <p className={styles.helperText}>
-              Saves the Cloud version in Data &amp; Sync → Restore Previous Data.
-            </p>
-          </div>
+        <p className={styles.helperText}>
+          The other version is kept in Data &amp; Sync → Restore Previous Data.
+        </p>
 
-          <div className={styles.resolutionOption}>
-            <button
-              type="button"
-              className={`${styles.button} ${styles.buttonChoice}`}
-              disabled={useCloudDisabled}
-              onClick={onUseCloud}
-            >
-              Use Cloud Version
-            </button>
-            <p className={styles.helperText}>
-              Saves this device&apos;s version in Data &amp; Sync → Restore Previous Data.
-            </p>
-          </div>
+        <div className={styles.resolutionGrid}>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonChoice}`}
+            disabled={keepLocalDisabled}
+            onClick={onKeepLocal}
+          >
+            Keep This Device
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.button} ${styles.buttonChoice}`}
+            disabled={useCloudDisabled}
+            onClick={onUseCloud}
+          >
+            Use Cloud Version
+          </button>
         </div>
 
         <div className={styles.secondaryFooter}>

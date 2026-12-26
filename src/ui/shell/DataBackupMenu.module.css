@@ -122,7 +122,7 @@
   width: min(340px, calc(100vw - var(--space-6)));
   max-height: calc(100dvh - var(--header-height-mobile) - var(--space-6));
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
@@ -130,7 +130,7 @@
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .headerRow {
@@ -183,7 +183,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
@@ -209,7 +209,7 @@
 .syncStatusLine {
   margin: 0;
   color: var(--color-ink);
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .ellipsisText {
@@ -223,7 +223,7 @@
 .syncReassurance {
   margin: 0;
   font-size: 0.8125rem;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--color-ink-muted);
 }
 
@@ -231,13 +231,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-status-overdue-border);
   background: var(--color-status-overdue-bg);
   color: var(--color-status-overdue-ink);
   font-size: 0.8125rem;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .syncAlertText {
@@ -251,7 +251,7 @@
   background: var(--color-status-nudge-bg);
   color: var(--color-status-nudge-ink);
   font-size: 0.8125rem;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .sizeWarningText {
@@ -262,7 +262,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
@@ -278,13 +278,14 @@
 .summaryDetail {
   margin: 0;
   color: var(--color-ink-muted);
+  line-height: 1.35;
 }
 
 .nudgeBox {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-status-nudge-border);
   background: var(--color-status-nudge-bg);
@@ -294,6 +295,7 @@
 
 .nudgeText {
   margin: 0;
+  line-height: 1.35;
 }
 
 .nudgeDismissButton {
@@ -312,6 +314,12 @@
 .actionGroup {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
+}
+
+.actionGroupRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
 }
 

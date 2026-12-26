@@ -493,7 +493,10 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
 
     expect(screen.getByRole("dialog", { name: "Data and Sync" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Data & Sync" })).toBeTruthy();
-    expect(screen.getByText(/Stored privately in your own Firebase account/i)).toBeTruthy();
+    expect(
+      screen.getByText(/private to your household, and local backup files always stay available/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Firebase/i)).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("Sign-in popup was blocked");
 
     // Clean labels without (JSON)
@@ -530,9 +533,8 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(screen.getByText(/North House · 2 members/i)).toBeTruthy();
     expect(screen.getByText(/Signed in as jordan@example.test/i)).toBeTruthy();
     expect(screen.getByText(/~80% of the cloud sync size limit/i)).toBeTruthy();
-    expect(
-      screen.getByText(/Also backed up locally on this device · Save a backup file anytime\./i),
-    ).toBeTruthy();
+    expect(screen.getByText(/^Local Backup Files$/i)).toBeTruthy();
+    expect(screen.getByText(/Save a backup copy to this device anytime\./i)).toBeTruthy();
     expect(screen.queryByText(/permanently erases local storage/i)).toBeNull();
 
     const syncNowBtn = screen.getByRole("button", { name: /Sync Now/i }) as HTMLButtonElement;

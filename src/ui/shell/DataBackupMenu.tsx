@@ -46,10 +46,19 @@ function formatDateShort(isoTimestamp: string): string {
 }
 
 function formatShortTimestamp(isoTimestamp: string | null): string | null {
-  if (isoTimestamp === null || isoTimestamp.length < 16) {
+  if (isoTimestamp === null) {
     return null;
   }
-  return `${isoTimestamp.slice(0, 16).replace("T", " ")} UTC`;
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return isoTimestamp.length >= 16 ? isoTimestamp.slice(0, 16).replace("T", " ") : null;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 type TriggerTone = "default" | "unsaved" | "volatile" | "danger" | "warning" | "info" | "ready";
@@ -67,6 +76,7 @@ interface HeaderTriggerDisplay {
 interface PopoverGeometry {
   readonly top: number;
   readonly right: number;
+  readonly maxHeight: number;
 }
 
 function resolveHeaderTrigger(params: {
@@ -260,10 +270,26 @@ export function DataBackupMenu(): React.JSX.Element {
     }
     const rect = triggerEl.getBoundingClientRect();
     const viewportWidth = window.innerWidth || 0;
+    const viewportHeight = window.innerHeight || 800;
     const top = Math.max(8, Math.round(rect.bottom + 8));
     const right = viewportWidth > 0 ? Math.max(12, Math.round(viewportWidth - rect.right)) : 12;
-    setPopoverGeometry({ top, right });
-  }, []);
+    let bottomBoundary = viewportHeight - 16;
+    if (!isDesktop) {
+      const bottomNavRect = document
+        .querySelector('nav[aria-label="Primary navigation"]')
+        ?.getBoundingClientRect();
+      bottomBoundary =
+        bottomNavRect !== undefined && bottomNavRect.height > 0
+          ? Math.min(bottomBoundary, Math.floor(bottomNavRect.top) - 8)
+          : viewportHeight - 84;
+    }
+    const maxHeight = Math.max(220, Math.round(bottomBoundary - top));
+    setPopoverGeometry((prev) =>
+      prev !== null && prev.top === top && prev.right === right && prev.maxHeight === maxHeight
+        ? prev
+        : { top, right, maxHeight },
+    );
+  }, [isDesktop]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -362,9 +388,8 @@ export function DataBackupMenu(): React.JSX.Element {
         <section className={styles.syncSection}>
           <p className={styles.sectionLabel}>Cloud Sync</p>
           <p className={styles.syncReassurance}>
-            Keep your household synced across phone and computer. Stored privately in your own
-            Firebase account (free tier) — only people you allow can access it, and local backup
-            files always stay available.
+            Keep your household synced across phone and computer — private to your household, and
+            local backup files always stay available.
           </p>
           {sync.last_error !== null ? (
             <div className={styles.syncAlertBox} role="alert">
@@ -438,7 +463,7 @@ export function DataBackupMenu(): React.JSX.Element {
               </p>
             ) : null}
           </div>
-          <div className={styles.actionGroup}>
+          <div className={styles.actionGroupRow}>
             <button
               type="button"
               className={`${styles.actionButton} ${styles.primaryButton}`}
@@ -519,7 +544,7 @@ export function DataBackupMenu(): React.JSX.Element {
             </div>
           ) : null}
 
-          <div className={styles.actionGroup}>
+          <div className={styles.actionGroupRow}>
             <button
               type="button"
               className={syncNowClass}
@@ -554,7 +579,7 @@ export function DataBackupMenu(): React.JSX.Element {
               this device until you choose.
             </p>
           </div>
-          <div className={styles.actionGroup}>
+          <div className={styles.actionGroupRow}>
             <button
               type="button"
               className={`${styles.actionButton} ${styles.primaryButton}`}
@@ -606,13 +631,16 @@ export function DataBackupMenu(): React.JSX.Element {
       errorCode !== "AUTH_POPUP_BLOCKED" &&
       errorCode !== "AUTH_FAILED";
 
+    const hasTwoErrorActions =
+      sync.user !== null && (errorCode === "UNSUPPORTED_REMOTE_SCHEMA" || isRetryable);
+
     return (
       <section className={styles.syncSection}>
         <p className={styles.sectionLabel}>Cloud Sync</p>
         <div className={styles.syncAlertBox} role="alert">
           <p className={styles.syncAlertText}>{errorMessage}</p>
         </div>
-        <div className={styles.actionGroup}>
+        <div className={hasTwoErrorActions ? styles.actionGroupRow : styles.actionGroup}>
           {errorCode === "UNSUPPORTED_REMOTE_SCHEMA" ? (
             <button
               type="button"
@@ -668,7 +696,7 @@ export function DataBackupMenu(): React.JSX.Element {
       ? {
           top: `${popoverGeometry.top}px`,
           right: `${popoverGeometry.right}px`,
-          maxHeight: `calc(100dvh - ${popoverGeometry.top + 16}px)`,
+          maxHeight: `${popoverGeometry.maxHeight}px`,
         }
       : undefined;
 
@@ -723,11 +751,13 @@ export function DataBackupMenu(): React.JSX.Element {
           </>
         ) : (
           <>
-            <p className={styles.summaryLead}>Stored locally on this device</p>
+            <p className={styles.summaryLead}>
+              {isCloudActivelyConnected ? "Local Backup Files" : "Stored locally on this device"}
+            </p>
             <p className={styles.summaryDetail}>{freshnessLine}</p>
             <p className={styles.summaryDetail}>
               {isCloudActivelyConnected
-                ? "Also backed up locally on this device · Save a backup file anytime."
+                ? "Save a backup copy to this device anytime."
                 : "Clearing browser site data permanently erases local storage."}
             </p>
           </>
@@ -737,8 +767,9 @@ export function DataBackupMenu(): React.JSX.Element {
       {showLocalNudge ? (
         <div className={styles.nudgeBox} role="status">
           <p className={styles.nudgeText}>
-            It has been a while since your last backup file. Save a quick JSON copy to keep your
-            household plan safe.
+            {isSyncConfigured
+              ? "It has been a while since your last backup file. Save a quick backup copy to keep your household plan safe."
+              : "It has been a while since your last backup file. Save a quick JSON copy to keep your household plan safe."}
           </p>
           <button
             type="button"
