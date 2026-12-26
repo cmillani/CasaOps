@@ -68,6 +68,7 @@ All global stacking contexts in `src/ui/` must use the canonical `--z-*` tokens 
    - Render inside an `AppShell`-managed overlay slot, **or**
    - Anchor above the bottom chrome using `bottom: var(--mobile-bottom-clearance)` (`calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3))`) with explicit `--z-toast` elevation and horizontal/vertical clearance from `AppShell.fab`.
 3. **Zero Overlap Between Concurrent Fixed Overlays:** Any simultaneously visible fixed surfaces (for example, `PwaUpdateBanner` + `bottomNav` + `fab`) must have non-overlapping bounding boxes, and every interactive button inside them must remain fully inside the viewport and pass real-browser hit-testing.
+4. **Error Notice Visibility in High-Elevation Overlays:** High-elevation full-screen overlays (such as `EntityInspectionDrawer` at `--z-drawer` or modals at `--z-modal`) that occlude `AppShell` must visibly surface global and local operational error notices (`errorNotice`) with dismiss controls rather than leaving them trapped behind the overlay.
 
 ---
 
@@ -89,6 +90,8 @@ All UI views must uphold these deterministic geometric invariants at **mobile (`
    - All desktop filter dropdowns and floating popovers must use the shared [`src/ui/hooks/useDismissiblePopover.ts`](../src/ui/hooks/useDismissiblePopover.ts) hook, which listens to `pointerdown` in the **capture phase** (`true`) so clicks inside canvas/pan-zoom surfaces (such as React Flow) or empty space in the same toolbar row always close the active popover cleanly, alongside `Escape`.
 7. **Deterministic PWA Update Reload Lifecycle:**
    - When `PwaUpdateBanner` renders `needRefresh` (`"A new version of CasaOps is available."`), clicking `Later` dismisses the banner without reloading, while clicking `Reload` must deterministically activate the waiting service worker (`SKIP_WAITING`) and reload the page (listening to `navigator.serviceWorker` `controllerchange` with a safe reload fallback so `Reload` never silently no-ops).
+8. **Mobile Soft-Keyboard Tap Preservation (`onPointerDown`):**
+   - In drawers, modals, and nested candidate pickers containing search/filter inputs, candidate item selection buttons must intercept `onPointerDown` with `event.preventDefault()` to prevent virtual soft-keyboard dismissal and dynamic viewport geometry shifts (`100dvh` resize) between `touchstart` and `touchend`, ensuring tap/click events fire deterministically on mobile touchscreens.
 
 ---
 

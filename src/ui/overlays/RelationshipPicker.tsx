@@ -32,8 +32,11 @@ export type RelationshipPickerMode =
 export interface RelationshipPickerProps {
   readonly entityId: EntityId;
   readonly mode: RelationshipPickerMode;
-  readonly onSelectCandidate: (candidateId: EntityId | null) => Promise<void>;
-  readonly onLinkAsBlockedByInstead?: (deliverableId: EntityId, taskId: EntityId) => Promise<void>;
+  readonly onSelectCandidate: (candidateId: EntityId | null) => Promise<boolean | undefined>;
+  readonly onLinkAsBlockedByInstead?: (
+    deliverableId: EntityId,
+    taskId: EntityId,
+  ) => Promise<boolean | undefined>;
   readonly onClose: () => void;
 }
 
@@ -186,11 +189,12 @@ export function RelationshipPicker({
   onLinkAsBlockedByInstead,
   onClose,
 }: RelationshipPickerProps): React.JSX.Element {
-  const { graph } = useCasaOpsApp();
+  const { graph, errorNotice } = useCasaOpsApp();
   const [query, setQuery] = useState("");
   const [expandedDiagnosticId, setExpandedDiagnosticId] = useState<EntityId | null>(null);
   const [pendingAdvisory, setPendingAdvisory] = useState<PendingAdvisory | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const sourceLookup = getEntity(graph, entityId);
 
@@ -626,8 +630,14 @@ export function RelationshipPicker({
     }
 
     setIsBusy(true);
+    setLocalError(null);
     try {
-      await onSelectCandidate(item.id);
+      const res = await onSelectCandidate(item.id);
+      if (res === false) {
+        setLocalError("Could not link item. Please check requirements or retry.");
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to link item. Please try again.");
     } finally {
       setIsBusy(false);
     }
@@ -636,8 +646,14 @@ export function RelationshipPicker({
   const handleSelectTopLevel = async () => {
     if (isBusy || currentParentId === null) return;
     setIsBusy(true);
+    setLocalError(null);
     try {
-      await onSelectCandidate(null);
+      const res = await onSelectCandidate(null);
+      if (res === false) {
+        setLocalError("Could not set parent. Please try again.");
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to set parent. Please try again.");
     } finally {
       setIsBusy(false);
     }
@@ -654,9 +670,21 @@ export function RelationshipPicker({
       return;
     }
     setIsBusy(true);
+    setLocalError(null);
     try {
-      await onLinkAsBlockedByInstead(pendingAdvisory.deliverableId, pendingAdvisory.taskId);
-      setPendingAdvisory(null);
+      const res = await onLinkAsBlockedByInstead(
+        pendingAdvisory.deliverableId,
+        pendingAdvisory.taskId,
+      );
+      if (res === false) {
+        setLocalError("Could not link prerequisite. Please try again.");
+      } else {
+        setPendingAdvisory(null);
+      }
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Failed to link prerequisite. Please try again.",
+      );
     } finally {
       setIsBusy(false);
     }
@@ -667,9 +695,18 @@ export function RelationshipPicker({
       return;
     }
     setIsBusy(true);
+    setLocalError(null);
     try {
-      await onSelectCandidate(pendingAdvisory.candidateId);
-      setPendingAdvisory(null);
+      const res = await onSelectCandidate(pendingAdvisory.candidateId);
+      if (res === false) {
+        setLocalError("Could not link delivery step. Please try again.");
+      } else {
+        setPendingAdvisory(null);
+      }
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Failed to link delivery step. Please try again.",
+      );
     } finally {
       setIsBusy(false);
     }
@@ -704,6 +741,10 @@ export function RelationshipPicker({
         })?.explanationMessage ?? "Cannot link as Blocked By.")
       : null;
 
+  const actionBadgeLabel =
+    mode === "parent_of" ? "+ Select" : mode === "bundle_members" ? "+ Add" : "+ Link";
+  const displayedError = localError ?? errorNotice;
+
   return (
     <section
       className={styles.picker}
@@ -721,6 +762,23 @@ export function RelationshipPicker({
           <X size={16} aria-hidden="true" />
         </button>
       </div>
+
+      {displayedError !== null && (
+        <div className={styles.errorBanner} role="alert">
+          <AlertTriangle size={15} aria-hidden="true" className={styles.errorIcon} />
+          <span className={styles.errorMessage}>{displayedError}</span>
+          {localError !== null && (
+            <button
+              type="button"
+              className={styles.errorDismissButton}
+              aria-label="Dismiss error"
+              onClick={() => setLocalError(null)}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       {mode === "actions_pushing_gate" && (
         <p className={styles.helperNote}>
@@ -740,7 +798,19 @@ export function RelationshipPicker({
           className={styles.searchInput}
           placeholder="Search items..."
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            if (localError !== null) setLocalError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              const firstAllowed = filteredCandidates.find((c) => c.statusKind === "allowed");
+              if (firstAllowed !== undefined) {
+                void handleCandidateClick(firstAllowed);
+              }
+            }
+          }}
         />
       </div>
 
@@ -794,12 +864,19 @@ export function RelationshipPicker({
           type="button"
           className={`${styles.candidateButton} ${currentParentId === null ? styles.candidateDimmed : ""}`}
           aria-disabled={currentParentId === null ? "true" : undefined}
+          onPointerDown={(event) => event.preventDefault()}
           onClick={() => void handleSelectTopLevel()}
         >
           <span className={styles.candidateMain}>
             <span className={styles.candidateTitle}>None (Top-level)</span>
           </span>
-          {currentParentId === null && <span className={styles.badge}>Current</span>}
+          <span className={styles.candidateMeta}>
+            {currentParentId === null ? (
+              <span className={styles.badge}>Current</span>
+            ) : (
+              <span className={styles.actionBadge}>+ Select</span>
+            )}
+          </span>
         </button>
       )}
 
@@ -820,6 +897,7 @@ export function RelationshipPicker({
                   style={indentPx > 0 ? { paddingLeft: `${12 + indentPx}px` } : undefined}
                   aria-disabled={isDimmed ? "true" : undefined}
                   aria-expanded={item.statusKind === "disallowed" ? isExpanded : undefined}
+                  onPointerDown={(event) => event.preventDefault()}
                   onClick={() => void handleCandidateClick(item)}
                 >
                   <span className={styles.candidateMain}>
@@ -827,6 +905,9 @@ export function RelationshipPicker({
                     <span className={styles.candidateSub}>{item.subtitle}</span>
                   </span>
                   <span className={styles.candidateMeta}>
+                    {item.statusKind === "allowed" && (
+                      <span className={styles.actionBadge}>{actionBadgeLabel}</span>
+                    )}
                     {item.badgeLabel !== null &&
                       (item.statusKind === "disallowed" ? (
                         <span className={styles.warningBadge}>

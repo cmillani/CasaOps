@@ -2032,4 +2032,74 @@ describe("EntityInspectionDrawer", () => {
     ).toBeInTheDocument();
     expect(screen.getByDisplayValue("Unsent field measurement note")).toHaveAttribute("readonly");
   });
+
+  it("renders errorNotice alert banner with dismiss button visibly inside the drawer body", async () => {
+    const user = userEvent.setup();
+    const dismissErrorNotice = vi.fn();
+    const initialGraph = buildRichGraph();
+
+    const ctx = createMockAppContext({
+      graph: initialGraph,
+      today: TODAY,
+      drawerStack: ["task_1"],
+      errorNotice: "Storage quota exceeded while saving dependency",
+      dismissErrorNotice,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const alertBanner = screen.getByRole("alert");
+    expect(alertBanner).toHaveTextContent(/storage quota exceeded while saving dependency/i);
+
+    const dismissBtn = within(alertBanner).getByRole("button", { name: /dismiss error/i });
+    await user.click(dismissBtn);
+    expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens RelationshipPicker and calls addDependencyEdge when linking Blocked By prerequisite", async () => {
+    const user = userEvent.setup();
+    const addDependencyEdge = vi.fn(async () => true);
+    const initialGraph = buildRichGraph();
+    const gateRes = createGate(
+      initialGraph,
+      { title: "Permit Clearance", ball_in_court: "me" },
+      { now: NOW, nextId: () => "gate_test" },
+    );
+    if (!gateRes.ok) throw new Error(gateRes.error.message);
+
+    const ctx = createMockAppContext({
+      graph: gateRes.value.graph,
+      today: TODAY,
+      drawerStack: ["task_1"],
+      addDependencyEdge,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Click + Link in Blocked By section
+    const blockedByHeader = screen.getByRole("heading", { name: /blocked by/i });
+    const blockedBySection = blockedByHeader.closest("section");
+    if (blockedBySection === null) {
+      throw new Error("Blocked by section not found");
+    }
+    const linkButton = within(blockedBySection).getByRole("button", { name: /\+ link/i });
+    await user.click(linkButton);
+
+    // Picker should be open
+    expect(screen.getByRole("region", { name: /link prerequisite/i })).toBeInTheDocument();
+
+    // Select candidate
+    const candidateBtn = screen.getByRole("button", { name: /permit clearance/i });
+    await user.click(candidateBtn);
+
+    expect(addDependencyEdge).toHaveBeenCalledWith("task_1", "gate_test");
+  });
 });

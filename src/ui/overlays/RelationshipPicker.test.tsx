@@ -520,4 +520,65 @@ describe("RelationshipPicker", () => {
       screen.getByText(/advancing actions stay unblocked while this gate is locked/i),
     ).toBeInTheDocument();
   });
+
+  it("intercepts onPointerDown with preventDefault on candidate buttons to prevent mobile virtual keyboard blur", () => {
+    renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+    });
+
+    const candidateBtn = screen.getByRole("button", { name: /city permit/i });
+    const pointerDownEvent = new MouseEvent("pointerdown", { cancelable: true, bubbles: true });
+    candidateBtn.dispatchEvent(pointerDownEvent);
+
+    expect(pointerDownEvent.defaultPrevented).toBe(true);
+  });
+
+  it("links the first allowed candidate when Enter is pressed in the search input", () => {
+    const { onSelectCandidate } = renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+    });
+
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.change(searchInput, { target: { value: "City" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+
+    expect(onSelectCandidate).toHaveBeenCalledWith("g_parent");
+  });
+
+  it("renders an explicit action badge (+ Link) on allowed candidate rows", () => {
+    renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+    });
+
+    const candidateBtn = screen.getByRole("button", { name: /city permit/i });
+    expect(within(candidateBtn).getByText(/\+ Link/i)).toBeInTheDocument();
+  });
+
+  it("surfaces error notice when candidate selection fails or errorNotice is present", async () => {
+    const user = userEvent.setup();
+    renderPicker(
+      {
+        entityId: "d_2",
+        mode: "blocked_by",
+        onSelectCandidate: vi.fn(async () => {
+          throw new Error("IndexedDB quota exceeded");
+        }),
+      },
+      {
+        errorNotice: "Database version conflict in storage",
+      },
+    );
+
+    // Initial global errorNotice is visible inside picker
+    expect(screen.getByRole("alert")).toHaveTextContent(/database version conflict/i);
+
+    // Local error from failed candidate selection is surfaced
+    const candidateBtn = screen.getByRole("button", { name: /city permit/i });
+    await user.click(candidateBtn);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/quota exceeded/i);
+  });
 });

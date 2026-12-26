@@ -562,6 +562,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                   <button
                     type="button"
                     className={styles.shortcutButton}
+                    onPointerDown={(event) => event.preventDefault()}
                     onClick={() => {
                       navigateFocusSegment("do-now");
                       closeQuickSearch();
@@ -573,6 +574,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                   <button
                     type="button"
                     className={styles.shortcutButton}
+                    onPointerDown={(event) => event.preventDefault()}
                     onClick={() => {
                       navigateFocusSegment("waiting");
                       closeQuickSearch();
@@ -584,6 +586,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                   <button
                     type="button"
                     className={styles.shortcutButton}
+                    onPointerDown={(event) => event.preventDefault()}
                     onClick={() => {
                       navigateFocusSegment("blocked");
                       closeQuickSearch();
@@ -604,6 +607,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                         <button
                           type="button"
                           className={styles.resultMainButton}
+                          onPointerDown={(event) => event.preventDefault()}
                           onClick={() => handleSelectEntity(item.id)}
                         >
                           <span className={styles.resultText}>
@@ -625,6 +629,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                           type="button"
                           className={styles.reopenButton}
                           aria-label={`Reopen ${item.title}`}
+                          onPointerDown={(event) => event.preventDefault()}
                           onClick={() => {
                             void handleReopen(item.id);
                           }}
@@ -666,6 +671,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                     <button
                       type="button"
                       className={styles.resultMainButton}
+                      onPointerDown={(event) => event.preventDefault()}
                       onClick={() => handleSelectEntity(item.id)}
                     >
                       <span className={styles.resultText}>
@@ -692,6 +698,7 @@ export function QuickSearchModal(): React.JSX.Element | null {
                         type="button"
                         className={styles.reopenButton}
                         aria-label={`Reopen ${item.title}`}
+                        onPointerDown={(event) => event.preventDefault()}
                         onClick={() => {
                           void handleReopen(item.id);
                         }}

@@ -202,6 +202,7 @@ export function PrecedenceCandidatePicker({
           aria-disabled={isDimmed ? "true" : undefined}
           aria-expanded={isDimmed ? isExpanded : undefined}
           aria-pressed={!isDimmed ? option.isSelected : undefined}
+          onPointerDown={(event) => event.preventDefault()}
           onClick={() => handleOptionActivate(entry)}
         >
           <span className={styles.optionMain}>
@@ -294,6 +295,15 @@ export function PrecedenceCandidatePicker({
             placeholder="Search items..."
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const firstAllowed = activeOptions.find((entry) => entry.option.check.allowed);
+                if (firstAllowed !== undefined) {
+                  handleOptionActivate(firstAllowed);
+                }
+              }
+            }}
           />
         </div>
 

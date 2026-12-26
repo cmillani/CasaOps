@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -465,5 +465,29 @@ describe("QuickSearchModal", () => {
     // Backdrop click closes
     await user.click(screen.getByRole("button", { name: /Close Quick Search backdrop/i }));
     expect(closeQuickSearch).toHaveBeenCalled();
+  });
+
+  it("intercepts onPointerDown with preventDefault on shortcut and result buttons to prevent mobile keyboard blur", async () => {
+    const graph = buildSearchGraph();
+    renderQuickSearch({
+      graph,
+      inspectEntity: vi.fn(),
+      reopenEntity: vi.fn(),
+      closeQuickSearch: vi.fn(),
+      navigateFocusSegment: vi.fn(),
+    });
+
+    const shortcutBtn = screen.getByRole("button", { name: /Go to Do Now/i });
+    const pointerDownEvent = new MouseEvent("pointerdown", { cancelable: true, bubbles: true });
+    shortcutBtn.dispatchEvent(pointerDownEvent);
+    expect(pointerDownEvent.defaultPrevented).toBe(true);
+
+    const input = screen.getByRole("combobox", { name: /search/i });
+    fireEvent.change(input, { target: { value: "Bath 1" } });
+
+    const resultBtn = screen.getByRole("button", { name: /Bath 1 Vanity Wall/i });
+    const resultPointerDown = new MouseEvent("pointerdown", { cancelable: true, bubbles: true });
+    resultBtn.dispatchEvent(resultPointerDown);
+    expect(resultPointerDown.defaultPrevented).toBe(true);
   });
 });
