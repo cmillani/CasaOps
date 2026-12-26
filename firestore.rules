@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/households/$(householdId))
+        && request.auth.uid in get(/databases/$(database)/documents/households/$(householdId)).data.member_uids;
+    }
+
+    function hasValidStateFields(data) {
+      return data.keys().hasOnly([
+          'schema_version',
+          'revision',
+          'exported_at',
+          'payload_checksum',
+          'payload_json',
+          'updated_at',
+          'updated_by_uid',
+          'updated_by_label'
+        ])
+        && data.schema_version is int
+        && data.schema_version >= 1
+        && data.revision is int
+        && data.revision >= 1
+        && data.exported_at is string
+        && data.exported_at.size() >= 20
+        && data.exported_at.size() <= 40
+        && data.payload_checksum is string
+        && data.payload_checksum.size() == 64
+        && data.payload_json is string
+        && data.payload_json.toUtf8().size() >= 2
+        && data.payload_json.toUtf8().size() <= 900000
+        && data.updated_at is string
+        && data.updated_at.size() >= 20
+        && data.updated_at.size() <= 40
+        && data.updated_by_uid is string
+        && data.updated_by_uid == request.auth.uid
+        && data.updated_by_label is string
+        && data.updated_by_label.size() >= 1
+        && data.updated_by_label.size() <= 60;
+    }
+
+    // Household metadata: allowlisted members may read/query only households containing their UID.
+    // Creating/editing/deleting households is admin-only (Firebase Console) in Phase 2.
+    match /households/{householdId} {
+      allow get, list: if isSignedIn()
+        && request.auth.uid in resource.data.member_uids;
+      allow create, update, delete: if false;
+
+      // Authoritative whole-graph state document
+      match /state/current {
+        allow get: if isHouseholdMember(householdId);
+        allow list, delete: if false;
+
+        allow create: if isHouseholdMember(householdId)
+          && hasValidStateFields(request.resource.data)
+          && request.resource.data.revision == 1;
+
+        allow update: if isHouseholdMember(householdId)
+          && hasValidStateFields(request.resource.data)
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.schema_version >= resource.data.schema_version;
+      }
+    }
+  }
+}
