@@ -8,6 +8,7 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addReferenceSpec,
   addTimelineNote,
   createBundle,
   createContact,
@@ -16,6 +17,7 @@ import {
   createGate,
   createSpace,
   createTask,
+  deleteEntity,
   transitionStatus,
   updateTask,
 } from "../../domain";
@@ -437,12 +439,16 @@ describe("EntityInspectionDrawer", () => {
     });
   });
 
-  it("omits Pause (Defer) and Cancel on Gate entities and shows inline disabled reasons on blocked Gate", () => {
-    renderDrawer({ drawerStack: ["gate_parent"] });
+  it("omits Pause (Defer) and Cancel on Gate entities, exposes Delete Gate in overflow, and shows inline disabled reasons on blocked Gate", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderDrawer({ drawerStack: ["gate_parent"] });
 
-    // Overflow menu (Pause / Cancel) strictly omitted on Gate
-    expect(screen.queryByRole("button", { name: /more actions/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/pause \(defer\)/i)).not.toBeInTheDocument();
+    // Overflow menu is available for all 6 entity types (AC-1), exposing Delete Gate while omitting Pause / Cancel
+    await user.click(screen.getByRole("button", { name: /more actions/i }));
+    expect(screen.queryByRole("menuitem", { name: /pause \(defer\)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^cancel$/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /delete gate/i }));
+    expect(ctx.openDeleteEntityModal).toHaveBeenCalledWith("gate_parent");
 
     // Gate parent has 1 locked sub-gate -> Unlock Gate disabled with inline reason
     const unlockBtn = screen.getByRole("button", { name: /unlock gate/i });
@@ -517,19 +523,22 @@ describe("EntityInspectionDrawer", () => {
 
     expect(screen.getByText("HVAC Vendors")).toBeInTheDocument();
     expect(screen.getByText("Compare warranties")).toBeInTheDocument();
-    expect(screen.getByText("Candidate")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /candidates/i })).toBeInTheDocument();
     expect(screen.getByText("Alex Rivera")).toBeInTheDocument();
     unmount();
 
     const { ctx } = renderDrawer({ drawerStack: ["contact_1"] });
     expect(screen.getByText("Alex Rivera")).toBeInTheDocument();
     expect(screen.getByText("HVAC Tech")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Overdue" })).toBeInTheDocument();
-    expect(screen.getByText("Wait for quote PDF")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /overdue \(1\)/i })).toBeInTheDocument();
+    const quoteButtons = screen.getAllByRole("button", { name: /wait for quote pdf/i });
+    expect(quoteButtons.length).toBeGreaterThanOrEqual(2);
     // Aggregated timeline entry from linked task_waiting
     expect(screen.getByText("Sent specs by email")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /wait for quote pdf/i }));
+    const firstQuoteBtn = quoteButtons[0];
+    if (!firstQuoteBtn) throw new Error("Expected Wait for quote PDF button");
+    await user.click(firstQuoteBtn);
     expect(ctx.pushInspectEntity).toHaveBeenCalledWith("task_waiting");
   });
 
@@ -802,5 +811,566 @@ describe("EntityInspectionDrawer", () => {
     expect(screen.getByText("Downstream task")).toBeInTheDocument();
     expect(screen.queryByText("Still blocked")).not.toBeInTheDocument();
     expect(screen.queryByText("Unblocks right away")).not.toBeInTheDocument();
+  });
+
+  it("labels Back button as '← Back to <Previous Entity>', yields Escape to new #11 modals, and exposes Delete <EntityType> in overflow for all 6 types (AC-1)", async () => {
+    const user = userEvent.setup();
+
+    // 1. Back button shows previous entity title
+    const { unmount: unmountBack } = renderDrawer({ drawerStack: ["deliv_1", "task_1"] });
+    expect(screen.getByRole("button", { name: /back to new range hood/i })).toBeInTheDocument();
+    unmountBack();
+
+    // 2. Escape yields to new #11 higher modals (bulkWireModal, deleteEntityModalId, createModal, specsPreviewTarget)
+    const higherModals: Partial<CasaOpsAppContextValue>[] = [
+      { bulkWireModal: { gateId: "gate_child" } },
+      { deleteEntityModalId: "task_1" },
+      { createModal: { kind: "bundle" } },
+      { specsPreviewTarget: { entityType: "task", entityId: "task_1" } },
+    ];
+    for (const modalState of higherModals) {
+      const { ctx, unmount } = renderDrawer({ drawerStack: ["task_1"], ...modalState });
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(ctx.closeInspectEntity).not.toHaveBeenCalled();
+      unmount();
+    }
+
+    // 3. Universal overflow menu with Delete <EntityType> across all 6 entity types
+    const entities: readonly { readonly id: string; readonly deleteLabel: RegExp }[] = [
+      { id: "space_1", deleteLabel: /delete space/i },
+      { id: "gate_child", deleteLabel: /delete gate/i },
+      { id: "deliv_1", deleteLabel: /delete deliverable/i },
+      { id: "task_done", deleteLabel: /delete task/i },
+      { id: "bundle_1", deleteLabel: /delete bundle/i },
+      { id: "contact_1", deleteLabel: /delete contact/i },
+    ];
+    for (const { id, deleteLabel } of entities) {
+      const { ctx, unmount } = renderDrawer({ drawerStack: [id] });
+      await user.click(screen.getByRole("button", { name: /more actions/i }));
+      await user.click(screen.getByRole("menuitem", { name: deleteLabel }));
+      expect(ctx.openDeleteEntityModal).toHaveBeenCalledWith(id);
+      unmount();
+    }
+  });
+
+  it("embeds ReferenceSpecsCard on Space Detail with dirty close guard and surfaces Specs (N) chip on Task & Deliverable Detail (AC-2, AC-9)", async () => {
+    const user = userEvent.setup();
+    let graph = buildRichGraph();
+    const specRes = addReferenceSpec(
+      graph,
+      {
+        entity_id: "space_1",
+        kind: "note",
+        label: "Cabinet opening",
+        value: "76cm x 90cm",
+      },
+      { now: NOW, nextId: () => "spec_1" },
+    );
+    if (!specRes.ok) throw new Error(specRes.error.message);
+    graph = specRes.value.graph;
+
+    // 1. Space Detail embeds ReferenceSpecsCard and confirms closing when ReferenceSpecsCard is dirty
+    const { ctx: spaceCtx, unmount: unmountSpace } = renderDrawer({
+      graph,
+      drawerStack: ["space_1"],
+    });
+    expect(screen.getByText("Cabinet opening")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /\+ add spec/i }));
+    await user.type(screen.getByLabelText(/^label$/i), "Paint code");
+
+    // Clicking Close prompts "Discard unsaved changes?" instead of immediately closing
+    await user.click(screen.getByRole("button", { name: /close drawer/i }));
+    expect(spaceCtx.closeInspectEntity).not.toHaveBeenCalled();
+    expect(screen.getByText(/discard unsaved changes\?/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /keep editing/i }));
+    expect(screen.queryByText(/discard unsaved changes\?/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /close drawer/i }));
+    await user.click(screen.getByRole("button", { name: /^discard$/i }));
+    expect(spaceCtx.closeInspectEntity).toHaveBeenCalledTimes(1);
+    unmountSpace();
+
+    // 2. Deliverable Detail surfaces Specs (1) chip opening openSpecsPreview
+    const { ctx: delivCtx, unmount: unmountDeliv } = renderDrawer({
+      graph,
+      drawerStack: ["deliv_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /specs \(1\)/i }));
+    expect(delivCtx.openSpecsPreview).toHaveBeenCalledWith({
+      entityType: "deliverable",
+      entityId: "deliv_1",
+    });
+    unmountDeliv();
+
+    // 3. Task Detail inherits space specs from deliv_1 -> surfaces Specs (1) chip
+    const { ctx: taskCtx } = renderDrawer({
+      graph,
+      drawerStack: ["task_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /specs \(1\)/i }));
+    expect(taskCtx.openSpecsPreview).toHaveBeenCalledWith({
+      entityType: "task",
+      entityId: "task_1",
+    });
+  });
+
+  it("renders delegated Gate guidance note, Actions Pushing This Gate scroll target, and Link to Bundle button (AC-3)", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    const { ctx } = renderDrawer({
+      drawerStack: ["gate_child"],
+      drawerScrollTarget: "advances-actions",
+    });
+
+    // gate_child is delegated to task_1 -> shows exact delegated guidance note
+    expect(
+      screen.getByText(
+        /tracked by action\(s\) below — update follow-ups there unless setting a gate reminder\./i,
+      ),
+    ).toBeInTheDocument();
+
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(ctx.clearDrawerScrollTarget).toHaveBeenCalledTimes(1);
+
+    // Link to Bundle opens bulkWireModal({ gateId })
+    await user.click(screen.getByRole("button", { name: /link to bundle/i }));
+    expect(ctx.openBulkWireModal).toHaveBeenCalledWith({ gateId: "gate_child" });
+  });
+
+  it("supports immediate structured controls, free-text Save/Cancel with multi-tab stale-draft warning, remote-delete copyable recovery, and dirty Back/Close guard (AC-9)", async () => {
+    const user = userEvent.setup();
+    const initialGraph = buildRichGraph();
+    const ctx = createMockAppContext({
+      graph: initialGraph,
+      today: TODAY,
+      drawerStack: ["deliv_1", "task_1"],
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Structured controls commit immediately
+    await user.selectOptions(screen.getByLabelText(/^priority$/i), "P1");
+    expect(ctx.updateTaskFields).toHaveBeenCalledWith("task_1", { priority: "P1" });
+
+    await user.selectOptions(screen.getByLabelText(/execution type/i), "");
+    expect(ctx.updateTaskFields).toHaveBeenCalledWith("task_1", { execution_type: null });
+
+    await user.selectOptions(screen.getByLabelText(/^turn$/i), "external");
+    expect(ctx.setEntityBallInCourt).toHaveBeenCalledWith("task_1", "external");
+
+    // Free-text Description editor: open, type draft, blur does NOT save
+    await user.click(screen.getByRole("button", { name: /edit description/i }));
+    const descBox = screen.getByLabelText(/^description$/i);
+    await user.clear(descBox);
+    await user.type(descBox, "Local typed description");
+    fireEvent.blur(descBox);
+    expect(ctx.updateTaskFields).not.toHaveBeenCalledWith("task_1", {
+      description: "Local typed description",
+    });
+
+    // Unrelated update preserves draft silently with zero warning banner
+    const unrelatedGraphRes = updateTask(
+      initialGraph,
+      "task_2",
+      { description: "Other task changed" },
+      { now: "2026-04-10T10:05:00Z" },
+    );
+    if (!unrelatedGraphRes.ok) throw new Error(unrelatedGraphRes.error.message);
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, graph: unrelatedGraphRes.value.graph }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByLabelText(/^description$/i)).toHaveValue("Local typed description");
+    expect(screen.queryByText(/updated in another tab/i)).not.toBeInTheDocument();
+
+    // Remote field change on task_1 description shows stale-draft warning and preserves draft
+    const conflictGraphRes = updateTask(
+      initialGraph,
+      "task_1",
+      { description: "Remote tab description" },
+      { now: "2026-04-10T10:10:00Z" },
+    );
+    if (!conflictGraphRes.ok) throw new Error(conflictGraphRes.error.message);
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, graph: conflictGraphRes.value.graph }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(
+      screen.getByText(
+        /updated in another tab — save replaces the newer text, or discard & load latest\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/^description$/i)).toHaveValue("Local typed description");
+
+    // Clicking Back while dirty prompts confirmation
+    await user.click(screen.getByRole("button", { name: /back to new range hood/i }));
+    expect(ctx.popInspectEntity).not.toHaveBeenCalled();
+    expect(screen.getByText(/discard unsaved changes\?/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /keep editing/i }));
+
+    // Remote deletion while editing keeps draft in read-only copyable recovery banner and disables Save
+    const delRes = deleteEntity(initialGraph, "task_1", { now: NOW });
+    if (!delRes.ok) throw new Error(delRes.error.message);
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, graph: delRes.value.graph }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(
+      screen.getByText(/this item was deleted in another tab — copy your text before closing/i),
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Local typed description")).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+  });
+
+  it("enforces discovery Task subtask guardrail with Expand into Follow-up Work or Blocks / Unlocks jump (AC-10)", async () => {
+    const user = userEvent.setup();
+    let graph = buildRichGraph();
+    const discRes = createTask(
+      graph,
+      { title: "Research induction models", execution_type: "discovery" },
+      { now: NOW, nextId: () => "task_disc" },
+    );
+    if (!discRes.ok) throw new Error(discRes.error.message);
+    graph = discRes.value.graph;
+
+    // 1. With onExpandDiscovery provided
+    const onExpandDiscovery = vi.fn();
+    const { unmount } = renderDrawer({
+      graph,
+      drawerStack: ["task_disc"],
+      onExpandDiscovery,
+    });
+
+    const addSubtaskBtn = screen.getByRole("button", { name: /\+ add subtask/i });
+    expect(addSubtaskBtn).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByText(/research tasks expand into follow-up work instead of subtasks/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /expand into follow-up work/i }));
+    expect(onExpandDiscovery).toHaveBeenCalledWith("task_disc");
+    unmount();
+
+    // 2. Without onExpandDiscovery -> offers Link follow-up in Blocks / Unlocks
+    renderDrawer({
+      graph,
+      drawerStack: ["task_disc"],
+      onExpandDiscovery: undefined,
+    });
+    await user.click(screen.getByRole("button", { name: /link follow-up in blocks \/ unlocks/i }));
+    // Opens the Blocks / Unlocks RelationshipPicker
+    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+  });
+
+  it("renders Bundle Detail vendor role groups, rejected-vendor open outreach warning, inline role change, + Create New Contact, Link Gate, and Gate-free + Add Items (AC-6)", async () => {
+    const user = userEvent.setup();
+    let graph = buildRichGraph();
+
+    // Add a 3rd contact as Rejected and a 4th contact with null role
+    const cRej = createContact(
+      graph,
+      { name: "Sam Patel", role_or_trade: "HVAC" },
+      { now: NOW, nextId: () => "contact_rej" },
+    );
+    if (!cRej.ok) throw new Error(cRej.error.message);
+    graph = cRej.value.graph;
+
+    const cUntagged = createContact(
+      graph,
+      { name: "Morgan Chen", role_or_trade: "Electrician" },
+      { now: NOW, nextId: () => "contact_null" },
+    );
+    if (!cUntagged.ok) throw new Error(cUntagged.error.message);
+    graph = cUntagged.value.graph;
+
+    const hcRej = addHasContact(graph, "bundle_1", "contact_rej", "rejected");
+    if (!hcRej.ok) throw new Error(hcRej.error.message);
+    graph = hcRej.value.graph;
+
+    const hcNull = addHasContact(graph, "bundle_1", "contact_null", null);
+    if (!hcNull.ok) throw new Error(hcNull.error.message);
+    graph = hcNull.value.graph;
+
+    // Open outreach task linked to rejected vendor in bundle_1
+    const tOut = createTask(
+      graph,
+      {
+        title: "Follow up on Sam's revised bid",
+        execution_type: "outreach",
+        ball_in_court: "external",
+        follow_up_date: "2026-04-08",
+      },
+      { now: NOW, nextId: () => "task_out_rej" },
+    );
+    if (!tOut.ok) throw new Error(tOut.error.message);
+    graph = tOut.value.graph;
+
+    const inB = addInBundle(graph, "task_out_rej", "bundle_1");
+    if (!inB.ok) throw new Error(inB.error.message);
+    graph = inB.value.graph;
+
+    const hcOut = addHasContact(graph, "task_out_rej", "contact_rej", null);
+    if (!hcOut.ok) throw new Error(hcOut.error.message);
+    graph = hcOut.value.graph;
+
+    const { ctx } = renderDrawer({ graph, drawerStack: ["bundle_1"] });
+
+    // Role not set badge under Candidates
+    expect(screen.getByText(/role not set/i)).toBeInTheDocument();
+
+    // Rejected vendor warning for open outreach task
+    expect(screen.getByText(/1 open outreach task still linked/i)).toBeInTheDocument();
+
+    // Inline role change calls updateBundleVendorRole
+    const roleSelect = screen.getByLabelText(/role for alex rivera/i);
+    await user.selectOptions(roleSelect, "selected");
+    expect(ctx.updateBundleVendorRole).toHaveBeenCalledWith("bundle_1", "contact_1", "selected");
+
+    // + Create New Contact opens createModal with autoLinkRole: "candidate"
+    await user.click(screen.getByRole("button", { name: /\+ create new contact/i }));
+    expect(ctx.openCreateModal).toHaveBeenCalledWith({
+      kind: "contact",
+      autoLinkEntityId: "bundle_1",
+      autoLinkRole: "candidate",
+    });
+
+    // Link Gate opens bulkWireModal({ bundleId })
+    await user.click(screen.getByRole("button", { name: /link gate/i }));
+    expect(ctx.openBulkWireModal).toHaveBeenCalledWith({ bundleId: "bundle_1" });
+
+    // + Add Items excludes Gates
+    await user.click(screen.getByRole("button", { name: /\+ add items/i }));
+    expect(
+      screen.queryByRole("button", { name: /electrical inspection/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders Contact Detail complete operational partition with via <Bundle> Pin to contact, Blocked & Paused, expandable Bundles, Activity (N) jump, and timeline toggle (AC-8)", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    let graph = buildRichGraph();
+    let seq = 0;
+    const nextId = () => `ct_${++seq}`;
+
+    // Make contact_1 the ONLY selected vendor on a second bundle so its tasks resolve via <Bundle>
+    const bSel = createBundle(
+      graph,
+      { title: "Ductwork Window", kind: "work_window" },
+      { now: NOW, nextId: () => "bundle_sel" },
+    );
+    if (!bSel.ok) throw new Error(bSel.error.message);
+    graph = bSel.value.graph;
+
+    const hcSel = addHasContact(graph, "bundle_sel", "contact_1", "selected");
+    if (!hcSel.ok) throw new Error(hcSel.error.message);
+    graph = hcSel.value.graph;
+
+    // Unblocked my-turn task inherited via bundle_sel
+    const tVia = createTask(
+      graph,
+      { title: "Confirm duct gauge", ball_in_court: "me" },
+      { now: NOW, nextId: () => "task_via" },
+    );
+    if (!tVia.ok) throw new Error(tVia.error.message);
+    graph = tVia.value.graph;
+
+    const inBVia = addInBundle(graph, "task_via", "bundle_sel");
+    if (!inBVia.ok) throw new Error(inBVia.error.message);
+    graph = inBVia.value.graph;
+
+    // Blocked task directly linked to contact_1 -> must appear in collapsible Blocked & Paused
+    const tBlocked = createTask(
+      graph,
+      { title: "Install final diffuser", ball_in_court: "external" },
+      { now: NOW, nextId: () => "task_blocked" },
+    );
+    if (!tBlocked.ok) throw new Error(tBlocked.error.message);
+    graph = tBlocked.value.graph;
+
+    const depBlock = addDependency(graph, "task_blocked", "task_via");
+    if (!depBlock.ok) throw new Error(depBlock.error.message);
+    graph = depBlock.value.graph;
+
+    const hcBlocked = addHasContact(graph, "task_blocked", "contact_1", null);
+    if (!hcBlocked.ok) throw new Error(hcBlocked.error.message);
+    graph = hcBlocked.value.graph;
+
+    // Direct note on contact_1 so Direct Notes Only has content
+    const directNote = addTimelineNote(graph, "contact_1", "Prefers morning calls", {
+      now: "2026-04-10T09:00:00Z",
+      nextId,
+    });
+    if (!directNote.ok) throw new Error(directNote.error.message);
+    graph = directNote.value.graph;
+
+    const { ctx } = renderDrawer({ graph, drawerStack: ["contact_1"] });
+
+    // Header Activity (N) jump chip scrolls to activity timeline
+    const activityChip = screen.getByRole("button", { name: /activity \(2\)/i });
+    await user.click(activityChip);
+    expect(scrollIntoView).toHaveBeenCalled();
+
+    // via <Bundle> task appears in My Turn with Pin to contact button
+    expect(screen.getByText("Confirm duct gauge")).toBeInTheDocument();
+    expect(screen.getByText(/via ductwork window/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /pin to contact/i }));
+    expect(ctx.linkContactToEntity).toHaveBeenCalledWith("task_via", "contact_1", null);
+
+    // Blocked & Paused is collapsed by default, expands on click showing blocked task
+    const blockedToggle = screen.getByRole("button", { name: /blocked & paused \(1\)/i });
+    expect(blockedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Install final diffuser")).not.toBeInTheDocument();
+    await user.click(blockedToggle);
+    expect(blockedToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Install final diffuser")).toBeInTheDocument();
+
+    // Expandable bundle summary uses aria-expanded
+    const bundleExpandBtn = screen.getByRole("button", {
+      name: /show items in ductwork window/i,
+    });
+    expect(bundleExpandBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(bundleExpandBtn);
+    expect(bundleExpandBtn).toHaveAttribute("aria-expanded", "true");
+
+    // Aggregated Activity Timeline defaults to All Linked Activity with exact scope caption
+    expect(
+      screen.getByText(/directly linked items only — open any via <bundle> task/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Sent specs by email")).toBeInTheDocument();
+    expect(screen.getByText("Prefers morning calls")).toBeInTheDocument();
+
+    // Switch to Direct Notes Only -> updates scope caption and hides linked task note
+    await user.click(screen.getByRole("button", { name: /direct notes only/i }));
+    expect(screen.getByText(/notes saved directly on alex rivera only\./i)).toBeInTheDocument();
+    expect(screen.queryByText("Sent specs by email")).not.toBeInTheDocument();
+    expect(screen.getByText("Prefers morning calls")).toBeInTheDocument();
+  });
+
+  it("supports Bundle notes & Contact details calm editors (Save / Discard & Load Latest), Bundle Type, and Gate Unlock Date / Unlock Early (AC-3, AC-6, AC-9)", async () => {
+    const user = userEvent.setup();
+    const baseGraph = buildRichGraph();
+
+    // 1. Bundle Type immediate commit + Bundle Notes Save
+    const { ctx: bundleCtx, unmount: unmountBundle } = renderDrawer({
+      graph: baseGraph,
+      drawerStack: ["bundle_1"],
+    });
+    await user.selectOptions(screen.getByLabelText(/bundle type/i), "work_window");
+    expect(bundleCtx.updateBundleFields).toHaveBeenCalledWith("bundle_1", { kind: "work_window" });
+
+    await user.click(screen.getByRole("button", { name: /edit notes/i }));
+    const notesBox = screen.getByLabelText(/bundle notes/i);
+    await user.clear(notesBox);
+    await user.type(notesBox, "Include 5-year labor warranty");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => {
+      expect(bundleCtx.updateBundleFields).toHaveBeenCalledWith("bundle_1", {
+        notes: "Include 5-year labor warranty",
+      });
+    });
+    unmountBundle();
+
+    // 2. Contact details multi-field editor with Save
+    const { ctx: contactCtx, unmount: unmountContact } = renderDrawer({
+      graph: baseGraph,
+      drawerStack: ["contact_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /edit contact details/i }));
+    const roleInput = screen.getByLabelText(/role \/ trade/i);
+    await user.clear(roleInput);
+    await user.type(roleInput, "Master HVAC Tech");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => {
+      expect(contactCtx.updateContactFields).toHaveBeenCalledWith("contact_1", {
+        role_or_trade: "Master HVAC Tech",
+        phone: "+15551234567",
+        email: "alex@example.com",
+        notes: "Prefers text",
+      });
+    });
+    unmountContact();
+
+    // 3. Gate Unlock Date immediate commit & Unlock Early label on future-dated unblocked Gate
+    let gateGraph = createEmptyGraph();
+    const gFuture = createGate(
+      gateGraph,
+      { title: "HOA Window", unlock_date: "2026-04-20", ball_in_court: "me" },
+      { now: NOW, nextId: () => "g_future" },
+    );
+    if (!gFuture.ok) throw new Error(gFuture.error.message);
+    gateGraph = gFuture.value.graph;
+
+    const { ctx: gateCtx } = renderDrawer({
+      graph: gateGraph,
+      drawerStack: ["g_future"],
+    });
+    expect(screen.getByRole("button", { name: /unlock early/i })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText(/unlock date/i), {
+      target: { value: "2026-04-25" },
+    });
+    expect(gateCtx.updateGateFields).toHaveBeenCalledWith("g_future", {
+      unlock_date: "2026-04-25",
+    });
+    await user.click(screen.getByRole("button", { name: /clear date/i }));
+    expect(gateCtx.updateGateFields).toHaveBeenCalledWith("g_future", { unlock_date: null });
+  });
+
+  it("wires RelationshipPicker link/unlink actions inside Drawer and Contact inline My Turn / Check-In actions (AC-8, AC-10)", async () => {
+    const user = userEvent.setup();
+    let graph = buildRichGraph();
+    const tOutreach = createTask(
+      graph,
+      { title: "Get range hood quote", execution_type: "outreach" },
+      { now: NOW, nextId: () => "t_outreach" },
+    );
+    if (!tOutreach.ok) throw new Error(tOutreach.error.message);
+    graph = tOutreach.value.graph;
+
+    // 1. Deliverable Work to Deliver This -> Link existing task (outreach) -> Link as Blocked By instead
+    const { ctx: delivCtx, unmount: unmountDeliv } = renderDrawer({
+      graph,
+      drawerStack: ["deliv_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /link existing task/i }));
+    await user.click(screen.getByRole("button", { name: /get range hood quote/i }));
+    await user.click(screen.getByRole("button", { name: /link as blocked by instead/i }));
+    await waitFor(() => {
+      expect(delivCtx.addDependencyEdge).toHaveBeenCalledWith("deliv_1", "t_outreach");
+    });
+
+    // Unlink existing fulfills task_1 via Remove link button
+    const removeButtons = screen.getAllByRole("button", { name: /remove link/i });
+    const firstRemove = removeButtons[0];
+    if (!firstRemove) throw new Error("Expected Remove link button");
+    await user.click(firstRemove);
+    expect(delivCtx.removeFulfillsEdge).toHaveBeenCalledWith("task_1", "deliv_1");
+    unmountDeliv();
+
+    // 2. Contact Detail inline My Turn and Check-In (+2d) on Overdue task
+    const { ctx: contactCtx } = renderDrawer({
+      graph,
+      drawerStack: ["contact_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /^my turn$/i }));
+    expect(contactCtx.takeTurnEntity).toHaveBeenCalledWith("task_waiting");
+
+    await user.click(screen.getByRole("button", { name: /^check-in$/i }));
+    await user.click(screen.getByRole("button", { name: "+2d" }));
+    expect(contactCtx.updateCheckInDates).toHaveBeenCalledWith(
+      [{ id: "task_waiting", entityType: "task" }],
+      "2026-04-12",
+    );
   });
 });
