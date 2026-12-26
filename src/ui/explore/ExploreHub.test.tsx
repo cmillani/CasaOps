@@ -1,7 +1,15 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEmptyGraph, createSpace } from "../../domain";
+import {
+  createBundle,
+  createContact,
+  createDeliverable,
+  createEmptyGraph,
+  createGate,
+  createSpace,
+  createTask,
+} from "../../domain";
 import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective } from "../routing/hashRouter";
@@ -22,6 +30,35 @@ function buildNonEmptyGraph() {
   const s = createSpace(graph, { title: "Living Room" }, { now: NOW, nextId: () => "space_1" });
   if (!s.ok) throw new Error(s.error.message);
   graph = s.value.graph;
+
+  const g = createGate(graph, { title: "City Permit" }, { now: NOW, nextId: () => "gate_1" });
+  if (!g.ok) throw new Error(g.error.message);
+  graph = g.value.graph;
+
+  const d = createDeliverable(
+    graph,
+    { title: "Painted Walls" },
+    { now: NOW, nextId: () => "deliv_1" },
+  );
+  if (!d.ok) throw new Error(d.error.message);
+  graph = d.value.graph;
+
+  const t = createTask(graph, { title: "Buy paint" }, { now: NOW, nextId: () => "task_1" });
+  if (!t.ok) throw new Error(t.error.message);
+  graph = t.value.graph;
+
+  const b = createBundle(
+    graph,
+    { title: "Paint Batch", kind: "purchase_batch" },
+    { now: NOW, nextId: () => "bundle_1" },
+  );
+  if (!b.ok) throw new Error(b.error.message);
+  graph = b.value.graph;
+
+  const c = createContact(graph, { name: "Sam Painter" }, { now: NOW, nextId: () => "contact_1" });
+  if (!c.ok) throw new Error(c.error.message);
+  graph = c.value.graph;
+
   return graph;
 }
 
@@ -152,7 +189,7 @@ describe("ExploreHub (AC-1)", () => {
   });
 
   it.each<ExplorePerspective>(["spaces", "gates", "deliverables", "tasks", "bundles", "contacts"])(
-    "renders persistent hint and active view for perspective %s when populated",
+    "renders canonical persistent hint exactly once for perspective %s when populated",
     (perspective) => {
       restoreViewport = mockViewport("desktop");
       renderHub({
@@ -166,9 +203,7 @@ describe("ExploreHub (AC-1)", () => {
         },
       });
 
-      expect(
-        screen.getAllByText(EXPLORE_PERSPECTIVE_META[perspective].hint).length,
-      ).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(EXPLORE_PERSPECTIVE_META[perspective].hint)).toHaveLength(1);
     },
   );
 

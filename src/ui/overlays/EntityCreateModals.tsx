@@ -294,7 +294,9 @@ export function EntityCreateModals(): React.JSX.Element | null {
           ? {
               autoLink: {
                 entityId: createModal.autoLinkEntityId,
-                role: createModal.autoLinkRole ?? null,
+                ...(createModal.autoLinkRole !== undefined
+                  ? { role: createModal.autoLinkRole }
+                  : {}),
               },
             }
           : {}),

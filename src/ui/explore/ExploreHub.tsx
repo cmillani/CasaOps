@@ -168,9 +168,6 @@ export function ExploreHub(): React.JSX.Element {
           aria-label={meta.label}
           className={styles.panelWrap}
         >
-          {(perspective === "deliverables" ||
-            perspective === "tasks" ||
-            perspective === "contacts") && <p className={styles.emptyHeaderHint}>{meta.hint}</p>}
           {renderPerspectiveView()}
         </section>
       )}

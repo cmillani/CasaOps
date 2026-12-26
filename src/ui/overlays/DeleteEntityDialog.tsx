@@ -141,6 +141,13 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     }
   }, [deleteEntityModalId, hasChildren, canReparent]);
 
+  // Auto-close stale dialog state if target entity disappears (e.g. remote tab deletion)
+  useEffect(() => {
+    if (deleteEntityModalId !== null && entity === null) {
+      closeDeleteEntityModal();
+    }
+  }, [deleteEntityModalId, entity, closeDeleteEntityModal]);
+
   const isOpen = deleteEntityModalId !== null && entity !== null && entityType !== null;
 
   // Focus capture/restore on open/close

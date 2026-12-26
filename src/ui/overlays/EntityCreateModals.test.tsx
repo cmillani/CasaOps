@@ -218,4 +218,31 @@ describe("EntityCreateModals (AC-11)", () => {
       expect(inspectEntity).toHaveBeenCalledWith("bundle_created");
     });
   });
+
+  it("omits role from autoLink when autoLinkRole is undefined so Bundle candidate default applies", async () => {
+    const user = userEvent.setup();
+    const createContactEntity = vi.fn(async () => ({
+      ok: true as const,
+      entityId: "contact_auto",
+    }));
+    const closeCreateModal = vi.fn();
+
+    renderCreateModals(
+      { kind: "contact", autoLinkEntityId: "bundle_elec" },
+      { createContactEntity, closeCreateModal },
+    );
+
+    await user.type(screen.getByLabelText(/^Name$/i), "Apex Wiring");
+    await user.click(screen.getByRole("button", { name: /Create Contact/i }));
+
+    await waitFor(() => {
+      expect(createContactEntity).toHaveBeenCalledWith({
+        name: "Apex Wiring",
+        autoLink: {
+          entityId: "bundle_elec",
+        },
+      });
+    });
+    expect(closeCreateModal).toHaveBeenCalledTimes(1);
+  });
 });

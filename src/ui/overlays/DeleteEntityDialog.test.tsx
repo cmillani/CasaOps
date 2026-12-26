@@ -371,4 +371,18 @@ describe("DeleteEntityDialog (AC-12)", () => {
     });
     expect(closeDeleteEntityModal).toHaveBeenCalledTimes(1);
   });
+
+  it("auto-closes stale deleteEntityModalId when the target entity no longer exists in graph", async () => {
+    const closeDeleteEntityModal = vi.fn();
+
+    const { container } = renderDialog({
+      deleteEntityModalId: "missing_remote_deleted_id",
+      closeDeleteEntityModal,
+    });
+
+    expect(container.firstChild).toBeNull();
+    await waitFor(() => {
+      expect(closeDeleteEntityModal).toHaveBeenCalledTimes(1);
+    });
+  });
 });
