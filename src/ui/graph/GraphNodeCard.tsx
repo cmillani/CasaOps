@@ -196,9 +196,11 @@ export function GraphNodeCard({ data }: NodeProps<Node<GraphNodeCardData>>): Rea
       <div className={styles.nodeRowHeader}>
         <div className={styles.nodeHeaderLeft}>
           {!isZoomedOut && (
-            <span className={styles.nodeTypeChip}>
-              <span aria-hidden="true">{getEntityIcon(viewModel.entityType)}</span>
-              <span>{viewModel.executionLabel}</span>
+            <span className={styles.nodeTypeChip} title={viewModel.executionLabel}>
+              <span className={styles.nodeChipIcon} aria-hidden="true">
+                {getEntityIcon(viewModel.entityType)}
+              </span>
+              <span className={styles.nodeChipText}>{viewModel.executionLabel}</span>
             </span>
           )}
           {showPriority && (
@@ -214,8 +216,12 @@ export function GraphNodeCard({ data }: NodeProps<Node<GraphNodeCardData>>): Rea
           className={getStatusPillClass(viewModel.visualState, viewModel.isOverdue)}
           title={viewModel.statusLabel}
         >
-          <span aria-hidden="true">{getStatusIcon(viewModel.visualState)}</span>
-          {showStatusText && <span>{viewModel.statusLabel}</span>}
+          <span className={styles.nodeChipIcon} aria-hidden="true">
+            {getStatusIcon(viewModel.visualState)}
+          </span>
+          {showStatusText && (
+            <span className={styles.nodeStatusLabel}>{viewModel.statusLabel}</span>
+          )}
         </span>
       </div>
 

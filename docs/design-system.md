@@ -81,6 +81,14 @@ All UI views must uphold these deterministic geometric invariants at **mobile (`
    - Have its entire bounding box inside `[0, innerWidth] × [0, innerHeight]` (no clipping behind browser edges or bottom chrome), and
    - Pass hit-testing (`document.elementFromPoint(cx, cy)` resolves to the control or one of its descendants—never an obscuring navigation bar, FAB, or unrelated overlay).
 4. **Mobile Touch Targets:** Primary interactive buttons, tabs, and navigation items maintain at least `44px` height (`--touch-target-min`).
+5. **Safe Text Truncation & Chip Width Budget (Zero Hard Clipping / Zero Sibling Overlap):**
+   - Never combine `display: flex` or `display: inline-flex` with `text-overflow: ellipsis` on the same CSS rule (CSS ignores `text-overflow` on flex containers, causing mid-letter hard clipping). Instead, place `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;` on the inner text `<span>` child, and expose the full text via `title` or tooltip.
+   - Inside fixed-width card headers (such as `GraphNodeCard` `.nodeRowHeader`), sibling chips/pills must shrink or truncate gracefully within the card width budget and must have **zero bounding-box overlap**.
+6. **Canonical Popover Light-Dismiss (`useDismissiblePopover`):**
+   - Never hand-roll ad-hoc `document.addEventListener("mousedown", ...)` handlers inside individual views or scope outside-click refs to an entire filter toolbar row.
+   - All desktop filter dropdowns and floating popovers must use the shared [`src/ui/hooks/useDismissiblePopover.ts`](../src/ui/hooks/useDismissiblePopover.ts) hook, which listens to `pointerdown` in the **capture phase** (`true`) so clicks inside canvas/pan-zoom surfaces (such as React Flow) or empty space in the same toolbar row always close the active popover cleanly, alongside `Escape`.
+7. **Deterministic PWA Update Reload Lifecycle:**
+   - When `PwaUpdateBanner` renders `needRefresh` (`"A new version of CasaOps is available."`), clicking `Later` dismisses the banner without reloading, while clicking `Reload` must deterministically activate the waiting service worker (`SKIP_WAITING`) and reload the page (listening to `navigator.serviceWorker` `controllerchange` with a safe reload fallback so `Reload` never silently no-ops).
 
 ---
 

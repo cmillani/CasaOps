@@ -1,0 +1,87 @@
+import type { RefObject } from "react";
+import { useEffect, useRef } from "react";
+
+export interface UseDismissiblePopoverOptions {
+  /** Whether the popover or dropdown is currently open. */
+  readonly isOpen: boolean;
+  /**
+   * Ref to the active popover scope ONLY (active trigger + its panel).
+   * Do NOT attach this ref to an entire full-width toolbar row, or clicking empty
+   * space inside the toolbar will fail to dismiss the popover.
+   */
+  readonly containerRef: RefObject<HTMLElement | null>;
+  /** Called when the user clicks/taps outside `containerRef` or presses `Escape`. */
+  readonly onDismiss: () => void;
+  /**
+   * When true, listens for `Escape` on `window` in the capture phase and stops
+   * propagation so parent canvas shortcuts (e.g. React Flow) do not also fire.
+   */
+  readonly captureEscape?: boolean;
+  /** Optional trigger element to focus when dismissed via `Escape`. */
+  readonly returnFocusOnEscapeRef?: RefObject<HTMLElement | null>;
+}
+
+/**
+ * Canonical light-dismiss hook for CasaOps desktop filter dropdowns and popovers
+ * (docs/design-system.md Section 4.6).
+ *
+ * Uses capture-phase `pointerdown` (with capture-phase `mousedown` fallback for
+ * non-PointerEvent environments) so clicks inside pan/zoom canvases (React Flow)
+ * or elements that stop bubble-phase propagation still close open popovers cleanly.
+ */
+export function useDismissiblePopover({
+  isOpen,
+  containerRef,
+  onDismiss,
+  captureEscape = false,
+  returnFocusOnEscapeRef,
+}: UseDismissiblePopoverOptions): void {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+
+    const handleOutsideEvent = (event: Event) => {
+      const target = event.target;
+      const container = containerRef.current;
+      if (container !== null && target instanceof Node && !container.contains(target)) {
+        onDismissRef.current();
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (captureEscape) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else if (returnFocusOnEscapeRef !== undefined) {
+        event.preventDefault();
+      }
+      onDismissRef.current();
+      returnFocusOnEscapeRef?.current?.focus();
+    };
+
+    document.addEventListener("pointerdown", handleOutsideEvent, true);
+    document.addEventListener("mousedown", handleOutsideEvent, true);
+    if (captureEscape) {
+      window.addEventListener("keydown", handleKeyDown, true);
+    } else {
+      document.addEventListener("keydown", handleKeyDown);
+    }
+
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideEvent, true);
+      document.removeEventListener("mousedown", handleOutsideEvent, true);
+      if (captureEscape) {
+        window.removeEventListener("keydown", handleKeyDown, true);
+      } else {
+        document.removeEventListener("keydown", handleKeyDown);
+      }
+    };
+  }, [isOpen, containerRef, captureEscape, returnFocusOnEscapeRef]);
+}

@@ -791,21 +791,21 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
           {/* Mobile 1-Row Top Bar (48px, zero overflow at 360px) */}
           <div className={styles.mobileTopBar} role="toolbar" aria-label="Mobile map controls">
             <button type="button" className={styles.mobileTopBtn} onClick={onSwitchToChain}>
-              ← Chain
+              <span>← Chain</span>
             </button>
             <button
               type="button"
               className={`${styles.mobileTopBtn} ${projection.counts.activeScopeFilterCount > 0 ? styles.toolbarBtnActive : ""}`}
               onClick={() => setMobileSheet("filters")}
             >
-              Filters ({projection.counts.activeScopeFilterCount})
+              <span>Filters ({projection.counts.activeScopeFilterCount})</span>
             </button>
             <button
               type="button"
               className={`${styles.mobileTopBtn} ${filters.highlightBottlenecks ? styles.toolbarBtnActive : ""}`}
               onClick={() => setMobileSheet("bottlenecks")}
             >
-              Bottlenecks
+              <span>Bottlenecks</span>
             </button>
             <button
               type="button"
@@ -813,7 +813,7 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
               aria-label="Display and legend"
               onClick={() => setMobileSheet("display")}
             >
-              ⋯
+              <span>⋯</span>
             </button>
           </div>
 

@@ -1,7 +1,7 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-drawer);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -268,6 +268,7 @@
 
 .backdropButton {
   position: fixed;
+  z-index: 0;
   inset: 0;
   border: none;
   background: transparent;
@@ -293,6 +294,6 @@
 
 .dangerButton {
   border-color: var(--color-status-overdue-border);
-  background: var(--color-status-overdue-ink);
-  color: #ffffff;
+  background: var(--color-danger);
+  color: var(--color-accent-ink);
 }

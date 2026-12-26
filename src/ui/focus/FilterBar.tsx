@@ -8,6 +8,7 @@ import {
   type Priority,
 } from "../../domain";
 import { EXECUTION_TYPE_LABELS, PRIORITY_LABELS } from "../format/labels";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import type { FocusSegment } from "../routing/hashRouter";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./FilterBar.module.css";
@@ -60,34 +61,13 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
   const isDesktop = useIsDesktop();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<DesktopDropdownKey>(null);
-  const desktopToolbarRef = useRef<HTMLDivElement | null>(null);
+  const activeDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (openDropdown === null) {
-      return undefined;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target;
-      if (
-        desktopToolbarRef.current !== null &&
-        target instanceof Node &&
-        !desktopToolbarRef.current.contains(target)
-      ) {
-        setOpenDropdown(null);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenDropdown(null);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openDropdown]);
+  useDismissiblePopover({
+    isOpen: openDropdown !== null,
+    containerRef: activeDropdownRef,
+    onDismiss: () => setOpenDropdown(null),
+  });
 
   useEffect(() => {
     if (!sheetOpen) {
@@ -475,10 +455,13 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
   return (
     <div className={styles.wrapper}>
       {isDesktop ? (
-        <div ref={desktopToolbarRef} className={styles.desktopToolbar}>
+        <div className={styles.desktopToolbar}>
           {renderQuickChips()}
 
-          <div className={styles.dropdownContainer}>
+          <div
+            ref={openDropdown === "space" ? activeDropdownRef : undefined}
+            className={styles.dropdownContainer}
+          >
             <button
               type="button"
               className={`${styles.filterButton} ${segmentFilter.spaceIds.length > 0 ? (styles.chipActive ?? "") : ""}`}
@@ -492,7 +475,10 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
             ) : null}
           </div>
 
-          <div className={styles.dropdownContainer}>
+          <div
+            ref={openDropdown === "bundle" ? activeDropdownRef : undefined}
+            className={styles.dropdownContainer}
+          >
             <button
               type="button"
               className={`${styles.filterButton} ${segmentFilter.bundleIds.length > 0 ? (styles.chipActive ?? "") : ""}`}
@@ -507,7 +493,10 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
             ) : null}
           </div>
 
-          <div className={styles.dropdownContainer}>
+          <div
+            ref={openDropdown === "contact" ? activeDropdownRef : undefined}
+            className={styles.dropdownContainer}
+          >
             <button
               type="button"
               className={`${styles.filterButton} ${segmentFilter.contactIds.length > 0 ? (styles.chipActive ?? "") : ""}`}
@@ -522,7 +511,10 @@ export function FilterBar({ segment, matchCount }: FilterBarProps): React.JSX.El
             ) : null}
           </div>
 
-          <div className={styles.dropdownContainer}>
+          <div
+            ref={openDropdown === "priority" ? activeDropdownRef : undefined}
+            className={styles.dropdownContainer}
+          >
             <button
               type="button"
               className={`${styles.filterButton} ${segmentFilter.priorities.length > 0 ? (styles.chipActive ?? "") : ""}`}

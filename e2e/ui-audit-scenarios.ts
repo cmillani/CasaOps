@@ -18,12 +18,6 @@ export interface UiAuditScenario {
   readonly navigate: (page: Page, viewport: AuditViewportId) => Promise<void>;
   /** Whether this view renders a segmented `[role="tablist"]` that must maintain equal tab heights. */
   readonly hasSegmentedTablist?: boolean;
-  /**
-   * Temporary pre-existing defect keys tracked in Issue #77 (`${viewport}:${theme}`).
-   * Must be empty for all newly added scenarios; Issue #77 removes every legacy entry.
-   */
-  readonly knownContrastFailureKeys?: readonly string[];
-  readonly knownTabHeightFailureKeys?: readonly string[];
 }
 
 export const AUDIT_VIEWPORTS: readonly AuditViewport[] = [
@@ -46,8 +40,6 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     label: "Focus — Do Now (Sample Household)",
     loadSampleHousehold: true,
     hasSegmentedTablist: true,
-    knownContrastFailureKeys: ["mobile:dark", "desktop:light", "desktop:dark"],
-    knownTabHeightFailureKeys: ["mobile:light", "mobile:dark"],
     navigate: async (page) => {
       const tab = page.getByRole("tab", { name: /Do Now/i });
       await tab.click();
@@ -59,8 +51,6 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     label: "Focus — Waiting (Sample Household)",
     loadSampleHousehold: true,
     hasSegmentedTablist: true,
-    knownContrastFailureKeys: ["mobile:dark", "desktop:light", "desktop:dark"],
-    knownTabHeightFailureKeys: ["mobile:light", "mobile:dark"],
     navigate: async (page) => {
       const tab = page.getByRole("tab", { name: /Waiting/i });
       await tab.click();
@@ -72,8 +62,6 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     label: "Focus — Blocked & Parked (Sample Household)",
     loadSampleHousehold: true,
     hasSegmentedTablist: true,
-    knownContrastFailureKeys: ["mobile:dark", "desktop:light", "desktop:dark"],
-    knownTabHeightFailureKeys: ["mobile:light", "mobile:dark"],
     navigate: async (page) => {
       const tab = page.getByRole("tab", { name: /Blocked/i });
       await tab.click();
@@ -84,7 +72,6 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     id: "explore-spaces",
     label: "Explore — Spaces (Sample Household)",
     loadSampleHousehold: true,
-    knownContrastFailureKeys: ["mobile:light", "desktop:light"],
     navigate: async (page) => {
       await page.getByRole("button", { name: /^Explore$/i }).click();
       await expect(page.getByRole("heading", { name: /^Spaces$/i })).toBeVisible();
@@ -94,7 +81,6 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     id: "graph-view",
     label: "Graph — Lineage / Canvas (Sample Household)",
     loadSampleHousehold: true,
-    knownContrastFailureKeys: ["desktop:light", "desktop:dark"],
     navigate: async (page, viewport) => {
       await page.getByRole("button", { name: /^Graph$/i }).click();
       await expect(page.getByRole("button", { name: /^Graph$/i })).toHaveAttribute(

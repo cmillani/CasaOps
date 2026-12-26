@@ -5,11 +5,15 @@
   --color-surface-elevated: #ffffff;
   --color-backdrop: rgb(15 23 42 / 0.45);
   --color-border: #cbd5e1;
+  --color-border-strong: #94a3b8;
   --color-ink: #0f172a;
   --color-ink-muted: #475569;
-  --color-accent: #0284c7;
-  --color-accent-strong: #0369a1;
+  --color-accent: #0369a1;
+  --color-accent-strong: #075985;
   --color-accent-ink: #ffffff;
+  --color-danger: #b91c1c;
+  --color-danger-bg: #fef2f2;
+  --color-danger-ink: #991b1b;
   --color-status-ready: #0d9488;
 
   /* Priority palettes (WCAG AA >= 4.5:1) */
@@ -114,11 +118,15 @@
     --color-surface-elevated: #1e293b;
     --color-backdrop: rgb(2 6 23 / 0.72);
     --color-border: #334155;
+    --color-border-strong: #475569;
     --color-ink: #f8fafc;
     --color-ink-muted: #94a3b8;
     --color-accent: #38bdf8;
     --color-accent-strong: #0ea5e9;
     --color-accent-ink: #0f172a;
+    --color-danger: #f87171;
+    --color-danger-bg: #450a0a;
+    --color-danger-ink: #fecaca;
     --color-status-ready: #2dd4bf;
 
     --color-priority-p0: #fecaca;

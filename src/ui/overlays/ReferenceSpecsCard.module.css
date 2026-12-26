@@ -151,7 +151,7 @@
   position: absolute;
   top: calc(100% + var(--space-1));
   right: 0;
-  z-index: 20;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
   min-width: 200px;
@@ -363,8 +363,8 @@
 
 .dangerButton {
   border-color: var(--color-status-overdue-border);
-  background: var(--color-status-overdue-ink);
-  color: #ffffff;
+  background: var(--color-danger);
+  color: var(--color-accent-ink);
 }
 
 .button:disabled,

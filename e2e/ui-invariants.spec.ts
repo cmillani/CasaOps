@@ -1,5 +1,7 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join, resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import {
@@ -76,10 +78,6 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
         });
 
         test(`[${matrixKey}] passes WCAG AA color-contrast (axe-core)`, async ({ page }) => {
-          if (scenario.knownContrastFailureKeys?.includes(matrixKey)) {
-            test.fail(true, `Pre-existing contrast violation tracked in Issue #77 (${matrixKey})`);
-          }
-
           await bootScenario(page, viewport, theme, scenario.loadSampleHousehold);
           await scenario.navigate(page, viewport.id);
 
@@ -101,13 +99,6 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
           test(`[${matrixKey}] keeps uniform sibling tab heights in [role="tablist"]`, async ({
             page,
           }) => {
-            if (scenario.knownTabHeightFailureKeys?.includes(matrixKey)) {
-              test.fail(
-                true,
-                `Pre-existing Focus tablist uneven height tracked in Issue #77 (${matrixKey})`,
-              );
-            }
-
             await bootScenario(page, viewport, theme, scenario.loadSampleHousehold);
             await scenario.navigate(page, viewport.id);
 
@@ -155,11 +146,6 @@ test.describe("UI Invariants: Concurrent Fixed Overlays (PwaUpdateBanner + AppSh
       test(`[${matrixKey}] PwaUpdateBanner Dismiss button is unobstructed, inside viewport, and clears mobile chrome`, async ({
         page,
       }) => {
-        test.fail(
-          true,
-          `Pre-existing PwaUpdateBanner occlusion / missing z-index & mobile chrome clearance tracked in Issue #77 (${matrixKey})`,
-        );
-
         await bootScenario(page, viewport, theme, true);
 
         const banner = page
@@ -257,4 +243,347 @@ test.describe("UI Invariants: Concurrent Fixed Overlays (PwaUpdateBanner + AppSh
       });
     }
   }
+});
+
+test.describe("UI Invariants: Graph Node Card Truncation & Header Chip Non-Overlap", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const theme of AUDIT_THEMES) {
+    test(`[desktop:${theme}] Graph node headers have zero chip overlap and no hard-clipped text without ellipsis`, async ({
+      page,
+    }) => {
+      await bootScenario(page, { id: "desktop", width: 1280, height: 800 }, theme, true);
+      await page.getByRole("button", { name: /^Graph$/i }).click();
+      await expect(page.getByText(/Loading dependency map/i)).toBeHidden();
+      await expect(page.locator("[data-node-id]").first()).toBeVisible();
+
+      const report = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-node-id]"));
+        const overlaps: string[] = [];
+        const hardClips: string[] = [];
+
+        for (const card of cards) {
+          const nodeId = card.dataset.nodeId ?? "unknown";
+          const cardRect = card.getBoundingClientRect();
+          if (cardRect.width === 0 || cardRect.height === 0) {
+            continue;
+          }
+
+          // First direct div child is the header row containing left chips and status pill
+          const headerRow = card.querySelector<HTMLElement>(":scope > div");
+          if (headerRow) {
+            const leftGroup = headerRow.firstElementChild as HTMLElement | null;
+            const statusPill = headerRow.lastElementChild as HTMLElement | null;
+            if (leftGroup && statusPill && leftGroup !== statusPill) {
+              const leftChips = Array.from(leftGroup.children).filter(
+                (el): el is HTMLElement => el instanceof HTMLElement,
+              );
+              const pillRect = statusPill.getBoundingClientRect();
+              for (const chip of leftChips) {
+                const chipRect = chip.getBoundingClientRect();
+                if (chipRect.right > pillRect.left + 1) {
+                  overlaps.push(
+                    `${nodeId}: "${chip.textContent?.trim()}" (right=${chipRect.right.toFixed(1)}) overlaps "${statusPill.textContent?.trim()}" (left=${pillRect.left.toFixed(1)})`,
+                  );
+                }
+              }
+            }
+          }
+
+          // Check every visible leaf text element inside the card for hard clipping without ellipsis
+          const candidates = Array.from(card.querySelectorAll<HTMLElement>("span, div")).filter(
+            (el) => el.childElementCount === 0 && (el.textContent?.trim().length ?? 0) > 0,
+          );
+          for (const el of candidates) {
+            const style = window.getComputedStyle(el);
+            const isFlex = style.display === "flex" || style.display === "inline-flex";
+            const clipsHorizontally = el.scrollWidth > el.clientWidth + 1;
+            const lineClamp = Number.parseInt(style.webkitLineClamp || "0", 10);
+            if (clipsHorizontally && (style.textOverflow !== "ellipsis" || isFlex) && !lineClamp) {
+              hardClips.push(
+                `${nodeId}: "${el.textContent?.trim()}" scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth} (display=${style.display}, textOverflow=${style.textOverflow})`,
+              );
+            }
+            // Also detect parent inline-flex clipping an overflowing child span without ellipsis
+            const parent = el.parentElement;
+            if (parent && parent !== card) {
+              const pStyle = window.getComputedStyle(parent);
+              const elRect = el.getBoundingClientRect();
+              const pRect = parent.getBoundingClientRect();
+              if (
+                (pStyle.display === "flex" || pStyle.display === "inline-flex") &&
+                pStyle.overflowX === "hidden" &&
+                elRect.right > pRect.right + 1 &&
+                style.textOverflow !== "ellipsis"
+              ) {
+                hardClips.push(
+                  `${nodeId}: flex-clipped "${el.textContent?.trim()}" childRight=${elRect.right.toFixed(1)} > parentRight=${pRect.right.toFixed(1)} without ellipsis on inner span`,
+                );
+              }
+            }
+          }
+        }
+
+        return { cardCount: cards.length, overlaps, hardClips };
+      });
+
+      expect(report.cardCount).toBeGreaterThan(0);
+      expect(
+        report.overlaps,
+        `Overlapping Graph node chips:\n${report.overlaps.join("\n")}`,
+      ).toEqual([]);
+      expect(
+        report.hardClips,
+        `Hard-clipped Graph node text without ellipsis:\n${report.hardClips.join("\n")}`,
+      ).toEqual([]);
+    });
+  }
+});
+
+test.describe("UI Invariants: Filter Popover Light-Dismiss", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("[desktop:light] Focus filter dropdown closes on toolbar empty-space click and main-content click", async ({
+    page,
+  }) => {
+    await bootScenario(page, { id: "desktop", width: 1280, height: 800 }, "light", true);
+
+    const spaceButton = page.getByRole("button", { name: /^Space/i });
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+
+    // Click empty space inside the same desktop toolbar row (to the right of Priority button)
+    const toolbarBox = await spaceButton.locator("xpath=ancestor::div[2]").boundingBox();
+    expect(toolbarBox).not.toBeNull();
+    if (toolbarBox) {
+      await page.mouse.click(
+        toolbarBox.x + toolbarBox.width - 8,
+        toolbarBox.y + toolbarBox.height / 2,
+      );
+    }
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+
+    // Re-open and click outside on the main heading/content area
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+    await page.mouse.click(1200, 500);
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("[desktop:light] Explore Tasks filter popover closes on toolbar empty-space click and list click", async ({
+    page,
+  }) => {
+    await bootScenario(page, { id: "desktop", width: 1280, height: 800 }, "light", true);
+    await page.getByRole("button", { name: /^Explore$/i }).click();
+    await page.getByRole("link", { name: /^Tasks/i }).click();
+    await expect(page.getByRole("heading", { name: /^Tasks$/i })).toBeVisible();
+
+    const spaceButton = page.getByRole("button", { name: /^Space/i });
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+
+    // Click empty space inside the filter toolbar row
+    const toolbarBox = await spaceButton.locator("xpath=ancestor::div[2]").boundingBox();
+    expect(toolbarBox).not.toBeNull();
+    if (toolbarBox) {
+      await page.mouse.click(
+        toolbarBox.x + toolbarBox.width - 8,
+        toolbarBox.y + toolbarBox.height / 2,
+      );
+    }
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+
+    // Re-open and click main page background
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+    await page.mouse.click(1200, 600);
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("[desktop:light] Graph filter popover closes on toolbar empty-space click and React Flow canvas click", async ({
+    page,
+  }) => {
+    await bootScenario(page, { id: "desktop", width: 1280, height: 800 }, "light", true);
+    await page.getByRole("button", { name: /^Graph$/i }).click();
+    await expect(page.getByText(/Loading dependency map/i)).toBeHidden();
+    await expect(page.locator(".react-flow__pane")).toBeVisible();
+
+    const spaceButton = page.getByRole("button", { name: /^Space/i });
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+
+    // Click empty space inside the Graph toolbar area
+    const toolbarBox = await spaceButton.locator("xpath=ancestor::div[3]").boundingBox();
+    expect(toolbarBox).not.toBeNull();
+    if (toolbarBox) {
+      await page.mouse.click(toolbarBox.x + toolbarBox.width - 10, toolbarBox.y + 10);
+    }
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+
+    // Re-open and click directly on the React Flow canvas pane
+    await spaceButton.click();
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "true");
+    const paneBox = await page.locator(".react-flow__pane").boundingBox();
+    expect(paneBox).not.toBeNull();
+    if (paneBox) {
+      await page.mouse.click(paneBox.x + paneBox.width - 40, paneBox.y + paneBox.height - 40);
+    }
+    await expect(spaceButton).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
+  ".json": "application/json",
+};
+
+async function startEphemeralPwaServer(): Promise<{
+  readonly baseUrl: string;
+  readonly bumpSwVersion: () => void;
+  readonly close: () => Promise<void>;
+}> {
+  const distDir = resolve(process.cwd(), "dist");
+  let swVersion = 1;
+
+  const server = createServer((req, res) => {
+    const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
+    const relPath = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+    const candidate = resolve(distDir, relPath);
+    const filePath =
+      candidate.startsWith(distDir) && existsSync(candidate)
+        ? candidate
+        : join(distDir, "index.html");
+    const ext = extname(filePath);
+    const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+
+    if (relPath === "sw.js") {
+      const swContent = `${readFileSync(filePath, "utf8")}\n// e2e-sw-version-${swVersion}\n`;
+      res.writeHead(200, {
+        "content-type": contentType,
+        "cache-control": "no-cache, no-store, must-revalidate",
+      });
+      res.end(swContent);
+      return;
+    }
+
+    res.writeHead(200, { "content-type": contentType });
+    res.end(readFileSync(filePath));
+  });
+
+  await new Promise<void>((resolveListen) => {
+    server.listen(0, "127.0.0.1", () => resolveListen());
+  });
+
+  const address = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    bumpSwVersion: () => {
+      swVersion += 1;
+    },
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+      }),
+  };
+}
+
+async function bootAndTriggerWaitingSwUpdate(
+  page: Page,
+  baseUrl: string,
+  bumpSwVersion: () => void,
+) {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`${baseUrl}/`);
+
+  const loadSampleButton = page.getByRole("button", { name: /Load Sample Household/i });
+  await loadSampleButton.waitFor({ state: "visible" });
+  await loadSampleButton.click();
+  await page.getByRole("tablist").waitFor({ state: "visible" });
+
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+
+  bumpSwVersion();
+  await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    await reg?.update();
+  });
+
+  const updateBanner = page
+    .locator('[role="status"]')
+    .filter({ hasText: /A new version of CasaOps is available/i });
+  await updateBanner.waitFor({ state: "visible", timeout: 15_000 });
+  return updateBanner;
+}
+
+test.describe("UI Invariants: Real PWA Update Lifecycle (Reload & Later)", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("[desktop:light] Later dismisses update banner without reloading the page", async ({
+    page,
+  }) => {
+    const server = await startEphemeralPwaServer();
+    try {
+      const updateBanner = await bootAndTriggerWaitingSwUpdate(
+        page,
+        server.baseUrl,
+        server.bumpSwVersion,
+      );
+      await maybeSaveEvidence(page, "pwa-update-prompt-desktop-light.png");
+
+      await page.evaluate(() => {
+        (window as unknown as Record<string, unknown>).__casaopsSessionMarker = "still-alive";
+      });
+      await updateBanner.getByRole("button", { name: /^Later$/i }).click();
+      await expect(updateBanner).toBeHidden();
+
+      const markerAfterLater = await page.evaluate(
+        () => (window as unknown as Record<string, unknown>).__casaopsSessionMarker,
+      );
+      expect(markerAfterLater).toBe("still-alive");
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("[desktop:light] Reload activates waiting SW and genuinely reloads the page", async ({
+    page,
+  }) => {
+    const server = await startEphemeralPwaServer();
+    try {
+      const updateBanner = await bootAndTriggerWaitingSwUpdate(
+        page,
+        server.baseUrl,
+        server.bumpSwVersion,
+      );
+
+      await page.evaluate(() => {
+        (window as unknown as Record<string, unknown>).__casaopsSessionMarker = "before-reload";
+      });
+
+      const loadPromise = page.waitForEvent("load", { timeout: 10_000 });
+      await updateBanner.getByRole("button", { name: /^Reload$/i }).click();
+      await loadPromise;
+
+      const markerAfterReload = await page.evaluate(
+        () => (window as unknown as Record<string, unknown>).__casaopsSessionMarker,
+      );
+      expect(markerAfterReload).toBeUndefined();
+      const hasWaitingAfterReload = await page.evaluate(
+        async () => (await navigator.serviceWorker.getRegistration())?.waiting != null,
+      );
+      expect(hasWaitingAfterReload).toBe(false);
+      await expect(updateBanner).toBeHidden();
+    } finally {
+      await server.close();
+    }
+  });
 });

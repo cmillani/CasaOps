@@ -1,11 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  type CssFileDebtBudget,
-  LEGACY_CONTRAST_PAIR_ALLOWLIST,
-  LEGACY_CSS_DEBT_BUDGET,
-} from "./designSystemLegacyDebt";
 
 const REPO_ROOT = process.cwd();
 const UI_DIR = resolve(REPO_ROOT, "src/ui");
@@ -22,6 +17,7 @@ interface CssAuditResult {
   readonly literalColors: readonly string[];
   readonly fixedWithoutZIndex: number;
   readonly magicZIndexValues: readonly string[];
+  readonly flexEllipsisTraps: number;
 }
 
 interface TokensAuditResult {
@@ -173,11 +169,18 @@ function auditCssModule(rawCss: string, allowedVars: ReadonlySet<string>): CssAu
   const literalColors = [...(stripped.match(LITERAL_COLOR_RE) ?? [])];
 
   let fixedWithoutZIndex = 0;
+  let flexEllipsisTraps = 0;
   const magicZIndexValues: string[] = [];
   for (const block of stripped.matchAll(/\{([^{}]*)\}/g)) {
     const body = block[1] ?? "";
     if (/position\s*:\s*fixed\b/.test(body) && !/z-index\s*:/.test(body)) {
       fixedWithoutZIndex += 1;
+    }
+    if (
+      /display\s*:\s*(?:inline-)?flex\b/.test(body) &&
+      /text-overflow\s*:\s*ellipsis\b/.test(body)
+    ) {
+      flexEllipsisTraps += 1;
     }
     for (const zMatch of body.matchAll(/z-index\s*:\s*([^;}\n]+)/g)) {
       const value = (zMatch[1] ?? "").trim();
@@ -192,29 +195,46 @@ function auditCssModule(rawCss: string, allowedVars: ReadonlySet<string>): CssAu
     literalColors,
     fixedWithoutZIndex,
     magicZIndexValues,
+    flexEllipsisTraps,
   };
 }
 
-function collectCssFiles(dir: string): string[] {
+function collectFilesWithSuffixes(dir: string, suffixes: readonly string[]): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
   const files: string[] = [];
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...collectCssFiles(fullPath));
-    } else if (entry.isFile() && fullPath.endsWith(".css")) {
+      files.push(...collectFilesWithSuffixes(fullPath, suffixes));
+    } else if (entry.isFile() && suffixes.some((suffix) => fullPath.endsWith(suffix))) {
       files.push(fullPath);
     }
   }
   return files.sort();
 }
 
-const ZERO_BUDGET: CssFileDebtBudget = {
-  undefinedVars: 0,
-  literalColors: 0,
-  fixedWithoutZIndex: 0,
-  magicZIndex: 0,
-};
+function collectCssFiles(dir: string): string[] {
+  return collectFilesWithSuffixes(dir, [".css"]);
+}
+
+function findAdHocDocumentMouseDownListeners(uiDir: string): string[] {
+  const tsFiles = collectFilesWithSuffixes(uiDir, [".ts", ".tsx"]).filter(
+    (filePath) => !filePath.endsWith(".test.ts") && !filePath.endsWith(".test.tsx"),
+  );
+  const offenders: string[] = [];
+  const pattern = /document\.addEventListener\(\s*["']mousedown["']/;
+  for (const filePath of tsFiles) {
+    const relPath = relative(REPO_ROOT, filePath).replaceAll("\\", "/");
+    if (relPath === "src/ui/hooks/useDismissiblePopover.ts") {
+      continue;
+    }
+    const content = readFileSync(filePath, "utf8");
+    if (pattern.test(content)) {
+      offenders.push(relPath);
+    }
+  }
+  return offenders;
+}
 
 describe("src/ui design-system boundary (docs/design-system.md)", () => {
   const tokensCss = readFileSync(TOKENS_FILE, "utf8");
@@ -259,53 +279,50 @@ describe("src/ui design-system boundary (docs/design-system.md)", () => {
   });
 
   it("enforces WCAG AA (>= 4.5:1) contrast on all semantic token pairs in both light and dark themes", () => {
-    const unallowlistedFailures = tokensAudit.failingContrastPairs.filter((entry) => {
-      const key = entry.split(" ")[0] ?? "";
-      return !LEGACY_CONTRAST_PAIR_ALLOWLIST.has(key);
-    });
-    expect(unallowlistedFailures).toEqual([]);
+    expect(tokensAudit.failingContrastPairs).toEqual([]);
   });
 
-  it("enforces zero new undefined CSS variables, hardcoded literal colors, unlayered position:fixed, or magic z-index across src/ui/", () => {
+  it("enforces zero undefined CSS variables, hardcoded literal colors, unlayered position:fixed, magic z-index, or flex+ellipsis traps across src/ui/", () => {
     const cssFiles = collectCssFiles(UI_DIR).filter((filePath) => filePath !== TOKENS_FILE);
     expect(cssFiles.length).toBeGreaterThan(0);
 
-    const existingRelPaths = new Set(
-      cssFiles.map((filePath) => relative(REPO_ROOT, filePath).replaceAll("\\", "/")),
-    );
-    const staleBudgetKeys = Object.keys(LEGACY_CSS_DEBT_BUDGET).filter(
-      (key) => !existingRelPaths.has(key),
-    );
-    expect(
-      staleBudgetKeys,
-      `Stale entries in LEGACY_CSS_DEBT_BUDGET that do not map to an existing CSS file: ${staleBudgetKeys.join(", ")}`,
-    ).toEqual([]);
-
     for (const filePath of cssFiles) {
       const relPath = relative(REPO_ROOT, filePath).replaceAll("\\", "/");
-      const budget = LEGACY_CSS_DEBT_BUDGET[relPath] ?? ZERO_BUDGET;
       const audit = auditCssModule(readFileSync(filePath, "utf8"), allowedCssVars);
 
       expect(
-        audit.undefinedVars.length,
-        `Undefined CSS custom properties in ${relPath}: ${audit.undefinedVars.join(", ")}. Use canonical tokens from src/ui/styles/tokens.css (docs/design-system.md).`,
-      ).toBeLessThanOrEqual(budget.undefinedVars);
+        audit.undefinedVars,
+        `Undefined CSS custom properties in ${relPath}. Use canonical tokens from src/ui/styles/tokens.css (docs/design-system.md).`,
+      ).toEqual([]);
 
       expect(
-        audit.literalColors.length,
-        `Hardcoded literal colors in ${relPath}: ${audit.literalColors.slice(0, 10).join(", ")}. Use semantic --color-* tokens from src/ui/styles/tokens.css.`,
-      ).toBeLessThanOrEqual(budget.literalColors);
+        audit.literalColors,
+        `Hardcoded literal colors in ${relPath}. Use semantic --color-* tokens from src/ui/styles/tokens.css.`,
+      ).toEqual([]);
 
       expect(
         audit.fixedWithoutZIndex,
         `Found position: fixed without an explicit z-index in ${relPath}. Use an official --z-* token from docs/design-system.md.`,
-      ).toBeLessThanOrEqual(budget.fixedWithoutZIndex);
+      ).toBe(0);
 
       expect(
-        audit.magicZIndexValues.length,
-        `Magic global z-index values in ${relPath}: ${audit.magicZIndexValues.join(", ")}. Use official --z-* tokens from src/ui/styles/tokens.css.`,
-      ).toBeLessThanOrEqual(budget.magicZIndex);
+        audit.magicZIndexValues,
+        `Magic global z-index values in ${relPath}. Use official --z-* tokens from src/ui/styles/tokens.css.`,
+      ).toEqual([]);
+
+      expect(
+        audit.flexEllipsisTraps,
+        `Found display: flex/inline-flex combined with text-overflow: ellipsis in ${relPath}. Apply ellipsis on an inner text span with min-width: 0 (docs/design-system.md Section 4.5).`,
+      ).toBe(0);
     }
+  });
+
+  it("forbids ad-hoc document mousedown outside-click listeners in src/ui/ (must use useDismissiblePopover)", () => {
+    const offenders = findAdHocDocumentMouseDownListeners(UI_DIR);
+    expect(
+      offenders,
+      `Found ad-hoc document.addEventListener("mousedown", ...) in: ${offenders.join(", ")}. Use src/ui/hooks/useDismissiblePopover.ts (docs/design-system.md Section 4.6).`,
+    ).toEqual([]);
   });
 
   it("self-tests that the static scanner catches every design-system violation class", () => {
@@ -339,11 +356,13 @@ describe("src/ui design-system boundary (docs/design-system.md)", () => {
       .heading { color: var(--co-text, #0f172a); background: rgb(255 255 255); }
       .toast { position: fixed; bottom: 1rem; }
       .modal { position: fixed; z-index: 99 }
+      .pill { display: inline-flex; overflow: hidden; text-overflow: ellipsis; }
     `;
     const brokenCssAudit = auditCssModule(brokenCss, allowedCssVars);
     expect(brokenCssAudit.undefinedVars).toEqual(["--co-text"]);
     expect(brokenCssAudit.literalColors).toEqual(["#0f172a", "rgb("]);
     expect(brokenCssAudit.fixedWithoutZIndex).toBe(1);
     expect(brokenCssAudit.magicZIndexValues).toEqual(["99"]);
+    expect(brokenCssAudit.flexEllipsisTraps).toBe(1);
   });
 });

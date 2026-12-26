@@ -2,7 +2,7 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-modal);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -772,7 +772,7 @@
 .layer5Backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-picker);
   display: flex;
   align-items: flex-end;
   justify-content: center;

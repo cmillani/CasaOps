@@ -74,7 +74,7 @@
   position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
-  z-index: 50;
+  z-index: var(--z-dropdown);
   width: min(340px, calc(100vw - var(--space-4)));
   padding: var(--space-4);
   border-radius: var(--radius-lg);

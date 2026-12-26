@@ -17,7 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   type CasaOpsGraph,
   compareIds,
@@ -36,6 +36,7 @@ import {
   type Space,
 } from "../../domain";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./DeliverableExplorerView.module.css";
 import { ExploreFilterSheet } from "./ExploreFilterSheet";
@@ -183,36 +184,13 @@ export function DeliverableExplorerView(): React.JSX.Element {
   const isDesktop = useIsDesktop();
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [openPopover, setOpenPopover] = useState<DesktopPopoverKey>(null);
-  const desktopFiltersRef = useRef<HTMLDivElement | null>(null);
+  const activePopoverRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (openPopover === null) {
-      return undefined;
-    }
-
-    const handleMouseDown = (event: MouseEvent) => {
-      if (
-        desktopFiltersRef.current !== null &&
-        event.target instanceof Node &&
-        !desktopFiltersRef.current.contains(event.target)
-      ) {
-        setOpenPopover(null);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenPopover(null);
-      }
-    };
-
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openPopover]);
+  useDismissiblePopover({
+    isOpen: openPopover !== null,
+    containerRef: activePopoverRef,
+    onDismiss: () => setOpenPopover(null),
+  });
 
   const filters = exploreSession.deliverables;
   const resolvedExpanded = exploreSession.resolvedSectionExpanded.deliverables;
@@ -1261,7 +1239,7 @@ export function DeliverableExplorerView(): React.JSX.Element {
             </label>
 
             {isDesktop ? (
-              <div ref={desktopFiltersRef} className={styles.desktopFilters}>
+              <div className={styles.desktopFilters}>
                 {(
                   [
                     ["space", "Space", filters.spaceIds.length],
@@ -1270,7 +1248,11 @@ export function DeliverableExplorerView(): React.JSX.Element {
                     ["priority", "Priority", filters.priorities.length],
                   ] as const
                 ).map(([key, label, count]) => (
-                  <div key={key} className={styles.popoverWrap}>
+                  <div
+                    key={key}
+                    ref={openPopover === key ? activePopoverRef : undefined}
+                    className={styles.popoverWrap}
+                  >
                     <button
                       type="button"
                       aria-expanded={openPopover === key}
