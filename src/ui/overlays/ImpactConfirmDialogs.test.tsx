@@ -245,7 +245,7 @@ describe("ImpactConfirmDialogs", () => {
     trigger.remove();
   });
 
-  it("shows explicit 2-way Cloud Sync choice on rollback when connected", async () => {
+  it("shows explicit 2-way Cloud Sync choice, snapshot breakdown, conflict routing, and disconnect failure abort on rollback", async () => {
     const user = userEvent.setup();
     const callOrder: string[] = [];
     const confirmRestorePreImportBackup = vi.fn(async () => {
@@ -256,6 +256,10 @@ describe("ImpactConfirmDialogs", () => {
       callOrder.push("syncNow");
       return true;
     });
+    const reopenSyncConflict = vi.fn(async () => {
+      callOrder.push("reopenConflict");
+      return true;
+    });
     const disconnectSyncForLocalAction = vi.fn(async () => {
       callOrder.push("disconnect");
       return true;
@@ -264,6 +268,26 @@ describe("ImpactConfirmDialogs", () => {
     const ctx = createMockAppContext({
       graph: buildGraph(),
       pendingDialog: { kind: "rollback", unexportedChangeCount: 2 },
+      preImportBackup: {
+        kind: "pre_import_backup",
+        saved_at: "2026-04-14T12:00:00Z",
+        original_revision: 3,
+        original_exported_at: "2026-04-14T11:00:00Z",
+        original_last_modified_at: "2026-04-14T11:30:00Z",
+        original_unexported_change_count: 0,
+        summary: {
+          spaces: 2,
+          gates: 1,
+          deliverables: 1,
+          tasks: 4,
+          bundles: 0,
+          contacts: 1,
+          edges: 2,
+          timeline_entries: 0,
+          reference_specs: 0,
+          cancellation_reviews: 0,
+        },
+      },
       confirmRestorePreImportBackup,
     });
     const syncCtx: CasaOpsSyncContextValue = {
@@ -272,6 +296,7 @@ describe("ImpactConfirmDialogs", () => {
       isConnected: true,
       isSignedIn: true,
       syncNow,
+      reopenSyncConflict,
       disconnectSyncForLocalAction,
     };
 
@@ -284,15 +309,22 @@ describe("ImpactConfirmDialogs", () => {
     );
 
     expect(
-      screen.getByText(/This replaces your household plan on all synced devices\./i),
+      screen.getByRole("heading", { name: /Previous household snapshot/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Saved 2026-04-14 · 9 items \(4 tasks, 2 spaces, 1 contact, 2 other\)/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/replaces your household plan on this device and all synced devices\./i),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Sync to All Devices/i }));
+    await user.click(screen.getByRole("button", { name: /Restore & Sync to All Devices/i }));
     expect(callOrder).toEqual(["restore", "syncNow"]);
     unmount();
 
+    // Disconnect Sync & Restore Locally
     callOrder.length = 0;
-    render(
+    const { unmount: unmount2 } = render(
       <CasaOpsAppContext.Provider value={ctx}>
         <CasaOpsSyncContext.Provider value={syncCtx}>
           <ImpactConfirmDialogs />
@@ -300,26 +332,106 @@ describe("ImpactConfirmDialogs", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Keep Local Only/i }));
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Restore Locally/i }));
     expect(callOrder).toEqual(["disconnect", "restore"]);
+    unmount2();
+
+    // Active conflict routes Restore & Sync to All Devices to reopenSyncConflict
+    callOrder.length = 0;
+    const { unmount: unmount3 } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "conflict",
+              conflict: {
+                kind: "concurrent_conflict",
+                household_id: "home",
+                household_name: "North House",
+                local: {
+                  label: "This Device",
+                  summary: {
+                    spaces: 0,
+                    gates: 0,
+                    deliverables: 0,
+                    tasks: 0,
+                    bundles: 0,
+                    contacts: 0,
+                    edges: 0,
+                    timeline_entries: 0,
+                    reference_specs: 0,
+                    cancellation_reviews: 0,
+                  },
+                  last_modified_at: null,
+                  updated_by_label: null,
+                  revision: 1,
+                  schema_version: 2,
+                  snapshot: {
+                    schema_version: 2,
+                    exported_at: NOW,
+                    payload: createEmptyGraph(),
+                  },
+                },
+                remote: null,
+                diff: null,
+                local_exceeds_cloud_limit: false,
+                remote_schema_unsupported: false,
+              },
+            },
+          }}
+        >
+          <ImpactConfirmDialogs />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: /Restore & Sync to All Devices/i }));
+    expect(callOrder).toEqual(["restore", "reopenConflict"]);
+    unmount3();
+
+    // Failed disconnect aborts restore and displays inline error alert
+    callOrder.length = 0;
+    const failedDisconnect = vi.fn(async () => false);
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            disconnectSyncForLocalAction: failedDisconnect,
+          }}
+        >
+          <ImpactConfirmDialogs />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Restore Locally/i }));
+    expect(callOrder).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Could not disconnect Cloud Sync/i);
   });
 
-  it("warns and disconnects Cloud Sync before clearing local data when signed in", async () => {
+  it("warns, disconnects with unmistakable label, aborts on failure, and blocks Escape/backdrop while submitting clear_all", async () => {
     const user = userEvent.setup();
     const callOrder: string[] = [];
-    const disconnectSyncForLocalAction = vi.fn(async () => {
-      callOrder.push("disconnect");
-      return true;
-    });
+    const deferred: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+    const disconnectSyncForLocalAction = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          callOrder.push("disconnect");
+          deferred.resolve = resolve;
+        }),
+    );
     const confirmClearLocalData = vi.fn(async () => {
       callOrder.push("clear");
       return true;
     });
+    const closePendingDialog = vi.fn();
 
     const ctx = createMockAppContext({
       graph: buildGraph(),
       pendingDialog: { kind: "clear_all", unexportedChangeCount: 1, isUnmodifiedDemo: false },
       confirmClearLocalData,
+      closePendingDialog,
     });
     const syncCtx: CasaOpsSyncContextValue = {
       ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
@@ -343,7 +455,26 @@ describe("ImpactConfirmDialogs", () => {
       ),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Clear All Data/i }));
-    expect(callOrder).toEqual(["disconnect", "clear"]);
+    const clearBtn = screen.getByRole("button", { name: /Disconnect & Clear Local Data/i });
+    fireEvent.click(clearBtn);
+    expect(clearBtn).toBeDisabled();
+
+    // While submitting, Escape and backdrop clicks MUST NOT dismiss the dialog
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss overlay/i }));
+    expect(closePendingDialog).not.toHaveBeenCalled();
+
+    // Resolve disconnect as failure -> shows inline error and aborts clear
+    deferred.resolve?.(false);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not disconnect Cloud Sync/i);
+    expect(callOrder).toEqual(["disconnect"]);
+
+    // Retry with disconnect succeeding -> disconnects then clears
+    disconnectSyncForLocalAction.mockImplementationOnce(async () => {
+      callOrder.push("disconnect2");
+      return true;
+    });
+    await user.click(screen.getByRole("button", { name: /Disconnect & Clear Local Data/i }));
+    expect(callOrder).toEqual(["disconnect", "disconnect2", "clear"]);
   });
 });

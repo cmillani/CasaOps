@@ -370,12 +370,31 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     ).toContain("Sync · Review");
     unmount3();
 
-    // Priority 4: error
-    const { unmount: unmount4 } = renderMenuWithSync({}, { status: "error" }, { graph });
+    // Priority 4: error (only when signed in)
+    const { unmount: unmount4 } = renderMenuWithSync(
+      { isSignedIn: true },
+      { status: "error", user: { uid: "u1", display_name: "Sam", email: "sam@example.test" } },
+      { graph },
+    );
     expect(
       screen.getByRole("button", { name: "Cloud sync paused — tap for details" }).textContent,
     ).toContain("Sync · Paused");
     unmount4();
+
+    // Signed-out error stays calm local Backup trigger (never alarming red Sync · Paused)
+    const { unmount: unmountSignedOutErr } = renderMenuWithSync(
+      { isSignedIn: false },
+      {
+        status: "error",
+        user: null,
+        last_error: { code: "AUTH_POPUP_BLOCKED", message: "Popup blocked" },
+      },
+      { graph },
+    );
+    const signedOutTrigger = screen.getByRole("button", { name: /Backup —/i });
+    expect(signedOutTrigger.textContent).toContain("Backup ·");
+    expect(signedOutTrigger.textContent).not.toContain("Sync · Paused");
+    unmountSignedOutErr();
 
     // Priority 5: access_pending / household_select / initial_link
     for (const status of ["access_pending", "household_select", "initial_link"] as const) {
@@ -452,19 +471,30 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     unmountOfflineMobile();
   });
 
-  it("renders Data & Sync popover in local_only mode with Sign in with Google and clean backup labels without (JSON)", async () => {
+  it("renders Data & Sync popover in local_only mode with Sign in with Google, inline auth error alert, and clean backup labels without (JSON)", async () => {
     const user = userEvent.setup();
     restoreViewport = mockViewport("desktop");
     const graph = buildNonEmptyGraph();
     const signInSync = vi.fn(async () => true);
 
-    renderMenuWithSync({ signInSync }, { status: "local_only" }, { graph });
+    renderMenuWithSync(
+      { signInSync },
+      {
+        status: "local_only",
+        last_error: {
+          code: "AUTH_POPUP_BLOCKED",
+          message: "Sign-in popup was blocked — allow popups and try again.",
+        },
+      },
+      { graph },
+    );
 
     await user.click(screen.getByRole("button", { name: /Backup/i }));
 
     expect(screen.getByRole("dialog", { name: "Data and Sync" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Data & Sync" })).toBeTruthy();
     expect(screen.getByText(/Stored privately in your own Firebase account/i)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Sign-in popup was blocked");
 
     // Clean labels without (JSON)
     expect(screen.getByRole("button", { name: "Save Backup File" })).toBeTruthy();
@@ -477,7 +507,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(screen.queryByRole("dialog", { name: "Data and Sync" })).toBeNull();
   });
 
-  it("renders synced/offline_pending/syncing states with household info, 80% size warning, and Sync Now enabled/disabled rules", async () => {
+  it("renders synced/offline_pending/syncing states with household info, calm connected local backup subtext, 80% size warning, and Sync Now enabled/disabled rules", async () => {
     const user = userEvent.setup();
     restoreViewport = mockViewport("desktop");
     const graph = buildNonEmptyGraph();
@@ -500,6 +530,10 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(screen.getByText(/North House · 2 members/i)).toBeTruthy();
     expect(screen.getByText(/Signed in as jordan@example.test/i)).toBeTruthy();
     expect(screen.getByText(/~80% of the cloud sync size limit/i)).toBeTruthy();
+    expect(
+      screen.getByText(/Also backed up locally on this device · Save a backup file anytime\./i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/permanently erases local storage/i)).toBeNull();
 
     const syncNowBtn = screen.getByRole("button", { name: /Sync Now/i }) as HTMLButtonElement;
     expect(syncNowBtn.disabled).toBe(false);
@@ -510,7 +544,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(openSyncModal).toHaveBeenCalledWith("sign_out");
     unmount();
 
-    // Syncing disables Sync Now
+    // Syncing disables button and displays Syncing… label
     renderMenuWithSync(
       { syncNow, isConnected: true, isSignedIn: true },
       {
@@ -523,9 +557,56 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     await user.click(screen.getByRole("button", { name: "Syncing household" }));
     expect(screen.getByText(/North House · 1 member\b/i)).toBeTruthy();
     expect(screen.getByText(/Syncing changes…/i)).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Sync Now/i }) as HTMLButtonElement).disabled).toBe(
-      true,
+    const syncingBtn = screen
+      .getByRole("dialog", { name: "Data and Sync" })
+      .querySelector("button:disabled");
+    expect(syncingBtn?.textContent).toContain("Syncing…");
+  });
+
+  it("passes forceConfirm: true to requestRestorePreImportBackup when connected or signed in", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const requestRestorePreImportBackup = vi.fn(async () => false);
+
+    renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "synced",
+        user: { uid: "u1", display_name: "Jordan Lee", email: "jordan@example.test" },
+        active_household: { household_id: "home", name: "North House", member_count: 2 },
+      },
+      {
+        graph,
+        meta: makeMeta({ unexported_change_count: 0 }),
+        preImportBackup: {
+          kind: "pre_import_backup",
+          saved_at: "2026-04-14T12:00:00Z",
+          original_revision: 2,
+          original_exported_at: "2026-04-10T10:00:00Z",
+          original_last_modified_at: "2026-04-14T11:00:00Z",
+          original_unexported_change_count: 0,
+          summary: {
+            spaces: 1,
+            gates: 1,
+            deliverables: 1,
+            tasks: 2,
+            bundles: 0,
+            contacts: 1,
+            edges: 0,
+            timeline_entries: 0,
+            reference_specs: 0,
+            cancellation_reviews: 0,
+          },
+        },
+        requestRestorePreImportBackup,
+      },
     );
+
+    await user.click(screen.getByRole("button", { name: "Cloud sync up to date" }));
+    expect(screen.getByText(/6 items \(2 tasks, 1 spaces, 1 contacts, 2 other\)/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Restore Previous Data/i }));
+    expect(requestRestorePreImportBackup).toHaveBeenCalledWith({ forceConfirm: true });
   });
 
   it("renders setup, conflict, and tailored error popover states", async () => {
@@ -607,7 +688,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(screen.queryByRole("button", { name: /Sync Now/i })).toBeNull();
     unmountPerm();
 
-    // Error: signed-out AUTH_POPUP_BLOCKED shows only Sign in with Google (no Sync Now)
+    // Error: signed-out AUTH_POPUP_BLOCKED stays calm Backup trigger and shows Sign in with Google inside popover
     const signInSync = vi.fn(async () => true);
     renderMenuWithSync(
       { signInSync, isSignedIn: false },
@@ -618,7 +699,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
       },
       { graph },
     );
-    await user.click(screen.getByRole("button", { name: "Cloud sync paused — tap for details" }));
+    await user.click(screen.getByRole("button", { name: /Backup —/i }));
     expect(screen.getByText(/Sign-in popup was blocked/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Sync Now/i })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Sign in with Google/i }));

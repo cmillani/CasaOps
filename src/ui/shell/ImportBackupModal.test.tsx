@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { err, ok } from "../../domain";
+import { createEmptyGraph, err, ok } from "../../domain";
 import type { CasaOpsPayloadSummary, ImportPreview, StorageError } from "../../storage";
 import { createMockAppContext } from "../../test/uiTestHelpers";
 import { CasaOpsAppContext, type CasaOpsAppContextValue } from "../state/context";
@@ -419,7 +419,7 @@ describe("ImportBackupModal", () => {
     expect(closeImportModal).toHaveBeenCalledTimes(2);
   });
 
-  it("shows explicit 2-way Cloud Sync choice when connected: Sync to All Devices vs Disconnect Sync & Keep Local Only", async () => {
+  it("shows explicit 2-way Cloud Sync choice when connected: Import & Sync to All Devices vs Disconnect Sync & Import Locally", async () => {
     const user = userEvent.setup();
     const preview = makePreview({ current_revision: 5 });
     const previewImportJson = vi.fn(async () => ok(preview));
@@ -461,19 +461,19 @@ describe("ImportBackupModal", () => {
     await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
 
     expect(
-      screen.getByText(/This replaces your household plan on all synced devices\./i),
+      screen.getByText(/Replaces your household plan on this device and all synced devices\./i),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Replace Local Data$/i })).toBeNull();
 
-    // Option 1: Sync to All Devices -> commits import then calls syncNow
-    await user.click(screen.getByRole("button", { name: /Sync to All Devices/i }));
+    // Option 1: Import & Sync to All Devices -> commits import then calls syncNow
+    await user.click(screen.getByRole("button", { name: /Import & Sync to All Devices/i }));
     expect(commitImportJson).toHaveBeenCalledTimes(1);
     expect(syncNow).toHaveBeenCalledTimes(1);
     expect(disconnectSyncForLocalAction).not.toHaveBeenCalled();
     expect(closeImportModal).toHaveBeenCalledTimes(1);
     unmount();
 
-    // Option 2: Disconnect Sync & Keep Local Only -> disconnects FIRST, then commits without syncNow
+    // Option 2: Disconnect Sync & Import Locally -> disconnects FIRST, then commits without syncNow
     const callOrder: string[] = [];
     const orderedDisconnect = vi.fn(async () => {
       callOrder.push("disconnect");
@@ -491,7 +491,7 @@ describe("ImportBackupModal", () => {
       commitImportJson: orderedCommit,
       closeImportModal,
     });
-    render(
+    const { unmount: unmount2 } = render(
       <CasaOpsAppContext.Provider value={ctx2}>
         <CasaOpsSyncContext.Provider
           value={{
@@ -510,8 +510,94 @@ describe("ImportBackupModal", () => {
     await user.paste('{"schema_version":1}');
     await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
 
-    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Keep Local Only/i }));
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Import Locally/i }));
     expect(callOrder).toEqual(["disconnect", "commit"]);
     expect(syncNow2).not.toHaveBeenCalled();
+    unmount2();
+
+    // Active conflict: Import & Sync to All Devices calls reopenSyncConflict instead of syncNow
+    const reopenSyncConflict = vi.fn(async () => true);
+    const syncNowConflict = vi.fn(async () => true);
+    const commitConflict = vi.fn(async () => ({ ok: true as const, preImportBackupSaved: true }));
+    const ctx3 = createMockAppContext({
+      importModalOpen: true,
+      previewImportJson,
+      commitImportJson: commitConflict,
+      closeImportModal: vi.fn(),
+    });
+    const { unmount: unmount3 } = render(
+      <CasaOpsAppContext.Provider value={ctx3}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "conflict",
+              conflict: {
+                kind: "concurrent_conflict",
+                household_id: "home",
+                household_name: "North House",
+                local: {
+                  label: "This Device",
+                  summary: EMPTY_SUMMARY,
+                  last_modified_at: null,
+                  updated_by_label: null,
+                  revision: 2,
+                  schema_version: 2,
+                  snapshot: {
+                    schema_version: 2,
+                    exported_at: "2026-04-14T00:00:00Z",
+                    payload: createEmptyGraph(),
+                  },
+                },
+                remote: null,
+                diff: null,
+                local_exceeds_cloud_limit: false,
+                remote_schema_unsupported: false,
+              },
+            },
+            syncNow: syncNowConflict,
+            reopenSyncConflict,
+          }}
+        >
+          <ImportBackupModal />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.click(screen.getByLabelText(/Paste backup JSON/i));
+    await user.paste('{"schema_version":1}');
+    await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
+    await user.click(screen.getByRole("button", { name: /Import & Sync to All Devices/i }));
+    expect(reopenSyncConflict).toHaveBeenCalledTimes(1);
+    expect(syncNowConflict).not.toHaveBeenCalled();
+    unmount3();
+
+    // Failed disconnect aborts import and displays inline error alert
+    const failedDisconnect = vi.fn(async () => false);
+    const abortedCommit = vi.fn(async () => ({ ok: true as const, preImportBackupSaved: true }));
+    const ctx4 = createMockAppContext({
+      importModalOpen: true,
+      previewImportJson,
+      commitImportJson: abortedCommit,
+      closeImportModal: vi.fn(),
+    });
+    render(
+      <CasaOpsAppContext.Provider value={ctx4}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            disconnectSyncForLocalAction: failedDisconnect,
+          }}
+        >
+          <ImportBackupModal />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.click(screen.getByLabelText(/Paste backup JSON/i));
+    await user.paste('{"schema_version":1}');
+    await user.click(screen.getByRole("button", { name: /Validate Backup/i }));
+    await user.click(screen.getByRole("button", { name: /Disconnect Sync & Import Locally/i }));
+    expect(abortedCommit).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("Could not disconnect Cloud Sync");
   });
 });

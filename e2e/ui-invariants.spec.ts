@@ -165,8 +165,13 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
             );
             await scenario.navigate(page, viewport.id);
 
-            const audit = await page.evaluate(() => {
-              const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+            const audit = await page.evaluate((scenarioId) => {
+              const dialog =
+                scenarioId === "sync-data-menu-open"
+                  ? document.querySelector<HTMLElement>(
+                      '[role="dialog"][aria-label="Data and Sync"]',
+                    )
+                  : document.querySelector<HTMLElement>('[role="dialog"]');
               if (!dialog) {
                 return { found: false, failures: ["Missing [role='dialog']"] };
               }
@@ -184,6 +189,43 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
                 );
               }
 
+              const fabEl = document.querySelector<HTMLElement>(
+                'button[aria-label="Capture new item"]',
+              );
+              const bottomNavEl = document.querySelector<HTMLElement>(
+                'nav[aria-label="Primary navigation"]',
+              );
+
+              if (scenarioId === "sync-data-menu-open") {
+                const checkChromeOrder = (chromeEl: HTMLElement | null, name: string) => {
+                  if (!chromeEl) return;
+                  const r = chromeEl.getBoundingClientRect();
+                  if (r.width === 0 || r.height === 0) return;
+                  const overlaps =
+                    dialogRect.left < r.right &&
+                    dialogRect.right > r.left &&
+                    dialogRect.top < r.bottom &&
+                    dialogRect.bottom > r.top;
+                  if (!overlaps) return;
+                  const cx =
+                    (Math.max(dialogRect.left, r.left) + Math.min(dialogRect.right, r.right)) / 2;
+                  const cy =
+                    (Math.max(dialogRect.top, r.top) + Math.min(dialogRect.bottom, r.bottom)) / 2;
+                  const stack = document.elementsFromPoint(cx, cy);
+                  const dialogIdx = stack.findIndex((el) => el === dialog || dialog.contains(el));
+                  const chromeIdx = stack.findIndex(
+                    (el) => el === chromeEl || chromeEl.contains(el),
+                  );
+                  if (chromeIdx !== -1 && (dialogIdx === -1 || chromeIdx < dialogIdx)) {
+                    failures.push(
+                      `Data & Sync popover occluded by ${name} at (${cx.toFixed(1)}, ${cy.toFixed(1)})`,
+                    );
+                  }
+                };
+                checkChromeOrder(fabEl, "mobile + FAB");
+                checkChromeOrder(bottomNavEl, "mobile bottomNav");
+              }
+
               const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"));
               for (const btn of buttons) {
                 const rect = btn.getBoundingClientRect();
@@ -196,25 +238,35 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
                 }
                 // Check hit-testing for buttons currently visible inside the dialog viewport
                 if (
-                  rect.top >= dialogRect.top &&
-                  rect.bottom <= Math.min(dialogRect.bottom, window.innerHeight) &&
+                  rect.top >= dialogRect.top - 1 &&
+                  rect.bottom <= Math.min(dialogRect.bottom, window.innerHeight) + 1 &&
                   rect.left >= 0 &&
                   rect.right <= window.innerWidth
                 ) {
-                  const hitEl = document.elementFromPoint(
-                    rect.left + rect.width / 2,
-                    rect.top + rect.height / 2,
-                  );
+                  const cx = rect.left + rect.width / 2;
+                  const cy = rect.top + rect.height / 2;
+                  const stack = document.elementsFromPoint(cx, cy);
+                  const hitEl = stack[0] ?? null;
                   if (!hitEl || (hitEl !== btn && !btn.contains(hitEl))) {
                     const hitDesc = hitEl
                       ? `${hitEl.tagName.toLowerCase()}.${hitEl.className || ""} ("${(hitEl.textContent ?? "").trim().slice(0, 40)}")`
                       : "null";
                     failures.push(`Button "${label}" occluded at center by ${hitDesc}`);
                   }
+                  if (fabEl && stack[0] && (stack[0] === fabEl || fabEl.contains(stack[0]))) {
+                    failures.push(`Button "${label}" occluded by mobile + FAB`);
+                  }
+                  if (
+                    bottomNavEl &&
+                    stack[0] &&
+                    (stack[0] === bottomNavEl || bottomNavEl.contains(stack[0]))
+                  ) {
+                    failures.push(`Button "${label}" occluded by mobile bottomNav`);
+                  }
                 }
               }
               return { found: true, failures };
-            });
+            }, scenario.id);
 
             expect(audit.found).toBe(true);
             expect(audit.failures, `Sync overlay geometry issues (${matrixKey})`).toEqual([]);

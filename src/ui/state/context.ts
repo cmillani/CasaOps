@@ -484,7 +484,9 @@ export interface CasaOpsAppContextValue {
     | { readonly ok: true; readonly preImportBackupSaved: boolean }
     | { readonly ok: false; readonly error: StorageError }
   >;
-  readonly requestRestorePreImportBackup: () => Promise<boolean>;
+  readonly requestRestorePreImportBackup: (options?: {
+    readonly forceConfirm?: boolean;
+  }) => Promise<boolean>;
   readonly confirmRestorePreImportBackup: () => Promise<boolean>;
   readonly clearSampleData: () => Promise<boolean>;
   readonly requestClearLocalData: () => void;
@@ -493,7 +495,12 @@ export interface CasaOpsAppContextValue {
   readonly downloadUnsavedBackup: () => boolean;
   readonly requestDiscardUnsaved: () => void;
   readonly confirmDiscardUnsaved: () => Promise<boolean>;
-  readonly reloadFromStorage: (options?: { readonly clearDemoFlag?: boolean }) => Promise<void>;
+  readonly reloadFromStorage: (options?: {
+    readonly metadataOnly?: boolean;
+    readonly clearDemoFlag?: boolean;
+    readonly isExternalSync?: boolean;
+    readonly suppressExternalSyncToast?: boolean;
+  }) => Promise<void>;
 }
 
 export const CasaOpsAppContext = createContext<CasaOpsAppContextValue | null>(null);

@@ -428,6 +428,152 @@ describe("CasaOpsSyncProvider", () => {
     expect(syncAdapter.getRemoteDocument("home")).toBeNull();
     storage.close();
   });
+
+  it("keeps isConnected true during sync error with active household and refreshes dismissed conflicts via openSyncModal('auto')", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const remoteGraph = makeGraphWithTask("tk_r1", "Remote Baseline");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: USER_ALEX,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid, "uid_sam_2"],
+          document: makeRemoteDoc("home", remoteGraph, 2),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({
+        storage,
+        syncAdapter,
+        coordinatorOptions: { debounceMs: 10 },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.isConnected).toBe(true);
+    });
+
+    // Inject permission-denied push failure -> status becomes error while active_household stays set
+    vi.spyOn(syncAdapter, "pushRemoteState").mockResolvedValueOnce(
+      err({ code: "PERMISSION_DENIED", message: "Access revoked" }),
+    );
+    await act(async () => {
+      await result.current.app.createSpaceEntity({ title: "Local Edit Before Error" });
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("error");
+    });
+    expect(result.current.syncCtx.sync.active_household).not.toBeNull();
+    expect(result.current.syncCtx.isConnected).toBe(true);
+
+    // Advance remote revision and trigger conflict via syncNow
+    const newerRemote = makeGraphWithTask("tk_r2", "Partner Newer Edit");
+    syncAdapter.setHousehold({
+      household_id: "home",
+      name: "North House",
+      member_uids: [USER_ALEX.uid, "uid_sam_2"],
+      document: makeRemoteDoc("home", newerRemote, 3),
+    });
+
+    await act(async () => {
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("conflict");
+      expect(result.current.syncCtx.isSyncModalOpen).toBe(true);
+    });
+
+    // Dismiss conflict via Decide Later, then reopen via openSyncModal("auto")
+    act(() => {
+      result.current.syncCtx.decideLaterSyncConflict();
+    });
+    expect(result.current.syncCtx.sync.conflict_dismissed).toBe(true);
+    expect(result.current.syncCtx.isSyncModalOpen).toBe(false);
+
+    act(() => {
+      result.current.syncCtx.openSyncModal("auto");
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.isSyncModalOpen).toBe(true);
+      expect(result.current.syncCtx.sync.conflict_dismissed).toBe(false);
+    });
+    storage.close();
+  });
+
+  it("clears demo flag on initial remote pull and does not overwrite concurrent local edits during watermark updates", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const remoteGraph = makeGraphWithTask("tk_cloud_home", "Cloud Household Task");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: null,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid],
+          document: makeRemoteDoc("home", remoteGraph, 2),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+    syncAdapter.setNextSignInOutcome(ok(USER_ALEX));
+    const loadSpy = vi.spyOn(storage, "load");
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({
+        storage,
+        syncAdapter,
+        coordinatorOptions: { debounceMs: 10 },
+      }),
+    });
+
+    await waitFor(() => expect(result.current.app.bootStatus).toBe("empty"));
+
+    // Load unmodified demo first, then sign in -> remote pull must clear isDemoActive
+    await act(async () => {
+      expect(await result.current.app.loadSampleHousehold()).toBe(true);
+    });
+    expect(result.current.app.isDemoActive).toBe(true);
+
+    await act(async () => {
+      expect(await result.current.syncCtx.signInSync()).toBe(true);
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.app.graph.tasks.tk_cloud_home?.title).toBe("Cloud Household Task");
+    });
+    expect(result.current.app.isDemoActive).toBe(false);
+
+    // Push a local edit; sync_watermark_updated must NOT call storage.load() on the UI provider
+    const loadCallsBeforeEdit = loadSpy.mock.calls.length;
+    await act(async () => {
+      const created = await result.current.app.createSpaceEntity({ title: "Sunroom" });
+      expect(created.ok).toBe(true);
+    });
+    await waitFor(() => {
+      expect(syncAdapter.getRemoteDocument("home")?.remote_revision).toBe(3);
+    });
+    expect(
+      Object.values(result.current.app.graph.spaces).some((space) => space.title === "Sunroom"),
+    ).toBe(true);
+    // SyncCoordinator calls storage.load() once internally to push; AppProvider does not trigger an extra reload
+    expect(loadSpy.mock.calls.length).toBeLessThanOrEqual(loadCallsBeforeEdit + 2);
+    storage.close();
+  });
 });
 
 describe("resolveLocalhostE2eSyncHarness", () => {

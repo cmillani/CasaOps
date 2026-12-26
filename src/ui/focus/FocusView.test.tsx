@@ -249,6 +249,13 @@ describe("FocusView", () => {
       </CasaOpsAppContext.Provider>,
     );
 
+    expect(
+      screen.getByText(
+        /Works offline on this device — or sign in with Google to sync your household across devices\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/100% offline/i)).not.toBeInTheDocument();
+
     const signInButton = screen.getByRole("button", {
       name: /Sign in with Google to load your household/i,
     });
@@ -259,7 +266,7 @@ describe("FocusView", () => {
       /Sign-in popup was blocked — allow popups for CasaOps and try again\./i,
     );
 
-    // Initial pull loading state
+    // Initial pull loading state: shows ONLY calm loading panel and hides capture/import/sample buttons
     rerender(
       <CasaOpsAppContext.Provider value={emptyCtx}>
         <CasaOpsSyncContext.Provider
@@ -280,8 +287,15 @@ describe("FocusView", () => {
     );
 
     expect(screen.getByText(/Loading your household from Cloud Sync/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /\+ Capture First Item/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Import JSON Backup/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Load Sample Household/i }),
+    ).not.toBeInTheDocument();
 
-    // Connected to Cloud Sync -> Load Sample Household is disabled with plain explanation
+    // Signed in (even before connected, e.g. access_pending) -> Load Sample Household is disabled
     rerender(
       <CasaOpsAppContext.Provider value={emptyCtx}>
         <CasaOpsSyncContext.Provider
@@ -289,11 +303,11 @@ describe("FocusView", () => {
             ...syncCtx,
             sync: {
               ...syncCtx.sync,
-              status: "synced",
+              status: "access_pending",
               is_initial_pull_loading: false,
               last_error: null,
             },
-            isConnected: true,
+            isConnected: false,
             isSignedIn: true,
           }}
         >
@@ -304,7 +318,7 @@ describe("FocusView", () => {
 
     const sampleBtn = screen.getByRole("button", { name: /Load Sample Household/i });
     expect(sampleBtn).toBeDisabled();
-    expect(screen.getByText(/unavailable while connected to Cloud Sync/i)).toBeInTheDocument();
+    expect(screen.getByText(/unavailable while signed in to Cloud Sync/i)).toBeInTheDocument();
   });
 
   it("renders Cloud Sync sign-in CTA and inline error in Sample Household banner when signed out", () => {

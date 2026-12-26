@@ -108,6 +108,8 @@ export function CasaOpsSyncProvider({
   todayRef.current = today;
   const reloadFromStorageRef = useRef(reloadFromStorage);
   reloadFromStorageRef.current = reloadFromStorage;
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
   const downloadFileRef = useRef(downloadFile ?? defaultDownloadJsonFile);
   downloadFileRef.current = downloadFile ?? defaultDownloadJsonFile;
 
@@ -149,7 +151,15 @@ export function CasaOpsSyncProvider({
         unsavedStateRef.current !== null ||
         persistenceModeRef.current === "volatile",
       onStorageMutated: (cause) => {
-        void reloadFromStorageRef.current({ clearDemoFlag: cause === "demo_cleared" });
+        if (cause === "sync_watermark_updated" || cause === "pre_import_backup_saved") {
+          void reloadFromStorageRef.current({ metadataOnly: true });
+        } else {
+          void reloadFromStorageRef.current({
+            isExternalSync: true,
+            suppressExternalSyncToast: true,
+            clearDemoFlag: true,
+          });
+        }
       },
     });
 
@@ -208,9 +218,32 @@ export function CasaOpsSyncProvider({
     }
   }, [sync.user]);
 
-  const openSyncModal = useCallback((mode: "auto" | "sign_out" = "auto") => {
-    setSyncModalMode(mode);
+  const reopenSyncConflict = useCallback(async (): Promise<boolean> => {
+    const coordinator = coordinatorRef.current;
+    if (coordinator === null) {
+      return false;
+    }
+    const res = await coordinator.reopenConflict();
+    if (res.ok && coordinator.getSnapshot().conflict !== null) {
+      setSyncModalMode("auto");
+    }
+    return res.ok;
   }, []);
+
+  const openSyncModal = useCallback(
+    (mode: "auto" | "sign_out" = "auto") => {
+      if (mode === "auto") {
+        const current = syncRef.current;
+        if (current.conflict !== null && current.conflict_dismissed) {
+          setSyncModalMode("auto");
+          void reopenSyncConflict();
+          return;
+        }
+      }
+      setSyncModalMode(mode);
+    },
+    [reopenSyncConflict],
+  );
 
   const closeSyncModal = useCallback(() => {
     setSyncModalMode(null);
@@ -283,18 +316,6 @@ export function CasaOpsSyncProvider({
     return res.ok;
   }, []);
 
-  const reopenSyncConflict = useCallback(async (): Promise<boolean> => {
-    const coordinator = coordinatorRef.current;
-    if (coordinator === null) {
-      return false;
-    }
-    const res = await coordinator.reopenConflict();
-    if (res.ok && coordinator.getSnapshot().conflict !== null) {
-      setSyncModalMode("auto");
-    }
-    return res.ok;
-  }, []);
-
   const decideLaterSyncConflict = useCallback(() => {
     coordinatorRef.current?.decideLater();
     setSyncModalMode(null);
@@ -353,7 +374,8 @@ export function CasaOpsSyncProvider({
       sync.status === "syncing" ||
       sync.status === "offline_pending" ||
       sync.status === "conflict" ||
-      sync.status === "initial_link");
+      sync.status === "initial_link" ||
+      sync.status === "error");
   const hasUnsyncedLocalChanges =
     sync.status === "offline_pending" ||
     sync.status === "conflict" ||

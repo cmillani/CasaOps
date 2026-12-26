@@ -10,7 +10,13 @@ export interface UseDismissiblePopoverOptions {
    * space inside the toolbar will fail to dismiss the popover.
    */
   readonly containerRef: RefObject<HTMLElement | null>;
-  /** Called when the user clicks/taps outside `containerRef` or presses `Escape`. */
+  /**
+   * Optional ref to portaled popover panel content rendered outside `containerRef`
+   * (e.g. via `createPortal(..., document.body)`). Clicks inside either `containerRef`
+   * or `portalContentRef` count as inside clicks.
+   */
+  readonly portalContentRef?: RefObject<HTMLElement | null>;
+  /** Called when the user clicks/taps outside `containerRef` (and `portalContentRef`) or presses `Escape`. */
   readonly onDismiss: () => void;
   /**
    * When true, listens for `Escape` on `window` in the capture phase and stops
@@ -32,6 +38,7 @@ export interface UseDismissiblePopoverOptions {
 export function useDismissiblePopover({
   isOpen,
   containerRef,
+  portalContentRef,
   onDismiss,
   captureEscape = false,
   returnFocusOnEscapeRef,
@@ -46,8 +53,14 @@ export function useDismissiblePopover({
 
     const handleOutsideEvent = (event: Event) => {
       const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
       const container = containerRef.current;
-      if (container !== null && target instanceof Node && !container.contains(target)) {
+      const portalContent = portalContentRef?.current ?? null;
+      const insideContainer = container?.contains(target) === true;
+      const insidePortal = portalContent?.contains(target) === true;
+      if (!insideContainer && !insidePortal && (container !== null || portalContent !== null)) {
         onDismissRef.current();
       }
     };
@@ -83,5 +96,5 @@ export function useDismissiblePopover({
         document.removeEventListener("keydown", handleKeyDown);
       }
     };
-  }, [isOpen, containerRef, captureEscape, returnFocusOnEscapeRef]);
+  }, [isOpen, containerRef, portalContentRef, captureEscape, returnFocusOnEscapeRef]);
 }

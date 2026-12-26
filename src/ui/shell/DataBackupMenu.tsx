@@ -14,7 +14,8 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
@@ -35,7 +36,9 @@ function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
 
 function formatSummaryBreakdown(summary: CasaOpsPayloadSummary): string {
   const total = countSummaryEntities(summary);
-  return `${total} ${total === 1 ? "item" : "items"} (${summary.tasks} tasks, ${summary.spaces} spaces, ${summary.contacts} contacts)`;
+  const other = total - (summary.tasks + summary.spaces + summary.contacts);
+  const parts = `${summary.tasks} tasks, ${summary.spaces} spaces, ${summary.contacts} contacts${other > 0 ? `, ${other} other` : ""}`;
+  return `${total} ${total === 1 ? "item" : "items"} (${parts})`;
 }
 
 function formatDateShort(isoTimestamp: string): string {
@@ -46,7 +49,7 @@ function formatShortTimestamp(isoTimestamp: string | null): string | null {
   if (isoTimestamp === null || isoTimestamp.length < 16) {
     return null;
   }
-  return isoTimestamp.slice(0, 16).replace("T", " ");
+  return `${isoTimestamp.slice(0, 16).replace("T", " ")} UTC`;
 }
 
 type TriggerTone = "default" | "unsaved" | "volatile" | "danger" | "warning" | "info" | "ready";
@@ -61,6 +64,11 @@ interface HeaderTriggerDisplay {
   readonly mobileDot: MobileDotKind;
 }
 
+interface PopoverGeometry {
+  readonly top: number;
+  readonly right: number;
+}
+
 function resolveHeaderTrigger(params: {
   readonly isUnsaved: boolean;
   readonly isVolatile: boolean;
@@ -68,8 +76,10 @@ function resolveHeaderTrigger(params: {
   readonly changeCount: number;
   readonly showLocalNudgeDot: boolean;
   readonly syncStatus: SyncStatus;
+  readonly isSignedIn: boolean;
 }): HeaderTriggerDisplay {
-  const { isUnsaved, isVolatile, isEmpty, changeCount, showLocalNudgeDot, syncStatus } = params;
+  const { isUnsaved, isVolatile, isEmpty, changeCount, showLocalNudgeDot, syncStatus, isSignedIn } =
+    params;
 
   // Priority 1: Local storage full / unsaved in memory
   if (isUnsaved) {
@@ -106,7 +116,8 @@ function resolveHeaderTrigger(params: {
     };
   }
 
-  if (syncStatus === "error") {
+  // Signed-out auth failures stay calm local_only; only show Sync · Paused when signed in
+  if (syncStatus === "error" && isSignedIn) {
     return {
       desktopLabel: "Sync · Paused",
       ariaLabel: "Cloud sync paused — tap for details",
@@ -215,21 +226,66 @@ export function DataBackupMenu(): React.JSX.Element {
     requestClearLocalData,
   } = useCasaOpsApp();
 
-  const { sync, openSyncModal, signInSync, syncNow, reopenSyncConflict, reloadAppForSync } =
-    useCasaOpsSync();
+  const {
+    sync,
+    isConnected,
+    isSignedIn,
+    openSyncModal,
+    signInSync,
+    syncNow,
+    reopenSyncConflict,
+    reloadAppForSync,
+  } = useCasaOpsSync();
 
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
+  const [popoverGeometry, setPopoverGeometry] = useState<PopoverGeometry | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverId = useId();
 
   useDismissiblePopover({
     isOpen: open,
     containerRef,
+    portalContentRef: popoverRef,
     onDismiss: () => setOpen(false),
     returnFocusOnEscapeRef: triggerRef,
   });
+
+  const measurePopoverPosition = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    if (triggerEl === null || typeof window === "undefined") {
+      return;
+    }
+    const rect = triggerEl.getBoundingClientRect();
+    const viewportWidth = window.innerWidth || 0;
+    const top = Math.max(8, Math.round(rect.bottom + 8));
+    const right = viewportWidth > 0 ? Math.max(12, Math.round(viewportWidth - rect.right)) : 12;
+    setPopoverGeometry({ top, right });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      return;
+    }
+    measurePopoverPosition();
+  }, [open, measurePopoverPosition]);
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined") {
+      return;
+    }
+    const handleReposition = () => {
+      measurePopoverPosition();
+    };
+    window.addEventListener("resize", handleReposition, { passive: true });
+    window.addEventListener("scroll", handleReposition, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, { capture: true });
+    };
+  }, [open, measurePopoverPosition]);
 
   const isSyncConfigured = sync.status !== "unconfigured";
   const suppressLocalNudge = shouldSuppressLocalBackupNudge(sync.status);
@@ -246,6 +302,7 @@ export function DataBackupMenu(): React.JSX.Element {
     changeCount,
     showLocalNudgeDot: showLocalNudge,
     syncStatus: sync.status,
+    isSignedIn: sync.user !== null,
   });
 
   let freshnessLine: string;
@@ -287,6 +344,8 @@ export function DataBackupMenu(): React.JSX.Element {
       : "Save Backup File (JSON)";
 
   const signedInAccount = sync.user?.email || sync.user?.display_name || null;
+  const isCloudActivelyConnected =
+    sync.status === "synced" || sync.status === "syncing" || sync.status === "offline_pending";
 
   const renderCloudSyncSection = (): React.JSX.Element | null => {
     if (!isSyncConfigured) {
@@ -307,6 +366,11 @@ export function DataBackupMenu(): React.JSX.Element {
             Firebase account (free tier) — only people you allow can access it, and local backup
             files always stay available.
           </p>
+          {sync.last_error !== null ? (
+            <div className={styles.syncAlertBox} role="alert">
+              <p className={styles.syncAlertText}>{sync.last_error.message}</p>
+            </div>
+          ) : null}
           <button
             type="button"
             className={`${styles.actionButton} ${styles.primaryButton}`}
@@ -336,7 +400,11 @@ export function DataBackupMenu(): React.JSX.Element {
             ) : null}
           </div>
           {sync.user !== null ? (
-            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={openSignOutFromMenu}
+            >
               <LogOut size={16} aria-hidden="true" />
               <span>Sign Out</span>
             </button>
@@ -382,7 +450,11 @@ export function DataBackupMenu(): React.JSX.Element {
               <Cloud size={16} aria-hidden="true" />
               <span>Open Setup</span>
             </button>
-            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={openSignOutFromMenu}
+            >
               <LogOut size={16} aria-hidden="true" />
               <span>Sign Out</span>
             </button>
@@ -413,6 +485,11 @@ export function DataBackupMenu(): React.JSX.Element {
             : syncedAtShort !== null
               ? `Synced · ${syncedAtShort}`
               : "Synced";
+
+      const syncNowClass =
+        sync.status === "offline_pending"
+          ? `${styles.actionButton} ${styles.primaryButton}`
+          : `${styles.actionButton} ${styles.accentOutlineButton}`;
 
       return (
         <section className={styles.syncSection}>
@@ -445,16 +522,20 @@ export function DataBackupMenu(): React.JSX.Element {
           <div className={styles.actionGroup}>
             <button
               type="button"
-              className={styles.actionButton}
+              className={syncNowClass}
               disabled={sync.status === "syncing"}
               onClick={() => {
                 void syncNow();
               }}
             >
               <RefreshCw size={16} aria-hidden="true" />
-              <span>Sync Now</span>
+              <span>{sync.status === "syncing" ? "Syncing…" : "Sync Now"}</span>
             </button>
-            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={openSignOutFromMenu}
+            >
               <LogOut size={16} aria-hidden="true" />
               <span>Sign Out</span>
             </button>
@@ -485,7 +566,11 @@ export function DataBackupMenu(): React.JSX.Element {
               <Cloud size={16} aria-hidden="true" />
               <span>Review &amp; Choose</span>
             </button>
-            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={openSignOutFromMenu}
+            >
               <LogOut size={16} aria-hidden="true" />
               <span>Sign Out</span>
             </button>
@@ -542,7 +627,7 @@ export function DataBackupMenu(): React.JSX.Element {
           ) : isRetryable ? (
             <button
               type="button"
-              className={styles.actionButton}
+              className={`${styles.actionButton} ${styles.primaryButton}`}
               onClick={() => {
                 void syncNow();
               }}
@@ -553,7 +638,11 @@ export function DataBackupMenu(): React.JSX.Element {
           ) : null}
 
           {sync.user !== null ? (
-            <button type="button" className={styles.actionButton} onClick={openSignOutFromMenu}>
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={openSignOutFromMenu}
+            >
               <LogOut size={16} aria-hidden="true" />
               <span>Sign Out</span>
             </button>
@@ -573,6 +662,198 @@ export function DataBackupMenu(): React.JSX.Element {
       </section>
     );
   };
+
+  const popoverStyle: React.CSSProperties | undefined =
+    popoverGeometry !== null
+      ? {
+          top: `${popoverGeometry.top}px`,
+          right: `${popoverGeometry.right}px`,
+          maxHeight: `calc(100dvh - ${popoverGeometry.top + 16}px)`,
+        }
+      : undefined;
+
+  const popoverContent = open ? (
+    <div
+      ref={popoverRef}
+      id={popoverId}
+      role="dialog"
+      aria-label={popoverAriaLabel}
+      className={styles.popover}
+      style={popoverStyle}
+    >
+      <div className={styles.headerRow}>
+        <h2 className={styles.title}>{popoverTitle}</h2>
+        <button
+          type="button"
+          className={styles.closeButton}
+          aria-label={closeButtonAriaLabel}
+          onClick={() => {
+            setOpen(false);
+            triggerRef.current?.focus();
+          }}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+
+      {isSyncConfigured ? (
+        <>
+          {renderCloudSyncSection()}
+          <div className={styles.divider} />
+          <p className={styles.sectionLabel}>Local Backup</p>
+        </>
+      ) : null}
+
+      <div className={styles.summaryBlock}>
+        {isUnsaved ? (
+          <>
+            <p className={styles.summaryLead}>Browser storage is full</p>
+            <p className={styles.summaryDetail}>
+              Your latest edits are held in memory. Download an unsaved backup before closing this
+              tab.
+            </p>
+          </>
+        ) : isVolatile ? (
+          <>
+            <p className={styles.summaryLead}>Temporary browser session</p>
+            <p className={styles.summaryDetail}>
+              Temporary browser session (local storage unavailable). Save a backup file before
+              closing this tab.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className={styles.summaryLead}>Stored locally on this device</p>
+            <p className={styles.summaryDetail}>{freshnessLine}</p>
+            <p className={styles.summaryDetail}>
+              {isCloudActivelyConnected
+                ? "Also backed up locally on this device · Save a backup file anytime."
+                : "Clearing browser site data permanently erases local storage."}
+            </p>
+          </>
+        )}
+      </div>
+
+      {showLocalNudge ? (
+        <div className={styles.nudgeBox} role="status">
+          <p className={styles.nudgeText}>
+            It has been a while since your last backup file. Save a quick JSON copy to keep your
+            household plan safe.
+          </p>
+          <button
+            type="button"
+            className={styles.nudgeDismissButton}
+            onClick={() => {
+              void dismissBackupNudge();
+            }}
+          >
+            Remind me later
+          </button>
+        </div>
+      ) : null}
+
+      <div className={styles.actionGroup}>
+        {!isEmpty || isUnsaved ? (
+          <button
+            type="button"
+            className={`${styles.actionButton} ${styles.primaryButton}`}
+            onClick={() => {
+              if (isUnsaved) {
+                downloadUnsavedBackup();
+              } else {
+                void exportBackupJson();
+              }
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+            <span>{saveBackupLabel}</span>
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          className={styles.actionButton}
+          disabled={databaseVersionChanged}
+          onClick={() => {
+            setOpen(false);
+            openImportModal();
+          }}
+        >
+          <Upload size={16} aria-hidden="true" />
+          <span>Import Backup File</span>
+        </button>
+      </div>
+
+      {preImportBackup !== null ? (
+        <div className={styles.rollbackCard}>
+          <p className={styles.rollbackTitle}>
+            {preImportBackup.kind === "pre_import_backup"
+              ? "Previous Household Backup Available"
+              : "Imported Backup Redo Available"}
+          </p>
+          {isVolatile ? (
+            <p className={styles.rollbackMeta}>Session-only undo (lost if tab closes)</p>
+          ) : null}
+          <p className={styles.rollbackMeta}>
+            Saved {formatDateShort(preImportBackup.saved_at)}
+            {preImportBackup.summary !== null
+              ? ` · ${formatSummaryBreakdown(preImportBackup.summary)}`
+              : ""}
+          </p>
+          <button
+            type="button"
+            className={styles.actionButton}
+            disabled={databaseVersionChanged}
+            onClick={() => {
+              setOpen(false);
+              void requestRestorePreImportBackup({ forceConfirm: isConnected || isSignedIn });
+            }}
+          >
+            <History size={16} aria-hidden="true" />
+            <span>
+              {preImportBackup.kind === "pre_import_backup"
+                ? "Restore Previous Data"
+                : "Re-apply Imported Backup"}
+            </span>
+          </button>
+        </div>
+      ) : null}
+
+      {isDemoActive || !isEmpty ? <div className={styles.divider} /> : null}
+
+      <div className={styles.actionGroup}>
+        {isDemoActive ? (
+          <button
+            type="button"
+            className={styles.actionButton}
+            disabled={databaseVersionChanged}
+            onClick={() => {
+              setOpen(false);
+              void clearSampleData();
+            }}
+          >
+            <Sparkles size={16} aria-hidden="true" />
+            <span>Clear sample data</span>
+          </button>
+        ) : null}
+
+        {!isEmpty ? (
+          <button
+            type="button"
+            className={`${styles.actionButton} ${styles.dangerButton}`}
+            disabled={databaseVersionChanged}
+            onClick={() => {
+              setOpen(false);
+              requestClearLocalData();
+            }}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            <span>Clear All Local Data</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div ref={containerRef} className={styles.container}>
@@ -610,179 +891,9 @@ export function DataBackupMenu(): React.JSX.Element {
         )}
       </button>
 
-      {open ? (
-        <div id={popoverId} role="dialog" aria-label={popoverAriaLabel} className={styles.popover}>
-          <div className={styles.headerRow}>
-            <h2 className={styles.title}>{popoverTitle}</h2>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={closeButtonAriaLabel}
-              onClick={() => {
-                setOpen(false);
-                triggerRef.current?.focus();
-              }}
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-
-          {isSyncConfigured ? (
-            <>
-              {renderCloudSyncSection()}
-              <div className={styles.divider} />
-              <p className={styles.sectionLabel}>Local Backup</p>
-            </>
-          ) : null}
-
-          <div className={styles.summaryBlock}>
-            {isUnsaved ? (
-              <>
-                <p className={styles.summaryLead}>Browser storage is full</p>
-                <p className={styles.summaryDetail}>
-                  Your latest edits are held in memory. Download an unsaved backup before closing
-                  this tab.
-                </p>
-              </>
-            ) : isVolatile ? (
-              <>
-                <p className={styles.summaryLead}>Temporary browser session</p>
-                <p className={styles.summaryDetail}>
-                  Temporary browser session (local storage unavailable). Save a backup file before
-                  closing this tab.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className={styles.summaryLead}>Stored locally on this device</p>
-                <p className={styles.summaryDetail}>{freshnessLine}</p>
-                <p className={styles.summaryDetail}>
-                  Clearing browser site data permanently erases local storage.
-                </p>
-              </>
-            )}
-          </div>
-
-          {showLocalNudge ? (
-            <div className={styles.nudgeBox} role="status">
-              <p className={styles.nudgeText}>
-                It has been a while since your last backup file. Save a quick JSON copy to keep your
-                household plan safe.
-              </p>
-              <button
-                type="button"
-                className={styles.nudgeDismissButton}
-                onClick={() => {
-                  void dismissBackupNudge();
-                }}
-              >
-                Remind me later
-              </button>
-            </div>
-          ) : null}
-
-          <div className={styles.actionGroup}>
-            {!isEmpty || isUnsaved ? (
-              <button
-                type="button"
-                className={`${styles.actionButton} ${styles.primaryButton}`}
-                onClick={() => {
-                  if (isUnsaved) {
-                    downloadUnsavedBackup();
-                  } else {
-                    void exportBackupJson();
-                  }
-                }}
-              >
-                <Download size={16} aria-hidden="true" />
-                <span>{saveBackupLabel}</span>
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              className={styles.actionButton}
-              disabled={databaseVersionChanged}
-              onClick={() => {
-                setOpen(false);
-                openImportModal();
-              }}
-            >
-              <Upload size={16} aria-hidden="true" />
-              <span>Import Backup File</span>
-            </button>
-          </div>
-
-          {preImportBackup !== null ? (
-            <div className={styles.rollbackCard}>
-              <p className={styles.rollbackTitle}>
-                {preImportBackup.kind === "pre_import_backup"
-                  ? "Previous Household Backup Available"
-                  : "Imported Backup Redo Available"}
-              </p>
-              {isVolatile ? (
-                <p className={styles.rollbackMeta}>Session-only undo (lost if tab closes)</p>
-              ) : null}
-              <p className={styles.rollbackMeta}>
-                Saved {formatDateShort(preImportBackup.saved_at)}
-                {preImportBackup.summary !== null
-                  ? ` · ${formatSummaryBreakdown(preImportBackup.summary)}`
-                  : ""}
-              </p>
-              <button
-                type="button"
-                className={styles.actionButton}
-                disabled={databaseVersionChanged}
-                onClick={() => {
-                  setOpen(false);
-                  void requestRestorePreImportBackup();
-                }}
-              >
-                <History size={16} aria-hidden="true" />
-                <span>
-                  {preImportBackup.kind === "pre_import_backup"
-                    ? "Restore Previous Data"
-                    : "Re-apply Imported Backup"}
-                </span>
-              </button>
-            </div>
-          ) : null}
-
-          {isDemoActive || !isEmpty ? <div className={styles.divider} /> : null}
-
-          <div className={styles.actionGroup}>
-            {isDemoActive ? (
-              <button
-                type="button"
-                className={styles.actionButton}
-                disabled={databaseVersionChanged}
-                onClick={() => {
-                  setOpen(false);
-                  void clearSampleData();
-                }}
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                <span>Clear sample data</span>
-              </button>
-            ) : null}
-
-            {!isEmpty ? (
-              <button
-                type="button"
-                className={`${styles.actionButton} ${styles.dangerButton}`}
-                disabled={databaseVersionChanged}
-                onClick={() => {
-                  setOpen(false);
-                  requestClearLocalData();
-                }}
-              >
-                <Trash2 size={16} aria-hidden="true" />
-                <span>Clear All Local Data</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {popoverContent !== null && typeof document !== "undefined"
+        ? createPortal(popoverContent, document.body)
+        : null}
     </div>
   );
 }

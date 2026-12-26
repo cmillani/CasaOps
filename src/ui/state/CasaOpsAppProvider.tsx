@@ -668,6 +668,7 @@ export function CasaOpsAppProvider({
         void loadFromAdapter(activeStorage, {
           isExternalSync: true,
           suppressExternalSyncToast: true,
+          clearDemoFlag: true,
         });
         return;
       }
@@ -844,6 +845,7 @@ export function CasaOpsAppProvider({
         return { ok: false, message: saved.error.message };
       }
 
+      loadSeqRef.current += 1;
       unsavedStateRef.current = null;
       setUnsavedState(null);
       setPersistedGraph(nextGraph);
@@ -3161,6 +3163,7 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    loadSeqRef.current += 1;
     unsavedStateRef.current = null;
     setUnsavedState(null);
     setPersistedGraph(sampleGraph);
@@ -3365,6 +3368,7 @@ export function CasaOpsAppProvider({
         return { ok: false, error: committed.error };
       }
 
+      loadSeqRef.current += 1;
       const nextGraph = committed.value.snapshot.payload;
       unsavedStateRef.current = null;
       setUnsavedState(null);
@@ -3444,6 +3448,7 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    loadSeqRef.current += 1;
     const nextGraph = restored.value.snapshot.payload;
     unsavedStateRef.current = null;
     setUnsavedState(null);
@@ -3485,33 +3490,39 @@ export function CasaOpsAppProvider({
     return true;
   }, [loadFromAdapter, nextRefinementId, pruneForGraph, refreshPreImportSummary]);
 
-  const requestRestorePreImportBackup = useCallback(async (): Promise<boolean> => {
-    if (databaseVersionChangedRef.current) {
-      setErrorNotice(DATABASE_VERSION_CHANGE_MESSAGE);
-      return false;
-    }
+  const requestRestorePreImportBackup = useCallback(
+    async (options?: { readonly forceConfirm?: boolean }): Promise<boolean> => {
+      if (databaseVersionChangedRef.current) {
+        setErrorNotice(DATABASE_VERSION_CHANGE_MESSAGE);
+        return false;
+      }
 
-    if (bootStatusRef.current === "recovery_unsupported") {
-      setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
-      return false;
-    }
+      if (bootStatusRef.current === "recovery_unsupported") {
+        setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
+        return false;
+      }
 
-    const summary =
-      preImportBackupRef.current ?? (await refreshPreImportSummary(activeStorageRef.current));
-    if (summary === null) {
-      return false;
-    }
+      const summary =
+        preImportBackupRef.current ?? (await refreshPreImportSummary(activeStorageRef.current));
+      if (summary === null) {
+        return false;
+      }
 
-    if (summary.kind === "pre_import_backup" && metaRef.current.unexported_change_count > 0) {
-      setPendingDialog({
-        kind: "rollback",
-        unexportedChangeCount: metaRef.current.unexported_change_count,
-      });
-      return false;
-    }
+      if (
+        options?.forceConfirm === true ||
+        (summary.kind === "pre_import_backup" && metaRef.current.unexported_change_count > 0)
+      ) {
+        setPendingDialog({
+          kind: "rollback",
+          unexportedChangeCount: metaRef.current.unexported_change_count,
+        });
+        return false;
+      }
 
-    return confirmRestorePreImportBackup();
-  }, [confirmRestorePreImportBackup, refreshPreImportSummary]);
+      return confirmRestorePreImportBackup();
+    },
+    [confirmRestorePreImportBackup, refreshPreImportSummary],
+  );
 
   const confirmClearLocalData = useCallback(async (): Promise<boolean> => {
     if (databaseVersionChangedRef.current) {
@@ -3548,6 +3559,7 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    loadSeqRef.current += 1;
     unsavedStateRef.current = null;
     setUnsavedState(null);
     undoSnapshotRef.current = null;
@@ -3624,6 +3636,7 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    loadSeqRef.current += 1;
     unsavedStateRef.current = null;
     setUnsavedState(null);
     setPersistedGraph(dirty.graph);
@@ -3670,7 +3683,26 @@ export function CasaOpsAppProvider({
   }, [loadFromAdapter]);
 
   const reloadFromStorage = useCallback(
-    async (options?: { readonly clearDemoFlag?: boolean }): Promise<void> => {
+    async (options?: {
+      readonly metadataOnly?: boolean;
+      readonly clearDemoFlag?: boolean;
+      readonly isExternalSync?: boolean;
+      readonly suppressExternalSyncToast?: boolean;
+    }): Promise<void> => {
+      if (options?.metadataOnly === true) {
+        const adapter = activeStorageRef.current;
+        const metaRes = await adapter.getMetadata();
+        if (!mountedRef.current) {
+          return;
+        }
+        if (metaRes.ok && metaRes.value.revision >= metaRef.current.revision) {
+          metaRef.current = metaRes.value;
+          setMeta(metaRes.value);
+        }
+        await refreshPreImportSummary(adapter);
+        return;
+      }
+
       if (options?.clearDemoFlag === true) {
         writeDemoFlag(null);
         setDemoFlag(null);
@@ -3678,9 +3710,11 @@ export function CasaOpsAppProvider({
       }
       await loadFromAdapter(activeStorageRef.current, {
         ...(options?.clearDemoFlag === true ? { clearDemoFlag: true } : {}),
+        ...(options?.isExternalSync === true ? { isExternalSync: true } : {}),
+        ...(options?.suppressExternalSyncToast === true ? { suppressExternalSyncToast: true } : {}),
       });
     },
-    [loadFromAdapter],
+    [loadFromAdapter, refreshPreImportSummary],
   );
 
   // Derived graph & freshness memoization

@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getEntityTitle } from "../../domain";
 import { addIsoDays, formatShortDate } from "../format/dates";
 import { type RefinementPromotionAction, useCasaOpsApp } from "../state/context";
+import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./RefinementBar.module.css";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function RefinementBar(): React.JSX.Element | null {
+  const { isConnected, isSignedIn } = useCasaOpsSync();
   const {
     refinement,
     refinementAutoDismissMs,
@@ -359,7 +361,7 @@ export function RefinementBar(): React.JSX.Element | null {
           }
           break;
         case "restore_pre_import":
-          await requestRestorePreImportBackup();
+          await requestRestorePreImportBackup({ forceConfirm: isConnected || isSignedIn });
           break;
         case "reject_other_candidates":
           if (

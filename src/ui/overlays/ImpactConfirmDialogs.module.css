@@ -75,7 +75,12 @@
   cursor: pointer;
 }
 
-.closeButton:hover {
+.closeButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.closeButton:hover:not(:disabled) {
   background: var(--color-surface-subtle);
   color: var(--color-ink);
 }
@@ -85,6 +90,17 @@
   font-size: 0.94rem;
   color: var(--color-ink);
   line-height: 1.45;
+}
+
+.errorNotice {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-overdue-border);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
 .section {

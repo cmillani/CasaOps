@@ -143,17 +143,22 @@ describe("SyncModal", () => {
   });
 
   describe("Mode 1: Sign Out confirmation", () => {
-    it("shows default reassurance, keeps erase checkbox unchecked, and signs out without erasing by default", async () => {
+    it("shows default reassurance for connected household, keeps erase checkbox unchecked, and signs out without erasing by default", async () => {
       const user = userEvent.setup();
       const confirmSignOutSync = vi.fn(async () => true);
       const closeSyncModal = vi.fn();
 
-      renderModal({
-        syncModalMode: "sign_out",
-        hasUnsyncedLocalChanges: false,
-        confirmSignOutSync,
-        closeSyncModal,
-      });
+      renderModal(
+        {
+          syncModalMode: "sign_out",
+          hasUnsyncedLocalChanges: false,
+          confirmSignOutSync,
+          closeSyncModal,
+        },
+        {
+          active_household: { household_id: "home", name: "North House", member_count: 2 },
+        },
+      );
 
       const dialog = screen.getByRole("dialog", { name: /Sign Out of Cloud Sync\?/i });
       expect(dialog.getAttribute("aria-modal")).toBe("true");
@@ -174,15 +179,40 @@ describe("SyncModal", () => {
       expect(closeSyncModal).toHaveBeenCalledTimes(1);
     });
 
-    it("toggles unsynced warning copy and danger button when erase checkbox is toggled", async () => {
+    it("shows tailored Sign Out copy when no household is connected yet (e.g. from Access Pending)", () => {
+      renderModal(
+        {
+          syncModalMode: "sign_out",
+          hasUnsyncedLocalChanges: false,
+        },
+        {
+          status: "access_pending",
+          active_household: null,
+        },
+      );
+
+      expect(
+        screen.getByText(
+          /You haven't connected a household yet\. Signing out keeps all local data on this device\./i,
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/Firebase household/i)).toBeNull();
+    });
+
+    it("updates lead copy dynamically and toggles unsynced warning copy when erase checkbox is toggled", async () => {
       const user = userEvent.setup();
       const confirmSignOutSync = vi.fn(async () => true);
 
-      renderModal({
-        syncModalMode: "sign_out",
-        hasUnsyncedLocalChanges: true,
-        confirmSignOutSync,
-      });
+      renderModal(
+        {
+          syncModalMode: "sign_out",
+          hasUnsyncedLocalChanges: true,
+          confirmSignOutSync,
+        },
+        {
+          active_household: { household_id: "home", name: "North House", member_count: 2 },
+        },
+      );
 
       expect(
         screen.getByText(/they will stay only on this device until you sign in again/i),
@@ -194,6 +224,11 @@ describe("SyncModal", () => {
       await user.click(checkbox);
 
       expect(
+        screen.getByText(
+          /Signing out will erase household data from this device\. Your Cloud copy remains safe in your household\./i,
+        ),
+      ).toBeTruthy();
+      expect(
         screen.getByText(/will be permanently deleted if you erase this device/i),
       ).toBeTruthy();
 
@@ -204,7 +239,7 @@ describe("SyncModal", () => {
   });
 
   describe("Mode 2: Access Pending", () => {
-    it("displays guidance, ellipsized Account ID with title, copies ID with inline feedback, and invokes actions", async () => {
+    it("displays guidance, collapsible owner hint, close/offline exits, copies ID with feedback, and shows Checking/still-pending feedback", async () => {
       const user = userEvent.setup();
       const writeText = vi.fn(async () => undefined);
       Object.defineProperty(navigator, "clipboard", {
@@ -212,15 +247,26 @@ describe("SyncModal", () => {
         configurable: true,
       });
 
-      const checkSyncAccessAgain = vi.fn(async () => true);
+      const deferredCheck: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const checkSyncAccessAgain = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            deferredCheck.resolve = resolve;
+          }),
+      );
       const openSyncModal = vi.fn();
+      const closeSyncModal = vi.fn();
 
-      renderModal({ checkSyncAccessAgain, openSyncModal }, { status: "access_pending" });
+      renderModal(
+        { checkSyncAccessAgain, openSyncModal, closeSyncModal },
+        { status: "access_pending" },
+      );
 
       expect(
         screen.getByRole("dialog", { name: /Connect Your Account to a Household/i }),
       ).toBeTruthy();
       expect(screen.getByText(/Signed in as Jordan Lee/i)).toBeTruthy();
+      expect(screen.getByText(/Setting up your own household for the first time\?/i)).toBeTruthy();
       expect(screen.getByText(/member_uids/i)).toBeTruthy();
 
       const uidChip = screen.getByTitle("uid-synthetic-9876543210-very-long-account-id");
@@ -231,8 +277,19 @@ describe("SyncModal", () => {
       expect(screen.getByRole("button", { name: /^Copied$/i })).toBeTruthy();
       expect(screen.getByText(/Account ID copied to clipboard/i)).toBeTruthy();
 
+      // Check Again shows Checking… while in flight and calm still-waiting status afterwards
       await user.click(screen.getByRole("button", { name: /Check Again/i }));
+      expect(screen.getByRole("button", { name: /Checking…/i })).toBeTruthy();
+      deferredCheck.resolve?.(true);
+      await screen.findByText(/Still waiting for access/i);
       expect(checkSyncAccessAgain).toHaveBeenCalledTimes(1);
+
+      // Mobile exits: Use Offline for Now and top-right Close dialog button
+      await user.click(screen.getByRole("button", { name: /Use Offline for Now/i }));
+      expect(closeSyncModal).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole("button", { name: /Close dialog/i }));
+      expect(closeSyncModal).toHaveBeenCalledTimes(2);
 
       await user.click(screen.getByRole("button", { name: /Sign Out/i }));
       expect(openSyncModal).toHaveBeenCalledWith("sign_out");
@@ -253,13 +310,14 @@ describe("SyncModal", () => {
   });
 
   describe("Mode 3: Household Selection", () => {
-    it("renders selectable cards with member counts and selects a household", async () => {
+    it("renders selectable cards with member counts, close/offline exits, and selects a household", async () => {
       const user = userEvent.setup();
       const selectSyncHousehold = vi.fn(async () => true);
       const openSyncModal = vi.fn();
+      const closeSyncModal = vi.fn();
 
       renderModal(
-        { selectSyncHousehold, openSyncModal },
+        { selectSyncHousehold, openSyncModal, closeSyncModal },
         {
           status: "household_select",
           available_households: [
@@ -276,13 +334,16 @@ describe("SyncModal", () => {
       await user.click(screen.getByRole("button", { name: /North House/i }));
       expect(selectSyncHousehold).toHaveBeenCalledWith("home_1");
 
+      await user.click(screen.getByRole("button", { name: /Use Offline for Now/i }));
+      expect(closeSyncModal).toHaveBeenCalledTimes(1);
+
       await user.click(screen.getByRole("button", { name: /Sign Out/i }));
       expect(openSyncModal).toHaveBeenCalledWith("sign_out");
     });
   });
 
   describe("Mode 4: Initial Link / Remote Reset Upload", () => {
-    it("renders initial_link_upload with local summary, target household, and actions", async () => {
+    it("renders initial_link_upload with local summary (including other count), target household, and actions", async () => {
       const user = userEvent.setup();
       const resolveSyncWithLocal = vi.fn(async () => true);
       const decideLaterSyncConflict = vi.fn();
@@ -303,7 +364,7 @@ describe("SyncModal", () => {
       expect(
         screen.getByRole("dialog", { name: /Upload Household Plan to Cloud Sync\?/i }),
       ).toBeTruthy();
-      expect(screen.getByText(/11 items: 5 tasks, 2 spaces, 1 contact/i)).toBeTruthy();
+      expect(screen.getByText(/11 items: 5 tasks, 2 spaces, 1 contact, 3 other/i)).toBeTruthy();
       expect(screen.getByTitle("North House")).toBeTruthy();
 
       await user.click(screen.getByRole("button", { name: /Upload to Cloud/i }));
@@ -344,7 +405,7 @@ describe("SyncModal", () => {
   });
 
   describe("Mode 5: Two Versions Found / Initial Link Both", () => {
-    it("renders concurrent_conflict comparison cards with diff highlights, caps at 5 rows + '+N more', note/link counts, and symmetric actions", async () => {
+    it("renders concurrent_conflict comparison cards with UTC timestamps, aligned Keep/Cloud columns, download feedback, and symmetric actions", async () => {
       const user = userEvent.setup();
       const resolveSyncWithCloud = vi.fn(async () => true);
       const resolveSyncWithLocal = vi.fn(async () => true);
@@ -391,9 +452,12 @@ describe("SyncModal", () => {
       // Zero checkboxes in conflict mode (read-only differences)
       expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 
-      // This Device card assertions
+      // This Device card assertions (UTC timestamp + accurate breakdown including other)
       const localCard = screen.getByTestId("sync-compare-local");
-      expect(within(localCard).getByText(/2026-04-14 14:20/i)).toBeTruthy();
+      expect(within(localCard).getByText(/2026-04-14 14:20 UTC/i)).toBeTruthy();
+      expect(
+        within(localCard).getByText(/11 items \(5 tasks, 2 spaces, 1 contact, 3 other\)/i),
+      ).toBeTruthy();
       expect(within(localCard).getByText("Local Task 1")).toBeTruthy();
       expect(within(localCard).getByText("Shared Gate 1")).toBeTruthy();
       expect(within(localCard).queryByText("Shared Gate 2")).toBeNull();
@@ -403,13 +467,24 @@ describe("SyncModal", () => {
 
       // Cloud Household card assertions
       const remoteCard = screen.getByTestId("sync-compare-remote");
+      expect(within(remoteCard).getByText(/2026-04-14 14:15 UTC/i)).toBeTruthy();
       expect(within(remoteCard).getByText(/by Alex Rivera/i)).toBeTruthy();
       expect(within(remoteCard).getByText("Schedule electrician")).toBeTruthy();
       expect(within(remoteCard).getByText(/1 note · 2 links/i)).toBeTruthy();
 
-      // Safety helper: Download Both Copies
+      // Safety helper: Download Both Copies shows inline confirmation
       await user.click(screen.getByRole("button", { name: /Download Both Copies/i }));
       expect(downloadBothSyncBackups).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Downloaded 2 backup files/i)).toBeTruthy();
+
+      // Column alignment: Keep This Device is on the left (DOM-ordered before Use Cloud Version)
+      const keepLocalBtn = screen.getByRole("button", { name: /Keep This Device/i });
+      const useCloudBtn = screen.getByRole("button", { name: /Use Cloud Version/i });
+      expect(
+        Boolean(
+          keepLocalBtn.compareDocumentPosition(useCloudBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
 
       // Resolution helper text & actions
       expect(
@@ -419,10 +494,10 @@ describe("SyncModal", () => {
         screen.getByText(/Saves the Cloud version in Data & Sync → Restore Previous Data/i),
       ).toBeTruthy();
 
-      await user.click(screen.getByRole("button", { name: /Use Cloud Version/i }));
+      await user.click(useCloudBtn);
       expect(resolveSyncWithCloud).toHaveBeenCalledTimes(1);
 
-      await user.click(screen.getByRole("button", { name: /Keep This Device/i }));
+      await user.click(keepLocalBtn);
       expect(resolveSyncWithLocal).toHaveBeenCalledTimes(1);
 
       await user.click(screen.getByRole("button", { name: /Decide Later/i }));

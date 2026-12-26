@@ -3234,5 +3234,158 @@ describe("CasaOpsAppProvider", () => {
 
       expect(result.current.errorNotice).toBeNull();
     });
+
+    it("opens rollback confirmation dialog when forceConfirm is true even with 0 unexported changes or post_restore_redo", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_orig", title: "Original Task" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, initialGraph, FIXED_NOW);
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("ready"));
+
+      const incomingGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_imp", title: "Imported Task" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      const incomingJson = JSON.stringify(createSnapshotEnvelope(incomingGraph, FIXED_NOW));
+      await act(async () => {
+        const res = await result.current.commitImportJson(incomingJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: false,
+        });
+        expect(res.ok).toBe(true);
+      });
+      expect(result.current.meta.unexported_change_count).toBe(0);
+      expect(result.current.preImportBackup?.kind).toBe("pre_import_backup");
+
+      // With forceConfirm: true and 0 unexported changes, must open rollback confirmation instead of restoring silently
+      let restoredImmediately = true;
+      await act(async () => {
+        restoredImmediately = await result.current.requestRestorePreImportBackup({
+          forceConfirm: true,
+        });
+      });
+      expect(restoredImmediately).toBe(false);
+      expect(result.current.pendingDialog?.kind).toBe("rollback");
+      expect(result.current.graph.tasks.tk_imp).toBeDefined();
+
+      // Confirm restore -> produces post_restore_redo summary
+      await act(async () => {
+        expect(await result.current.confirmRestorePreImportBackup()).toBe(true);
+      });
+      expect(result.current.preImportBackup?.kind).toBe("post_restore_redo");
+
+      // With forceConfirm: true on post_restore_redo, must STILL open rollback confirmation
+      await act(async () => {
+        restoredImmediately = await result.current.requestRestorePreImportBackup({
+          forceConfirm: true,
+        });
+      });
+      expect(restoredImmediately).toBe(false);
+      expect(result.current.pendingDialog?.kind).toBe("rollback");
+      expect(result.current.graph.tasks.tk_orig).toBeDefined();
+    });
+
+    it("refreshes metadata only without calling load() or overwriting concurrent local edits, and invalidates demo/undo on remote_sync", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const { adapter, emit } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+      });
+
+      const loadSpy = vi.spyOn(adapter, "load");
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("empty"));
+
+      // Load sample household so isDemoActive is true
+      await act(async () => {
+        expect(await result.current.loadSampleHousehold()).toBe(true);
+      });
+      expect(result.current.isDemoActive).toBe(true);
+
+      // Make a local edit that creates an undo snapshot
+      await act(async () => {
+        const created = await result.current.createSpaceEntity({ title: "Concurrent Local Space" });
+        expect(created.ok).toBe(true);
+      });
+      const callsBeforeMetaReload = loadSpy.mock.calls.length;
+
+      // metadataOnly reload MUST NOT call adapter.load() or overwrite local edits
+      await act(async () => {
+        await result.current.reloadFromStorage({ metadataOnly: true });
+      });
+      expect(loadSpy.mock.calls.length).toBe(callsBeforeMetaReload);
+      expect(
+        Object.values(result.current.graph.spaces).some(
+          (space) => space.title === "Concurrent Local Space",
+        ),
+      ).toBe(true);
+
+      // remote_sync SNAPSHOT_UPDATED clears demo flag and invalidates undoSnapshotRef
+      const remoteGraph = unwrap(
+        createTask(createEmptyGraph(), { id: "tk_cloud", title: "Cloud Task" }, { now: FIXED_NOW }),
+      ).graph;
+      const applied = await inner.applyRemoteSnapshot(
+        createSnapshotEnvelope(remoteGraph, FIXED_NOW),
+        {
+          household_id: "home",
+          household_name: "North House",
+          base_sync_revision: 5,
+          last_synced_at: FIXED_NOW,
+          last_synced_by_uid: "uid_sam",
+          last_synced_by_label: "Sam",
+        },
+        { save_pre_import_backup: true, now: FIXED_NOW },
+      );
+      expect(applied.ok).toBe(true);
+
+      act(() => {
+        emit({
+          type: "SNAPSHOT_UPDATED",
+          source_tab_id: "tab_other",
+          revision: applied.ok ? applied.value.meta.revision : 99,
+          cause: "remote_sync",
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.graph.tasks.tk_cloud?.title).toBe("Cloud Task");
+      });
+      expect(result.current.isDemoActive).toBe(false);
+      // Undo from before remote_sync must be invalidated
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+    });
   });
 });

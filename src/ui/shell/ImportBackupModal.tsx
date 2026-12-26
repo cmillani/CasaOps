@@ -105,7 +105,15 @@ export function ImportBackupModal(): React.JSX.Element | null {
     exportRawRecoveryJson,
     reloadFromStorage,
   } = useCasaOpsApp();
-  const { isConnected, syncNow, disconnectSyncForLocalAction } = useCasaOpsSync();
+  const {
+    sync,
+    isConnected,
+    isSignedIn,
+    syncNow,
+    reopenSyncConflict,
+    disconnectSyncForLocalAction,
+  } = useCasaOpsSync();
+  const isSyncActive = isConnected || isSignedIn;
 
   const [rawJson, setRawJson] = useState("");
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
@@ -230,7 +238,11 @@ export function ImportBackupModal(): React.JSX.Element | null {
       if (result.ok) {
         closeImportModal();
         if (mode === "sync_all") {
-          void syncNow();
+          if (sync.conflict !== null) {
+            void reopenSyncConflict();
+          } else {
+            void syncNow();
+          }
         }
         return;
       }
@@ -480,8 +492,8 @@ export function ImportBackupModal(): React.JSX.Element | null {
               <div className={styles.warningBox}>
                 <p className={styles.errorLead}>Step 3 — Full Replace Notice</p>
                 <p className={styles.errorReason}>
-                  {isConnected
-                    ? "This replaces your household plan on all synced devices. Importing replaces all local data on this device — CasaOps does not merge backups across devices."
+                  {isSyncActive
+                    ? "Replaces your household plan on this device and all synced devices. CasaOps does not merge backups across devices."
                     : "Importing replaces all local data on this device. CasaOps does not merge backups across devices."}
                 </p>
               </div>
@@ -590,7 +602,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
                 <ArrowLeft size={16} aria-hidden="true" />
                 <span>Choose Different File</span>
               </button>
-              {isConnected ? (
+              {isSyncActive ? (
                 <>
                   <button
                     type="button"
@@ -600,7 +612,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
                       void handleCommit("disconnect_local");
                     }}
                   >
-                    <span>Disconnect Sync &amp; Keep Local Only</span>
+                    <span>Disconnect Sync &amp; Import Locally</span>
                   </button>
                   <button
                     type="button"
@@ -610,7 +622,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
                       void handleCommit("sync_all");
                     }}
                   >
-                    <span>Sync to All Devices</span>
+                    <span>Import &amp; Sync to All Devices</span>
                   </button>
                 </>
               ) : (

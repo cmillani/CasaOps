@@ -31,28 +31,34 @@ export function FocusView(): React.JSX.Element {
 
   const showSignInCta = isConfigured && !isSignedIn;
   const isSigningIn = sync.status === "connecting";
+  const isSampleBlocked = isConnected || isSignedIn;
   const signInErrorMessage =
     showSignInCta && sync.last_error !== null ? sync.last_error.message : null;
 
-  if (bootStatus === "empty" || bootStatus === "volatile_empty" || isEmpty) {
+  const isEmptyState = bootStatus === "empty" || bootStatus === "volatile_empty" || isEmpty;
+
+  if (sync.is_initial_pull_loading && (isEmptyState || isDemoActive)) {
+    return (
+      <section className={styles.onboardingCard} aria-label="Loading household">
+        <h1 className={styles.onboardingHeadline}>Loading your household</h1>
+        <div className={styles.syncLoadingPanel} role="status" aria-live="polite" aria-busy="true">
+          Loading your household from Cloud Sync…
+        </div>
+      </section>
+    );
+  }
+
+  if (isEmptyState) {
     const isVolatile = bootStatus === "volatile_empty" || persistenceMode === "volatile";
     return (
       <section className={styles.onboardingCard} aria-label="Workspace onboarding">
         <h1 className={styles.onboardingHeadline}>Your household workspace is ready</h1>
-        {sync.is_initial_pull_loading ? (
-          <div
-            className={styles.syncLoadingPanel}
-            role="status"
-            aria-live="polite"
-            aria-busy="true"
-          >
-            Loading your household from Cloud Sync…
-          </div>
-        ) : null}
         <p className={styles.onboardingCopy}>
           {isVolatile
             ? "Try CasaOps right away—track renovation tasks, physical deliverables, vendor follow-ups, and calendar gates. Export JSON before closing this temporary tab."
-            : "Track renovation tasks, physical deliverables, vendor follow-ups, and calendar gates—100% offline on this device."}
+            : showSignInCta
+              ? "Works offline on this device — or sign in with Google to sync your household across devices."
+              : "Track renovation tasks, physical deliverables, vendor follow-ups, and calendar gates—100% offline on this device."}
         </p>
         <div className={styles.onboardingActions}>
           <button type="button" className={styles.primaryAction} onClick={() => openCapture()}>
@@ -83,16 +89,19 @@ export function FocusView(): React.JSX.Element {
           <button
             type="button"
             className={styles.tertiaryAction}
-            disabled={isConnected}
+            disabled={isSampleBlocked}
             onClick={() => {
+              if (isSampleBlocked) {
+                return;
+              }
               void loadSampleHousehold();
             }}
           >
             Load Sample Household
           </button>
           <p className={styles.demoNote}>
-            {isConnected
-              ? "Sample household is unavailable while connected to Cloud Sync so demo data never overwrites your household."
+            {isSampleBlocked
+              ? "Sample household is unavailable while signed in to Cloud Sync so demo data never overwrites your household."
               : "Optional demo data — explore a synthetic renovation workspace and clear it anytime."}
           </p>
         </div>
@@ -113,12 +122,6 @@ export function FocusView(): React.JSX.Element {
 
   return (
     <div ref={containerRef} className={styles.container}>
-      {isDemoActive && sync.is_initial_pull_loading ? (
-        <div className={styles.syncLoadingPanel} role="status" aria-live="polite" aria-busy="true">
-          Loading your household from Cloud Sync…
-        </div>
-      ) : null}
-
       {isDemoActive && !isDemoBannerDismissed ? (
         <div className={styles.demoBannerWrap}>
           <div className={styles.demoBanner} role="status">

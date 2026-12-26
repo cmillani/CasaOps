@@ -241,7 +241,9 @@ export function createMockAppContext(
       }),
     ),
     commitImportJson: vi.fn(async () => ({ ok: true as const, preImportBackupSaved: true })),
-    requestRestorePreImportBackup: vi.fn(async () => true),
+    requestRestorePreImportBackup: vi.fn(
+      async (_options?: { readonly forceConfirm?: boolean }) => true,
+    ),
     confirmRestorePreImportBackup: vi.fn(async () => true),
     clearSampleData: vi.fn(async () => true),
     requestClearLocalData: vi.fn(),
@@ -250,7 +252,14 @@ export function createMockAppContext(
     downloadUnsavedBackup: vi.fn(() => true),
     requestDiscardUnsaved: vi.fn(),
     confirmDiscardUnsaved: vi.fn(async () => true),
-    reloadFromStorage: vi.fn(async () => undefined),
+    reloadFromStorage: vi.fn(
+      async (_options?: {
+        readonly metadataOnly?: boolean;
+        readonly clearDemoFlag?: boolean;
+        readonly isExternalSync?: boolean;
+        readonly suppressExternalSyncToast?: boolean;
+      }) => undefined,
+    ),
     ...overrides,
   };
 }
