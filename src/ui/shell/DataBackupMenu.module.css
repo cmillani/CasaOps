@@ -60,7 +60,51 @@
   color: var(--color-status-nudge-ink);
 }
 
+.triggerSyncDanger {
+  border-color: var(--color-status-overdue-border);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+}
+
+.triggerSyncWarning {
+  border-color: var(--color-status-nudge-border);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+}
+
+.triggerSyncInfo {
+  border-color: var(--color-status-calendar-border);
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+}
+
+.triggerSyncReady {
+  border-color: var(--color-status-ready-border);
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+}
+
 .nudgeDot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-status-nudge-ink);
+}
+
+.syncDotDanger {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-status-overdue-ink);
+}
+
+.syncDotWarning {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -75,7 +119,9 @@
   top: calc(100% + var(--space-2));
   right: 0;
   z-index: var(--z-dropdown);
-  width: min(340px, calc(100vw - var(--space-4)));
+  width: min(340px, calc(100vw - var(--space-6)));
+  max-height: calc(100dvh - var(--header-height-mobile) - var(--space-6));
+  overflow-y: auto;
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
@@ -104,8 +150,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -116,6 +162,99 @@
 .closeButton:hover {
   background: var(--color-surface-subtle);
   color: var(--color-ink);
+}
+
+.sectionLabel {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-muted);
+}
+
+.syncSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.syncCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  font-size: 0.8125rem;
+  min-width: 0;
+}
+
+.syncHouseholdLine {
+  margin: 0;
+  display: flex;
+  min-width: 0;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.syncAccountLine {
+  margin: 0;
+  display: flex;
+  min-width: 0;
+  color: var(--color-ink-muted);
+}
+
+.syncStatusLine {
+  margin: 0;
+  color: var(--color-ink);
+  line-height: 1.4;
+}
+
+.ellipsisText {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.syncReassurance {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.syncAlertBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-overdue-border);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.syncAlertText {
+  margin: 0;
+}
+
+.sizeWarningBox {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-nudge-border);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.sizeWarningText {
+  margin: 0;
 }
 
 .summaryBlock {
@@ -157,7 +296,7 @@
 
 .nudgeDismissButton {
   align-self: flex-start;
-  min-height: 36px;
+  min-height: var(--touch-target-min);
   padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-status-nudge-border);
