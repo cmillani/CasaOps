@@ -559,9 +559,16 @@ describe("DeliverableExplorerView (AC-4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^filters$/i }));
     const dialog = screen.getByRole("dialog", { name: /filter deliverables/i });
 
-    // Select Priority P1 and Status Blocked
-    fireEvent.click(within(dialog).getByLabelText("P1"));
-    fireEvent.click(within(dialog).getByLabelText("Blocked"));
+    // Select Priority P1 and Status Blocked and assert focus stays on the toggled checkbox
+    const p1Checkbox = within(dialog).getByLabelText("P1");
+    p1Checkbox.focus();
+    fireEvent.click(p1Checkbox);
+    expect(document.activeElement).toBe(p1Checkbox);
+
+    const blockedCheckbox = within(dialog).getByLabelText("Blocked");
+    blockedCheckbox.focus();
+    fireEvent.click(blockedCheckbox);
+    expect(document.activeElement).toBe(blockedCheckbox);
 
     // Tab and Shift+Tab wrap inside dialog without throwing
     const closeBtn = within(dialog).getByRole("button", { name: /close filters/i });
@@ -581,5 +588,28 @@ describe("DeliverableExplorerView (AC-4)", () => {
     const removeP1 = screen.getByRole("button", { name: /remove priority: p1/i });
     fireEvent.click(removeP1);
     expect(screen.getByRole("button", { name: /filters \(1\)/i })).toBeInTheDocument();
+  });
+
+  it("dismisses desktop filter popovers on outside mousedown and Escape", () => {
+    restoreViewport = mockViewport("desktop");
+    const { graph } = buildDeliverableTestGraph();
+
+    renderWithState({ graph });
+
+    const priorityTrigger = screen.getByRole("button", { name: /^priority$/i });
+    fireEvent.click(priorityTrigger);
+    expect(priorityTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("P0")).toBeInTheDocument();
+
+    // Escape dismisses open popover
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(priorityTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("P0")).not.toBeInTheDocument();
+
+    // Outside mousedown dismisses open popover
+    fireEvent.click(priorityTrigger);
+    expect(priorityTrigger).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseDown(document.body);
+    expect(priorityTrigger).toHaveAttribute("aria-expanded", "false");
   });
 });

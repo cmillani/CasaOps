@@ -17,7 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type CasaOpsGraph,
   compareIds,
@@ -189,9 +189,39 @@ export function TaskExplorerView(): React.JSX.Element {
   const isDesktop = useIsDesktop();
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [openPopover, setOpenPopover] = useState<DesktopPopoverKey>(null);
+  const desktopFiltersRef = useRef<HTMLDivElement | null>(null);
   const [expandedParentResolvedIds, setExpandedParentResolvedIds] = useState<ReadonlySet<EntityId>>(
     () => new Set(),
   );
+
+  useEffect(() => {
+    if (openPopover === null) {
+      return undefined;
+    }
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (
+        desktopFiltersRef.current !== null &&
+        event.target instanceof Node &&
+        !desktopFiltersRef.current.contains(event.target)
+      ) {
+        setOpenPopover(null);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenPopover(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openPopover]);
 
   const filters = exploreSession.tasks;
   const collapsedTaskSet = useMemo(
@@ -315,26 +345,41 @@ export function TaskExplorerView(): React.JSX.Element {
     if (expandedSpaceFilterIds.size === 0) {
       return true;
     }
-    const directSpaces = taskRelations.spacesByEntity.get(taskId);
-    if (directSpaces !== undefined) {
-      for (const spaceId of directSpaces) {
-        if (expandedSpaceFilterIds.has(spaceId)) {
-          return true;
+    const visited = new Set<EntityId>();
+    let currentId: EntityId | null = taskId;
+
+    while (currentId !== null && !visited.has(currentId)) {
+      visited.add(currentId);
+
+      const directSpaces = taskRelations.spacesByEntity.get(currentId);
+      if (directSpaces !== undefined) {
+        for (const spaceId of directSpaces) {
+          if (expandedSpaceFilterIds.has(spaceId)) {
+            return true;
+          }
         }
       }
-    }
-    const fulfilledDeliverables = taskRelations.deliverablesByTask.get(taskId);
-    if (fulfilledDeliverables !== undefined) {
-      for (const delivId of fulfilledDeliverables) {
-        const delivSpaces = taskRelations.spacesByEntity.get(delivId);
-        if (delivSpaces !== undefined) {
-          for (const spaceId of delivSpaces) {
-            if (expandedSpaceFilterIds.has(spaceId)) {
-              return true;
+
+      const fulfilledDeliverables = taskRelations.deliverablesByTask.get(currentId);
+      if (fulfilledDeliverables !== undefined) {
+        for (const delivId of fulfilledDeliverables) {
+          const deliverable = getOwnRecordValue(graph.deliverables, delivId);
+          if (deliverable === undefined || deliverable.status === "canceled") {
+            continue;
+          }
+          const delivSpaces = taskRelations.spacesByEntity.get(delivId);
+          if (delivSpaces !== undefined) {
+            for (const spaceId of delivSpaces) {
+              if (expandedSpaceFilterIds.has(spaceId)) {
+                return true;
+              }
             }
           }
         }
       }
+
+      const currentTask: Task | undefined = getOwnRecordValue(graph.tasks, currentId);
+      currentId = currentTask?.parent_id ?? null;
     }
     return false;
   };
@@ -464,6 +509,10 @@ export function TaskExplorerView(): React.JSX.Element {
         if (!matchesBundle) {
           const delivIds = taskRelations.deliverablesByTask.get(task.id) ?? [];
           for (const delivId of delivIds) {
+            const deliverable = getOwnRecordValue(graph.deliverables, delivId);
+            if (deliverable === undefined || deliverable.status === "canceled") {
+              continue;
+            }
             const delivBundles = taskRelations.bundlesByEntity.get(delivId);
             if (delivBundles !== undefined) {
               for (const bundleId of delivBundles) {
@@ -1467,7 +1516,7 @@ export function TaskExplorerView(): React.JSX.Element {
             </label>
 
             {isDesktop ? (
-              <div className={styles.desktopFilters}>
+              <div ref={desktopFiltersRef} className={styles.desktopFilters}>
                 {(
                   [
                     ["status", "Status", filters.statuses.length],

@@ -444,4 +444,95 @@ describe("TaskExplorerView (AC-5)", () => {
     fireEvent.click(screen.getByText("Upgrade Circuit Panel"));
     expect(inspectEntity).toHaveBeenCalledWith(ids.tParentReady);
   });
+
+  it("inherits ancestor-task IN_SPACE in Space-filtered Tree mode and excludes canceled FULFILLS deliverables from space and bundle filters", () => {
+    restoreViewport = mockViewport("desktop");
+    let seq = 0;
+    const ctx = { now: NOW, nextId: () => `tl_reg_${++seq}` };
+    let graph = createEmptyGraph();
+
+    graph = unwrap(createSpace(graph, { id: "sp_bath", title: "Bath" }, ctx)).graph;
+    graph = unwrap(
+      createBundle(graph, { id: "bnd_tile", title: "Tile Package", kind: "vendor_quote" }, ctx),
+    ).graph;
+
+    // Parent task linked directly to Bath; child subtask has NO direct IN_SPACE edge
+    graph = unwrap(
+      createTask(graph, { id: "t_bath_parent", title: "Retile Shower", priority: "P1" }, ctx),
+    ).graph;
+    graph = unwrap(addInSpace(graph, "t_bath_parent", "sp_bath")).graph;
+    graph = unwrap(
+      createTask(
+        graph,
+        { id: "t_bath_child", title: "Seal grout lines", parent_id: "t_bath_parent" },
+        ctx,
+      ),
+    ).graph;
+
+    // Canceled deliverable in Bath + Tile Package fulfilled by an unlinked task -> MUST NOT match
+    graph = unwrap(
+      createDeliverable(graph, { id: "del_canceled", title: "Old Tub Plan" }, ctx),
+    ).graph;
+    graph = unwrap(addInSpace(graph, "del_canceled", "sp_bath")).graph;
+    graph = unwrap(addInBundle(graph, "del_canceled", "bnd_tile")).graph;
+    graph = unwrap(
+      createTask(graph, { id: "t_orphan_canceled", title: "Orphan Tub Step" }, ctx),
+    ).graph;
+    graph = unwrap(addFulfills(graph, "t_orphan_canceled", "del_canceled")).graph;
+    graph = unwrap(transitionStatus(graph, "del_canceled", "canceled", ctx, TODAY)).graph;
+
+    // Space-filtered Tree mode includes both space-linked parent and its unlinked subtask, excluding canceled-deliverable task
+    const { unmount } = renderWithState(
+      { graph },
+      {
+        ...DEFAULT_EXPLORE_SESSION_STATE,
+        tasks: {
+          ...DEFAULT_EXPLORE_SESSION_STATE.tasks,
+          viewMode: "tree",
+          spaceIds: ["sp_bath"],
+        },
+      },
+    );
+
+    expect(screen.getByText(/showing 2 of 3 active/i)).toBeInTheDocument();
+    expect(screen.getByText("Retile Shower")).toBeInTheDocument();
+    expect(screen.getByText("Seal grout lines")).toBeInTheDocument();
+    expect(screen.queryByText("Orphan Tub Step")).not.toBeInTheDocument();
+    unmount();
+
+    // Bundle filter also excludes task linked only via canceled FULFILLS deliverable
+    renderWithState(
+      { graph },
+      {
+        ...DEFAULT_EXPLORE_SESSION_STATE,
+        tasks: {
+          ...DEFAULT_EXPLORE_SESSION_STATE.tasks,
+          bundleIds: ["bnd_tile"],
+        },
+      },
+    );
+    expect(screen.getByText(/no tasks match your current filters/i)).toBeInTheDocument();
+    expect(screen.queryByText("Orphan Tub Step")).not.toBeInTheDocument();
+  });
+
+  it("dismisses desktop filter popovers on outside mousedown and Escape", () => {
+    restoreViewport = mockViewport("desktop");
+    const { graph } = buildTaskTestGraph();
+
+    renderWithState({ graph });
+
+    const statusTrigger = screen.getByRole("button", { name: /^status$/i });
+    fireEvent.click(statusTrigger);
+    expect(statusTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Actionable")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(statusTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Actionable")).not.toBeInTheDocument();
+
+    fireEvent.click(statusTrigger);
+    expect(statusTrigger).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseDown(document.body);
+    expect(statusTrigger).toHaveAttribute("aria-expanded", "false");
+  });
 });
