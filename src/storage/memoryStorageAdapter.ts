@@ -893,6 +893,7 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
       }
       const validatedNow = nowResult.value;
 
+      const initialCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
       const resolved = await this.resolveCurrentMetaWithHealing();
 
       if (this.closed) {
@@ -902,14 +903,26 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
         });
       }
 
-      if (resolved.meta.last_modified_at === null || resolved.meta.unexported_change_count === 0) {
-        return ok(cloneMeta(resolved.meta));
+      const liveCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      const liveRawMeta = this.metaStore.get(META_KEY_STATE);
+      const liveMeta = resolveBackupMetadata({
+        rawMeta: liveRawMeta,
+        hasCurrentSnapshot: liveCurrent !== undefined,
+        fallbackTimestamp: liveCurrent !== undefined ? extractFallbackTimestamp(liveCurrent) : null,
+        computedChecksum:
+          liveCurrent !== undefined && liveCurrent === initialCurrent
+            ? resolved.meta.payload_checksum
+            : null,
+      }).meta;
+
+      if (liveMeta.last_modified_at === null || liveMeta.unexported_change_count === 0) {
+        return ok(cloneMeta(liveMeta));
       }
 
       const updatedMeta: BackupMetadata = {
-        ...resolved.meta,
+        ...liveMeta,
         nudge_dismissed_at: validatedNow,
-        nudge_dismissed_change_count: resolved.meta.unexported_change_count,
+        nudge_dismissed_change_count: liveMeta.unexported_change_count,
       };
       this.metaStore.set(META_KEY_STATE, updatedMeta);
 
@@ -1068,7 +1081,8 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
       }
       const now = nowResult.value;
 
-      if (this.snapshots.get(SNAPSHOT_KEY_CURRENT) === undefined) {
+      const initialCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      if (initialCurrent === undefined) {
         return err({
           code: "NOT_FOUND",
           message: "No snapshot is currently stored to mark as exported.",
@@ -1084,22 +1098,31 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
         });
       }
 
-      if (this.snapshots.get(SNAPSHOT_KEY_CURRENT) === undefined) {
+      const liveCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      if (liveCurrent === undefined) {
         return err({
           code: "NOT_FOUND",
           message: "No snapshot is currently stored to mark as exported.",
         });
       }
 
-      if (expectedRevision !== undefined && resolved.meta.revision !== expectedRevision) {
+      const liveRawMeta = this.metaStore.get(META_KEY_STATE);
+      const liveMeta = resolveBackupMetadata({
+        rawMeta: liveRawMeta,
+        hasCurrentSnapshot: true,
+        fallbackTimestamp: extractFallbackTimestamp(liveCurrent),
+        computedChecksum: liveCurrent === initialCurrent ? resolved.meta.payload_checksum : null,
+      }).meta;
+
+      if (expectedRevision !== undefined && liveMeta.revision !== expectedRevision) {
         return ok({
-          meta: cloneMeta(resolved.meta),
+          meta: cloneMeta(liveMeta),
           metadata_updated: false,
         });
       }
 
       const updatedMeta: BackupMetadata = {
-        ...resolved.meta,
+        ...liveMeta,
         first_modified_at: null,
         last_exported_at: now,
         unexported_change_count: 0,

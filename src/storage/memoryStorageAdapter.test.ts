@@ -1429,32 +1429,225 @@ describe("InMemoryStorageAdapter", () => {
       }
     });
 
-    it("handles concurrent revision drift during exportJson without failing or wiping fresh edits", async () => {
+    it("deterministically detects concurrent revision drift during exportJson without failing or wiping fresh edits", async () => {
       const store = createBackingStore();
       const adapter = createV1Adapter({}, store);
       await adapter.save(makeV1Snapshot(["Initial"]), { now: "2026-05-01T08:00:00.000Z" });
 
-      // Start exportJson and concurrently advance revision via save before export finishes
-      const exportPromise = adapter.exportJson({
-        now: "2026-05-01T09:00:00.000Z",
-        local_date: "2026-05-01",
+      const originalDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+      let releaseFirstDigest: (() => void) | undefined;
+      let firstDigestEntered: (() => void) | undefined;
+      const firstDigestStarted = new Promise<void>((resolve) => {
+        firstDigestEntered = resolve;
       });
-      const concurrentSave = adapter.save(makeV1Snapshot(["ConcurrentEdit"]), {
-        now: "2026-05-01T09:00:01.000Z",
+      let digestCalls = 0;
+
+      const digestSpy = vi
+        .spyOn(globalThis.crypto.subtle, "digest")
+        .mockImplementation(async (algorithm, data) => {
+          digestCalls += 1;
+          if (digestCalls === 1) {
+            firstDigestEntered?.();
+            await new Promise<void>((resolve) => {
+              releaseFirstDigest = resolve;
+            });
+          }
+          return originalDigest(algorithm, data);
+        });
+
+      try {
+        const exportPromise = adapter.exportJson({
+          now: "2026-05-01T09:00:00.000Z",
+          local_date: "2026-05-01",
+        });
+        await firstDigestStarted;
+
+        // Concurrent save completes while exportJson is suspended awaiting its digest
+        const saveRes = await adapter.save(makeV1Snapshot(["ConcurrentEdit"]), {
+          now: "2026-05-01T09:00:01.000Z",
+        });
+        expect(saveRes.ok).toBe(true);
+        if (!saveRes.ok) return;
+        expect(saveRes.value.revision).toBe(2);
+        expect(saveRes.value.meta.unexported_change_count).toBe(2);
+
+        releaseFirstDigest?.();
+        const exportRes = await exportPromise;
+        expect(exportRes.ok).toBe(true);
+        if (!exportRes.ok) return;
+
+        expect(exportRes.value.json).toContain("Initial");
+        expect(exportRes.value.revision).toBe(1);
+        expect(exportRes.value.metadata_updated).toBe(false);
+        expect(exportRes.value.meta.revision).toBe(2);
+        expect(exportRes.value.meta.unexported_change_count).toBe(2);
+        expect(exportRes.value.meta.last_exported_at).toBeNull();
+
+        const metaAfter = await adapter.getMetadata();
+        expect(metaAfter.ok).toBe(true);
+        if (!metaAfter.ok) return;
+        expect(metaAfter.value.revision).toBe(2);
+        expect(metaAfter.value.unexported_change_count).toBe(2);
+        expect(metaAfter.value.last_exported_at).toBeNull();
+      } finally {
+        releaseFirstDigest?.();
+        digestSpy.mockRestore();
+      }
+    });
+
+    it("does not overwrite concurrent clear() or regress concurrent save() during dismissBackupNudge()", async () => {
+      const store = createBackingStore();
+      const adapter = createV1Adapter({}, store);
+      await adapter.save(makeV1Snapshot(["Initial"]), { now: "2026-05-01T08:00:00.000Z" });
+
+      // Race 1: dismissBackupNudge yields on microtask while clear() completes synchronously
+      const dismissDuringClear = adapter.dismissBackupNudge("2026-05-01T09:00:00.000Z");
+      const clearRes = await adapter.clear();
+      const dismissRes1 = await dismissDuringClear;
+
+      expect(clearRes).toEqual(ok(undefined));
+      expect(dismissRes1.ok).toBe(true);
+      if (!dismissRes1.ok) return;
+      expect(dismissRes1.value.revision).toBe(2);
+      expect(dismissRes1.value.last_modified_at).toBeNull();
+      expect(dismissRes1.value.nudge_dismissed_at).toBeNull();
+
+      const metaAfterClear = await adapter.getMetadata();
+      expect(metaAfterClear.ok).toBe(true);
+      if (!metaAfterClear.ok) return;
+      expect(metaAfterClear.value.revision).toBe(2);
+      expect(metaAfterClear.value.last_modified_at).toBeNull();
+      expect(metaAfterClear.value.nudge_dismissed_at).toBeNull();
+
+      // Race 2: healed-meta dismissBackupNudge suspended on digest while save() advances revision
+      await adapter.save(makeV1Snapshot(["BeforeRace"]), { now: "2026-05-01T09:10:00.000Z" });
+      store.meta.set("state", { revision: 3, unexported_change_count: Number.NaN });
+
+      const originalDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+      let releaseFirstDigest: (() => void) | undefined;
+      let firstDigestEntered: (() => void) | undefined;
+      const firstDigestStarted = new Promise<void>((resolve) => {
+        firstDigestEntered = resolve;
       });
+      let digestCalls = 0;
 
-      const [exportRes, saveRes] = await Promise.all([exportPromise, concurrentSave]);
-      expect(saveRes.ok).toBe(true);
-      expect(exportRes.ok).toBe(true);
-      if (!exportRes.ok || !saveRes.ok) return;
+      const digestSpy = vi
+        .spyOn(globalThis.crypto.subtle, "digest")
+        .mockImplementation(async (algorithm, data) => {
+          digestCalls += 1;
+          if (digestCalls === 1) {
+            firstDigestEntered?.();
+            await new Promise<void>((resolve) => {
+              releaseFirstDigest = resolve;
+            });
+          }
+          return originalDigest(algorithm, data);
+        });
 
-      // Export still returns valid JSON; if concurrent save landed before metadata update,
-      // metadata_updated is false and unexported_change_count stays intact.
-      expect(exportRes.value.json).toContain("Initial");
-      const metaAfter = await adapter.getMetadata();
-      expect(metaAfter.ok).toBe(true);
-      if (!metaAfter.ok) return;
-      expect(metaAfter.value.revision).toBe(2);
+      try {
+        const dismissPromise = adapter.dismissBackupNudge("2026-05-01T10:00:00.000Z");
+        await firstDigestStarted;
+
+        const saveRes = await adapter.save(makeV1Snapshot(["AfterRace"]), {
+          now: "2026-05-01T09:30:00.000Z",
+        });
+        expect(saveRes.ok).toBe(true);
+        if (!saveRes.ok) return;
+        expect(saveRes.value.revision).toBe(4);
+        expect(saveRes.value.meta.unexported_change_count).toBe(2);
+
+        releaseFirstDigest?.();
+        const dismissRes2 = await dismissPromise;
+        expect(dismissRes2.ok).toBe(true);
+        if (!dismissRes2.ok) return;
+        expect(dismissRes2.value.revision).toBe(4);
+        expect(dismissRes2.value.unexported_change_count).toBe(2);
+        expect(dismissRes2.value.nudge_dismissed_at).toBe("2026-05-01T10:00:00.000Z");
+        expect(dismissRes2.value.nudge_dismissed_change_count).toBe(2);
+
+        const metaAfterSave = await adapter.getMetadata();
+        expect(metaAfterSave.ok).toBe(true);
+        if (!metaAfterSave.ok) return;
+        expect(metaAfterSave.value.revision).toBe(4);
+        expect(metaAfterSave.value.payload_checksum).toBe(saveRes.value.meta.payload_checksum);
+      } finally {
+        releaseFirstDigest?.();
+        digestSpy.mockRestore();
+      }
+    });
+
+    it("guards markExported({ expected_revision }) against concurrent save() and clear() across awaits", async () => {
+      const store = createBackingStore();
+      const adapter = createV1Adapter({}, store);
+      await adapter.save(makeV1Snapshot(["Initial"]), { now: "2026-05-01T08:00:00.000Z" });
+      store.meta.set("state", { revision: 1, unexported_change_count: Number.NaN });
+
+      const originalDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+      let releaseFirstDigest: (() => void) | undefined;
+      let firstDigestEntered: (() => void) | undefined;
+      const firstDigestStarted = new Promise<void>((resolve) => {
+        firstDigestEntered = resolve;
+      });
+      let digestCalls = 0;
+
+      const digestSpy = vi
+        .spyOn(globalThis.crypto.subtle, "digest")
+        .mockImplementation(async (algorithm, data) => {
+          digestCalls += 1;
+          if (digestCalls === 1) {
+            firstDigestEntered?.();
+            await new Promise<void>((resolve) => {
+              releaseFirstDigest = resolve;
+            });
+          }
+          return originalDigest(algorithm, data);
+        });
+
+      try {
+        const markPromise = adapter.markExported({
+          expected_revision: 1,
+          now: "2026-05-01T09:00:00.000Z",
+        });
+        await firstDigestStarted;
+
+        // Concurrent save advances revision from 1 -> 2 before markExported resumes
+        const saveRes = await adapter.save(makeV1Snapshot(["ConcurrentSave"]), {
+          now: "2026-05-01T08:30:00.000Z",
+        });
+        expect(saveRes.ok).toBe(true);
+        if (!saveRes.ok) return;
+        expect(saveRes.value.revision).toBe(2);
+        expect(saveRes.value.meta.unexported_change_count).toBe(2);
+
+        releaseFirstDigest?.();
+        const markRes = await markPromise;
+        expect(markRes.ok).toBe(true);
+        if (!markRes.ok) return;
+        expect(markRes.value.metadata_updated).toBe(false);
+        expect(markRes.value.meta.revision).toBe(2);
+        expect(markRes.value.meta.unexported_change_count).toBe(2);
+        expect(markRes.value.meta.last_exported_at).toBeNull();
+
+        const metaAfter = await adapter.getMetadata();
+        expect(metaAfter.ok).toBe(true);
+        if (!metaAfter.ok) return;
+        expect(metaAfter.value.revision).toBe(2);
+        expect(metaAfter.value.unexported_change_count).toBe(2);
+        expect(metaAfter.value.last_exported_at).toBeNull();
+      } finally {
+        releaseFirstDigest?.();
+        digestSpy.mockRestore();
+      }
+
+      // Concurrent clear during markExported microtask resolves cleanly to NOT_FOUND
+      const markDuringClear = adapter.markExported({ expected_revision: 2 });
+      const clearRes = await adapter.clear();
+      const markClearRes = await markDuringClear;
+      expect(clearRes).toEqual(ok(undefined));
+      expect(markClearRes.ok).toBe(false);
+      if (!markClearRes.ok) {
+        expect(markClearRes.error.code).toBe("NOT_FOUND");
+      }
     });
 
     it("handles throwing validators/clocks and malformed options/config without ever rejecting", async () => {
