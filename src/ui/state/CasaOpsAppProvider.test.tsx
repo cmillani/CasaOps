@@ -1520,5 +1520,253 @@ describe("CasaOpsAppProvider", () => {
       expect(await act(async () => resCorrupt.current.confirmClearLocalData())).toBe(true);
       expect(clearSpy).toHaveBeenCalledTimes(1);
     });
+
+    it("does not advance revision or overwrite unsavedState on REVISION_CONFLICT or reloadFromStorage while unsavedState is active", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(createEmptyGraph(), { id: "t_dirty", title: "Base Title" }, { now: FIXED_NOW }),
+      ).graph;
+      const baseRevision = await seedStorage(inner, initialGraph);
+
+      let saveMode: "quota" | "conflict" = "quota";
+      const loadSpy = vi.fn<typeof inner.load>(() => inner.load());
+      const saveSpy = vi.fn<typeof inner.save>(async (_snapshot, options) => {
+        if (saveMode === "quota") {
+          return err({ code: "QUOTA_EXCEEDED", message: "Quota full" });
+        }
+        return err({
+          code: "REVISION_CONFLICT",
+          message: "Remote tab wrote newer revision",
+          ...(options?.expected_revision !== undefined
+            ? { expected_revision: options.expected_revision }
+            : {}),
+          actual_revision: baseRevision + 5,
+        });
+      });
+
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        load: loadSpy,
+        save: saveSpy,
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+      loadSpy.mockClear();
+
+      // First edit hits QUOTA_EXCEEDED -> enters unsavedState
+      expect(
+        await act(async () => result.current.updateEntityTitle("t_dirty", "Dirty Edit 1")),
+      ).toBe(false);
+      expect(result.current.unsavedState).not.toBeNull();
+      expect(result.current.revision).toBe(baseRevision);
+
+      // Remote tab advances underlying storage revision
+      const remoteGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "t_dirty", title: "Remote Tab Edit" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, remoteGraph);
+
+      // Second local mutation while dirty hits REVISION_CONFLICT -> must NOT call load() or advance revision
+      saveMode = "conflict";
+      expect(
+        await act(async () => result.current.updateEntityTitle("t_dirty", "Dirty Edit 2")),
+      ).toBe(false);
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(result.current.revision).toBe(baseRevision);
+      expect(result.current.unsavedState?.pendingRemoteRevision).toBe(baseRevision + 5);
+      expect(result.current.graph.tasks.t_dirty?.title).toBe("Dirty Edit 2");
+
+      // reloadFromStorage while dirty must also not advance revision
+      await act(async () => result.current.reloadFromStorage());
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(result.current.revision).toBe(baseRevision);
+
+      // Subsequent retrySaveUnsaved still sends original baseRevision, preventing silent remote overwrite
+      saveSpy.mockClear();
+      expect(await act(async () => result.current.retrySaveUnsaved())).toBe(false);
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ expected_revision: baseRevision }),
+      );
+    });
+
+    it("exports unsavedState.graph directly in exportBackupJson without calling adapter.exportJson", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "t_exp", title: "Persisted Title" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, initialGraph);
+
+      const exportJsonSpy = vi.fn<typeof inner.exportJson>((options) => inner.exportJson(options));
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        save: async () => err({ code: "QUOTA_EXCEEDED", message: "Quota full" }),
+        exportJson: exportJsonSpy,
+      });
+      const downloadSpy = vi.fn();
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          downloadFile: downloadSpy,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Enter unsavedState
+      expect(
+        await act(async () => result.current.updateEntityTitle("t_exp", "Unsaved Backup Title")),
+      ).toBe(false);
+      expect(result.current.unsavedState).not.toBeNull();
+
+      // Calling exportBackupJson exports the unsaved in-memory graph directly
+      const exported = await act(async () => result.current.exportBackupJson());
+      expect(exported).toBe(true);
+      expect(exportJsonSpy).not.toHaveBeenCalled();
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+      expect(downloadSpy.mock.calls[0]?.[0]).toBe("casaops-backup-2026-10-15.json");
+      expect(downloadSpy.mock.calls[0]?.[1]).toContain("Unsaved Backup Title");
+      expect(result.current.refinement?.summary).toBe("Backup downloaded");
+    });
+
+    it("blocks all destructive write operations when bootStatus is recovery_unsupported", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const saveSpy = vi.fn<typeof inner.save>((snapshot, options) =>
+        inner.save(snapshot, options),
+      );
+      const clearSpy = vi.fn<typeof inner.clear>((options) => inner.clear(options));
+      const commitImportSpy = vi.fn<typeof inner.commitImport>((raw, options) =>
+        inner.commitImport(raw, options),
+      );
+      const restoreSpy = vi.fn<typeof inner.restorePreImportBackup>((options) =>
+        inner.restorePreImportBackup(options),
+      );
+
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+        load: async () =>
+          err({
+            code: "UNSUPPORTED_SCHEMA_VERSION",
+            message: "Newer schema version",
+            found_version: 99,
+            supported_version: 1,
+          }),
+        save: saveSpy,
+        clear: clearSpy,
+        commitImport: commitImportSpy,
+        restorePreImportBackup: restoreSpy,
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("recovery_unsupported"));
+
+      // All 5 destructive write operations are blocked with zero adapter mutations
+      expect(await act(async () => result.current.confirmClearLocalData())).toBe(false);
+      expect(await act(async () => result.current.loadSampleHousehold())).toBe(false);
+      expect(await act(async () => result.current.confirmRestorePreImportBackup())).toBe(false);
+      expect(await act(async () => result.current.requestRestorePreImportBackup())).toBe(false);
+      const created = await act(async () =>
+        result.current.createFallbackEntity({
+          entityType: "task",
+          title: "Blocked Write",
+          priority: "P1",
+        }),
+      );
+      expect(created.ok).toBe(false);
+
+      const incomingJson = JSON.stringify(createSnapshotEnvelope(createEmptyGraph(), FIXED_NOW));
+      const imported = await act(async () =>
+        result.current.commitImportJson(incomingJson, {
+          expectedRevision: 0,
+          exportCurrentFirst: false,
+        }),
+      );
+      expect(imported.ok).toBe(false);
+      if (!imported.ok) {
+        expect(imported.error.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+      }
+
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(clearSpy).not.toHaveBeenCalled();
+      expect(commitImportSpy).not.toHaveBeenCalled();
+      expect(restoreSpy).not.toHaveBeenCalled();
+    });
+
+    it("recomputes backup freshness when today rolls over in a long-lived session", async () => {
+      let currentDay: IsoDate = "2026-10-15";
+      let currentNow: IsoTimestamp = "2026-10-15T12:00:00.000Z";
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => currentNow,
+        localDateClock: () => currentDay,
+      });
+      const initialGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "t_fresh", title: "Freshness Task" },
+          { now: currentNow },
+        ),
+      ).graph;
+      await seedStorage(inner, initialGraph, currentNow);
+
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => currentNow,
+          localDateClock: () => currentDay,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("ready"));
+      expect(result.current.freshness.days_since_baseline).toBe(0);
+      expect(result.current.freshness.should_nudge).toBe(false);
+
+      // Advance clock and local calendar date by 10 days without mutating meta
+      currentDay = "2026-10-25";
+      currentNow = "2026-10-25T12:00:00.000Z";
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() => expect(result.current.today).toBe("2026-10-25"));
+      expect(result.current.freshness.days_since_baseline).toBeGreaterThanOrEqual(10);
+      expect(result.current.freshness.should_nudge).toBe(true);
+    });
   });
 });

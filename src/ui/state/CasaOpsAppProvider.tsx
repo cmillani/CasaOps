@@ -115,6 +115,12 @@ const DATABASE_VERSION_CHANGE_MESSAGE =
 const REVISION_CONFLICT_MESSAGE =
   "Another tab updated your household data. View refreshed — please review and retry your change.";
 
+const UNSAVED_REMOTE_CONFLICT_MESSAGE =
+  "Another tab saved newer changes while storage was full — download an unsaved backup or discard & reload.";
+
+const UNSUPPORTED_SCHEMA_WRITE_MESSAGE =
+  "Stored data belongs to a newer version of CasaOps — reload the app to update before making changes.";
+
 function defaultClock(): IsoTimestamp {
   return new Date().toISOString();
 }
@@ -418,9 +424,13 @@ export function CasaOpsAppProvider({
       adapter: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>,
       options?: { readonly isExternalSync?: boolean },
     ): Promise<CasaOpsGraph | null> => {
+      if (unsavedStateRef.current !== null) {
+        return null;
+      }
+
       const seq = ++loadSeqRef.current;
       const loaded = await adapter.load();
-      if (!mountedRef.current || seq !== loadSeqRef.current) {
+      if (!mountedRef.current || seq !== loadSeqRef.current || unsavedStateRef.current !== null) {
         return null;
       }
 
@@ -599,6 +609,11 @@ export function CasaOpsAppProvider({
         return { ok: false };
       }
 
+      if (bootStatusRef.current === "recovery_unsupported") {
+        setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
+        return { ok: false };
+      }
+
       const now = clockRef.current();
       const currentToday = todayRef.current;
       const previousGraph = effectiveGraphRef.current;
@@ -652,6 +667,20 @@ export function CasaOpsAppProvider({
             refinementRef.current = clearedUndo;
             setRefinement(clearedUndo);
           }
+
+          if (unsavedStateRef.current !== null) {
+            const nextUnsaved: UnsavedState = {
+              graph: nextGraph,
+              pendingRemoteRevision:
+                saved.error.actual_revision ?? unsavedStateRef.current.pendingRemoteRevision,
+            };
+            unsavedStateRef.current = nextUnsaved;
+            effectiveGraphRef.current = nextGraph;
+            setUnsavedState(nextUnsaved);
+            setErrorNotice(UNSAVED_REMOTE_CONFLICT_MESSAGE);
+            return { ok: false };
+          }
+
           await loadFromAdapter(adapter);
           setErrorNotice(REVISION_CONFLICT_MESSAGE);
           return { ok: false };
@@ -1586,6 +1615,11 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    if (bootStatusRef.current === "recovery_unsupported") {
+      setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
+      return false;
+    }
+
     const now = clockRef.current();
     const sampleGraph = buildSampleHouseholdGraph(todayRef.current, now);
     const adapter = activeStorageRef.current;
@@ -1634,7 +1668,44 @@ export function CasaOpsAppProvider({
     return true;
   }, [loadFromAdapter, pruneForGraph]);
 
+  const downloadUnsavedBackup = useCallback((): boolean => {
+    const dirty = unsavedStateRef.current;
+    if (dirty === null) {
+      return false;
+    }
+    const formatted = formatSnapshotForExport(
+      createSnapshotEnvelope(dirty.graph, clockRef.current()),
+      todayRef.current,
+    );
+    if (!formatted.ok) {
+      setErrorNotice(formatted.error.message);
+      return false;
+    }
+    downloadFileRef.current(formatted.value.filename, formatted.value.json);
+    return true;
+  }, []);
+
   const exportBackupJson = useCallback(async (): Promise<boolean> => {
+    if (unsavedStateRef.current !== null) {
+      const okDownload = downloadUnsavedBackup();
+      if (okDownload) {
+        const notice: RefinementState = {
+          id: nextRefinementId(),
+          summary: "Backup downloaded",
+          targetEntityId: null,
+          targetEntityType: null,
+          showDatePresets: false,
+          showNoteAction: false,
+          canUndo: false,
+          undoLabel: null,
+          promotions: [],
+        };
+        refinementRef.current = notice;
+        setRefinement(notice);
+      }
+      return okDownload;
+    }
+
     const adapter = activeStorageRef.current;
     const exported = await adapter.exportJson({
       now: clockRef.current(),
@@ -1672,7 +1743,7 @@ export function CasaOpsAppProvider({
     refinementRef.current = notice;
     setRefinement(notice);
     return true;
-  }, [nextRefinementId]);
+  }, [downloadUnsavedBackup, nextRefinementId]);
 
   const exportRawRecoveryJson = useCallback(async (): Promise<boolean> => {
     const adapter = activeStorageRef.current;
@@ -1717,6 +1788,15 @@ export function CasaOpsAppProvider({
         const error: StorageError = {
           code: "DATABASE_VERSION_MISMATCH",
           message: DATABASE_VERSION_CHANGE_MESSAGE,
+        };
+        setErrorNotice(error.message);
+        return { ok: false, error };
+      }
+
+      if (bootStatusRef.current === "recovery_unsupported") {
+        const error: StorageError = {
+          code: "UNSUPPORTED_SCHEMA_VERSION",
+          message: UNSUPPORTED_SCHEMA_WRITE_MESSAGE,
         };
         setErrorNotice(error.message);
         return { ok: false, error };
@@ -1817,6 +1897,11 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    if (bootStatusRef.current === "recovery_unsupported") {
+      setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
+      return false;
+    }
+
     setPendingDialog((prev) => (prev?.kind === "rollback" ? null : prev));
     const adapter = activeStorageRef.current;
     const restored = await adapter.restorePreImportBackup({
@@ -1883,6 +1968,11 @@ export function CasaOpsAppProvider({
       return false;
     }
 
+    if (bootStatusRef.current === "recovery_unsupported") {
+      setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
+      return false;
+    }
+
     const summary =
       preImportBackupRef.current ?? (await refreshPreImportSummary(activeStorageRef.current));
     if (summary === null) {
@@ -1903,6 +1993,11 @@ export function CasaOpsAppProvider({
   const confirmClearLocalData = useCallback(async (): Promise<boolean> => {
     if (databaseVersionChangedRef.current) {
       setErrorNotice(DATABASE_VERSION_CHANGE_MESSAGE);
+      return false;
+    }
+
+    if (bootStatusRef.current === "recovery_unsupported") {
+      setErrorNotice(UNSUPPORTED_SCHEMA_WRITE_MESSAGE);
       return false;
     }
 
@@ -1999,9 +2094,7 @@ export function CasaOpsAppProvider({
         };
         unsavedStateRef.current = nextUnsaved;
         setUnsavedState(nextUnsaved);
-        setErrorNotice(
-          "Another tab saved newer changes while storage was full — download an unsaved backup or discard & reload.",
-        );
+        setErrorNotice(UNSAVED_REMOTE_CONFLICT_MESSAGE);
       } else {
         setErrorNotice(saved.error.message);
       }
@@ -2038,23 +2131,6 @@ export function CasaOpsAppProvider({
     return true;
   }, [nextRefinementId]);
 
-  const downloadUnsavedBackup = useCallback((): boolean => {
-    const dirty = unsavedStateRef.current;
-    if (dirty === null) {
-      return false;
-    }
-    const formatted = formatSnapshotForExport(
-      createSnapshotEnvelope(dirty.graph, clockRef.current()),
-      todayRef.current,
-    );
-    if (!formatted.ok) {
-      setErrorNotice(formatted.error.message);
-      return false;
-    }
-    downloadFileRef.current(formatted.value.filename, formatted.value.json);
-    return true;
-  }, []);
-
   const requestDiscardUnsaved = useCallback(() => {
     setPendingDialog({ kind: "discard_unsaved" });
   }, []);
@@ -2081,6 +2157,7 @@ export function CasaOpsAppProvider({
   const persistenceMode: PersistenceMode = activeStorage.persistence_mode;
 
   const freshness = useMemo<BackupFreshnessState>(() => {
+    void today;
     const evaluated = evaluateBackupFreshness(meta, clockRef.current(), {
       persistence_mode: persistenceMode,
     });
@@ -2098,7 +2175,7 @@ export function CasaOpsAppProvider({
       should_nudge: false,
       nudge_reason: null,
     };
-  }, [meta, persistenceMode]);
+  }, [meta, persistenceMode, today]);
 
   const contextValue = useMemo<CasaOpsAppContextValue>(
     () => ({
