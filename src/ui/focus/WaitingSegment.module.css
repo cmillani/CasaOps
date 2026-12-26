@@ -1,0 +1,246 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.headingGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.heading {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--co-text, #0f172a);
+}
+
+.countBadge {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--co-text-muted, #475569);
+  background: #f1f5f9;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.upcomingSection {
+  border: 1px solid #bae6fd;
+  border-radius: 0.75rem;
+  background: #f0f9ff;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.passiveSection {
+  border: 1px solid var(--co-border, #e2e8f0);
+  border-radius: 0.75rem;
+  background: var(--co-surface-subtle, #f8fafc);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.collapsibleToggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  border: none;
+  background: transparent;
+  padding: 0.2rem 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--co-text, #0f172a);
+  cursor: pointer;
+  text-align: left;
+}
+
+.overduePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.45rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.matchingPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.45rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.sectionSubtitle {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--co-text-muted, #475569);
+}
+
+.contactChip,
+.contactButton {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+
+.contactChip {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.contactButton {
+  border: 1px solid var(--co-border-strong, #cbd5e1);
+  background: var(--co-surface, #ffffff);
+  color: #1d4ed8;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.calendarPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.umbrellaPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.impactButton {
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0369a1;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+
+.actionPrimary {
+  border: 1px solid #2563eb;
+  border-radius: 0.5rem;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+}
+
+.actionSecondary {
+  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border-radius: 0.5rem;
+  background: var(--co-surface, #ffffff);
+  color: var(--co-text, #0f172a);
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+}
+
+.checkInPopover {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border-radius: 0.625rem;
+  background: var(--co-surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.popoverHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.targetCheckboxes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.dateInput {
+  min-height: 36px;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border-radius: 0.5rem;
+}
+
+.emptyCard {
+  border: 1px dashed var(--co-border-strong, #cbd5e1);
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--co-text-muted, #475569);
+}

@@ -1,0 +1,200 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type CasaOpsGraph, createEmptyGraph } from "../../domain";
+import { DEFAULT_NOW } from "../../test/domainFixtures";
+import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
+import { CasaOpsAppContext } from "../state/context";
+import { FocusView } from "./FocusView";
+
+function buildFocusBadgeGraph(): CasaOpsGraph {
+  const ts = DEFAULT_NOW;
+  return {
+    ...createEmptyGraph(),
+    tasks: {
+      tk_wait_overdue: {
+        id: "tk_wait_overdue",
+        title: "Await quote",
+        status: "todo",
+        priority: "P1",
+        execution_type: "outreach",
+        ball_in_court: "external",
+        parent_id: null,
+        follow_up_date: "2026-04-08",
+        description: "",
+        created_at: ts,
+        updated_at: ts,
+      },
+      tk_paused: {
+        id: "tk_paused",
+        title: "Paused prep",
+        status: "deferred",
+        priority: "P2",
+        execution_type: "diy",
+        ball_in_court: "me",
+        parent_id: null,
+        follow_up_date: null,
+        description: "",
+        created_at: ts,
+        updated_at: ts,
+      },
+      tk_blocked: {
+        id: "tk_blocked",
+        title: "Active dependent",
+        status: "todo",
+        priority: "P1",
+        execution_type: "diy",
+        ball_in_court: "me",
+        parent_id: null,
+        follow_up_date: null,
+        description: "",
+        created_at: ts,
+        updated_at: ts,
+      },
+    },
+    edges: {
+      depends_on: [{ from_id: "tk_blocked", to_id: "tk_paused" }],
+      advances: [],
+      fulfills: [],
+      in_space: [],
+      in_bundle: [],
+      has_contact: [],
+    },
+  };
+}
+
+describe("FocusView", () => {
+  let restoreViewport: (() => void) | null = null;
+
+  afterEach(() => {
+    restoreViewport?.();
+    restoreViewport = null;
+  });
+
+  it("renders persistent and volatile Empty Onboarding cards with all 3 actions", () => {
+    restoreViewport = mockViewport("mobile");
+    const openCapture = vi.fn();
+    const openImportModal = vi.fn();
+    const loadSampleHousehold = vi.fn(async () => true);
+
+    const persistentCtx = createMockAppContext({
+      bootStatus: "empty",
+      isEmpty: true,
+      persistenceMode: "persistent",
+      openCapture,
+      openImportModal,
+      loadSampleHousehold,
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={persistentCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText("Your household workspace is ready")).toBeInTheDocument();
+    expect(screen.getByText(/100% offline on this device/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ Capture First Item/i }));
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import JSON Backup" }));
+    expect(openImportModal).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load Sample Household" }));
+    expect(loadSampleHousehold).toHaveBeenCalledTimes(1);
+
+    const volatileCtx = createMockAppContext({
+      bootStatus: "volatile_empty",
+      isEmpty: true,
+      persistenceMode: "volatile",
+    });
+
+    rerender(
+      <CasaOpsAppContext.Provider value={volatileCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText(/Export JSON before closing this temporary tab/i)).toBeInTheDocument();
+  });
+
+  it("renders segment alert badges matching derived.focus_badges, switches segments, and handles dismissible demo banner", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFocusBadgeGraph();
+    const navigateFocusSegment = vi.fn();
+    const clearSampleData = vi.fn(async () => true);
+    const dismissDemoBanner = vi.fn();
+
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      isDemoActive: true,
+      isDemoBannerDismissed: false,
+      navigateFocusSegment,
+      clearSampleData,
+      dismissDemoBanner,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Demo banner
+    expect(screen.getByText(/Sample household \(demo\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear sample data" }));
+    expect(clearSampleData).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss sample data banner/i }));
+    expect(dismissDemoBanner).toHaveBeenCalledTimes(1);
+
+    // Segment tabs with conditional badges
+    const tablist = screen.getByRole("tablist");
+    expect(tablist).toBeInTheDocument();
+    const doNowTab = screen.getByRole("tab", { name: "Do Now" });
+    const waitingTab = screen.getByRole("tab", { name: "Waiting, 1 overdue" });
+    const blockedTab = screen.getByRole("tab", { name: "Blocked and Parked, 1 conflicts" });
+
+    expect(doNowTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(waitingTab);
+    expect(navigateFocusSegment).toHaveBeenCalledWith("waiting");
+    fireEvent.click(blockedTab);
+    expect(navigateFocusSegment).toHaveBeenCalledWith("blocked");
+  });
+
+  it("hides demo banner when dismissed and renders Waiting and Blocked segments", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFocusBadgeGraph();
+
+    const waitingCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      isDemoActive: true,
+      isDemoBannerDismissed: true,
+      route: { pillar: "focus", focusSegment: "waiting", inspectId: null },
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={waitingCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByText(/Sample household \(demo\)/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting on Third Parties")).toBeInTheDocument();
+
+    const blockedCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      route: { pillar: "focus", focusSegment: "blocked", inspectId: null },
+    });
+
+    rerender(
+      <CasaOpsAppContext.Provider value={blockedCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Blocked" })).toBeInTheDocument();
+  });
+});

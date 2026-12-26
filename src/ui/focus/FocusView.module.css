@@ -1,0 +1,170 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+}
+
+.demoBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 0.625rem;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 0.84rem;
+}
+
+.demoActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.demoLinkButton {
+  border: none;
+  background: transparent;
+  color: #1d4ed8;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0.2rem 0.3rem;
+}
+
+.demoDismissButton {
+  border: 1px solid #bfdbfe;
+  border-radius: 0.375rem;
+  background: #ffffff;
+  color: #1e3a8a;
+  font-size: 0.78rem;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.tablist {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem;
+  border-radius: 0.75rem;
+  background: var(--co-surface-subtle, #f1f5f9);
+  border: 1px solid var(--co-border, #e2e8f0);
+}
+
+.tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.45rem 0.75rem;
+  border: none;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--co-text-muted, #475569);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabSelected {
+  background: var(--co-surface, #ffffff);
+  color: var(--co-text, #0f172a);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.alertBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.45rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.onboardingCard {
+  margin: 2rem auto;
+  max-width: 34rem;
+  padding: 1.75rem;
+  border: 1px solid var(--co-border, #e2e8f0);
+  border-radius: 1rem;
+  background: var(--co-surface, #ffffff);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.onboardingHeadline {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--co-text, #0f172a);
+}
+
+.onboardingCopy {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--co-text-muted, #475569);
+}
+
+.onboardingActions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding-top: 0.25rem;
+}
+
+.primaryAction {
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border: 1px solid #2563eb;
+  border-radius: 0.625rem;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondaryAction {
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border-radius: 0.625rem;
+  background: var(--co-surface, #ffffff);
+  color: var(--co-text, #0f172a);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tertiaryAction {
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border: 1px dashed var(--co-border-strong, #cbd5e1);
+  border-radius: 0.625rem;
+  background: var(--co-surface-subtle, #f8fafc);
+  color: var(--co-text-secondary, #334155);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.demoNote {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--co-text-muted, #64748b);
+}
