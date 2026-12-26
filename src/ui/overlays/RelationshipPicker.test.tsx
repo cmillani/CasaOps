@@ -244,10 +244,10 @@ describe("RelationshipPicker", () => {
     // Self reference ("Prep walls") must not appear in candidates
     expect(screen.queryByRole("button", { name: /prep walls/i })).not.toBeInTheDocument();
 
-    // t_b already depends on t_a -> adding t_a depends_on t_b would create a loop!
+    // t_b already depends on t_a -> t_b already waits on t_a!
     const cycleBtn = screen.getByRole("button", { name: /hang upper boxes/i });
     expect(cycleBtn).toHaveAttribute("aria-disabled", "true");
-    expect(within(cycleBtn).getByText(/already blocks this item/i)).toBeInTheDocument();
+    expect(within(cycleBtn).getByText(/already waits on this item/i)).toBeInTheDocument();
 
     // Tapping a dimmed candidate expands plain-language explanation + actionable hint without calling onSelectCandidate
     await user.click(cycleBtn);
@@ -261,6 +261,29 @@ describe("RelationshipPicker", () => {
     await waitFor(() => {
       expect(onSelectCandidate).toHaveBeenCalledWith("g_other");
     });
+  });
+
+  it("orients direction_hint accurately in blocks_unlocks and pushes modes", () => {
+    // In blocks_unlocks for t_b, t_a already blocks t_b -> "Already blocks this item"
+    const { unmount } = renderPicker({
+      entityId: "t_b",
+      mode: "blocks_unlocks",
+    });
+    const prepBtn = screen.getByRole("button", { name: /prep walls/i });
+    expect(prepBtn).toHaveAttribute("aria-disabled", "true");
+    expect(within(prepBtn).getByText(/already blocks this item/i)).toBeInTheDocument();
+    unmount();
+
+    // In pushes for t_b, if t_b depends_on g_other, pushing g_other would loop and g_other already blocks t_b
+    let pushesGraph = buildPickerGraph();
+    const dep = addDependency(pushesGraph, "t_b", "g_other");
+    if (!dep.ok) throw new Error(dep.error.message);
+    pushesGraph = dep.value.graph;
+
+    renderPicker({ entityId: "t_b", mode: "pushes" }, { graph: pushesGraph });
+    const gateBtn = screen.getByRole("button", { name: /utility shutoff/i });
+    expect(gateBtn).toHaveAttribute("aria-disabled", "true");
+    expect(within(gateBtn).getByText(/already blocks this item/i)).toBeInTheDocument();
   });
 
   it("uniformly calls checkCandidateEdge on Space, Gate, and Task Part of pickers: marks Current parent, dims descendants, allows None (Top-level), and dims discovery parents for Tasks (AC-10)", async () => {

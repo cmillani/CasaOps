@@ -122,6 +122,7 @@ function buildOrderedSpaces(
 
 function mapCheckToCandidateState(
   check: CandidateEdgeCheck,
+  candidateId: EntityId,
   isParentMode: boolean,
 ): {
   readonly hidden: boolean;
@@ -160,10 +161,17 @@ function mapCheckToCandidateState(
     };
   }
 
+  const rawHint = check.direction_hint;
+  const orientedHint =
+    check.precedence_pair !== undefined &&
+    (rawHint === "already_blocks_target" || rawHint === "waits_on_target")
+      ? check.precedence_pair.earlier_id === candidateId
+        ? "already_blocks_target"
+        : "waits_on_target"
+      : rawHint;
+
   const hintLabel =
-    check.direction_hint !== undefined
-      ? CYCLE_DIRECTION_HINT_LABELS[check.direction_hint]
-      : "Cannot link";
+    orientedHint !== undefined ? CYCLE_DIRECTION_HINT_LABELS[orientedHint] : "Cannot link";
   const explanationMessage = check.cycle?.message ?? check.message ?? hintLabel;
   const hintCode = check.cycle?.hint_code ?? null;
   const explanationHint = hintCode !== null ? CYCLE_HINT_CODE_GUIDANCE[hintCode] : null;
@@ -244,7 +252,7 @@ export function RelationshipPicker({
           from_id: mode === "blocked_by" ? entityId : entry.id,
           to_id: mode === "blocked_by" ? entry.id : entityId,
         });
-        const mapped = mapCheckToCandidateState(check, false);
+        const mapped = mapCheckToCandidateState(check, entry.id, false);
         if (mapped.hidden) continue;
         items.push({
           ...entry,
@@ -267,7 +275,7 @@ export function RelationshipPicker({
           task_id: task.id,
           deliverable_id: entityId,
         });
-        const mapped = mapCheckToCandidateState(check, false);
+        const mapped = mapCheckToCandidateState(check, task.id, false);
         if (mapped.hidden) continue;
         const isDiscoveryOrOutreach =
           task.execution_type === "discovery" || task.execution_type === "outreach";
@@ -301,7 +309,7 @@ export function RelationshipPicker({
           task_id: entityId,
           deliverable_id: deliv.id,
         });
-        const mapped = mapCheckToCandidateState(check, false);
+        const mapped = mapCheckToCandidateState(check, deliv.id, false);
         if (mapped.hidden) continue;
         items.push({
           id: deliv.id,
@@ -327,7 +335,7 @@ export function RelationshipPicker({
           task_id: task.id,
           gate_id: entityId,
         });
-        const mapped = mapCheckToCandidateState(check, false);
+        const mapped = mapCheckToCandidateState(check, task.id, false);
         if (mapped.hidden) continue;
         items.push({
           id: task.id,
@@ -359,7 +367,7 @@ export function RelationshipPicker({
           task_id: entityId,
           gate_id: gate.id,
         });
-        const mapped = mapCheckToCandidateState(check, false);
+        const mapped = mapCheckToCandidateState(check, gate.id, false);
         if (mapped.hidden) continue;
         items.push({
           id: gate.id,
@@ -386,7 +394,7 @@ export function RelationshipPicker({
             child_id: entityId,
             parent_id: sp.id,
           });
-          const mapped = mapCheckToCandidateState(check, true);
+          const mapped = mapCheckToCandidateState(check, sp.id, true);
           if (mapped.hidden) continue;
           items.push({
             id: sp.id,
@@ -412,7 +420,7 @@ export function RelationshipPicker({
             child_id: entityId,
             parent_id: gate.id,
           });
-          const mapped = mapCheckToCandidateState(check, true);
+          const mapped = mapCheckToCandidateState(check, gate.id, true);
           if (mapped.hidden) continue;
           items.push({
             id: gate.id,
@@ -438,7 +446,7 @@ export function RelationshipPicker({
             child_id: entityId,
             parent_id: task.id,
           });
-          const mapped = mapCheckToCandidateState(check, true);
+          const mapped = mapCheckToCandidateState(check, task.id, true);
           if (mapped.hidden) continue;
 
           // UI-only guardrail: dim discovery tasks as parent candidates

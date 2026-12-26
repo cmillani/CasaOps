@@ -1030,6 +1030,11 @@ describe("EntityInspectionDrawer", () => {
     ).toBeInTheDocument();
     expect(screen.getByDisplayValue("Local typed description")).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+
+    // Pressing Escape on remotely deleted recovery banner must NOT wipe the recovered text
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByDisplayValue("Local typed description")).toBeInTheDocument();
+    expect(ctx.closeInspectEntity).not.toHaveBeenCalled();
   });
 
   it("enforces discovery Task subtask guardrail with Expand into Follow-up Work or Blocks / Unlocks jump (AC-10)", async () => {
@@ -1123,10 +1128,54 @@ describe("EntityInspectionDrawer", () => {
     if (!hcOut.ok) throw new Error(hcOut.error.message);
     graph = hcOut.value.graph;
 
+    // Deferred overdue task on untagged vendor should NOT show Waiting · Overdue cue
+    let seq = 0;
+    const tDef = createTask(
+      graph,
+      {
+        title: "Deferred electrical quote",
+        execution_type: "outreach",
+        ball_in_court: "external",
+        follow_up_date: "2026-04-05",
+      },
+      { now: NOW, nextId: () => "task_def_vendor" },
+    );
+    if (!tDef.ok) throw new Error(tDef.error.message);
+    graph = tDef.value.graph;
+
+    const inBDef = addInBundle(graph, "task_def_vendor", "bundle_1");
+    if (!inBDef.ok) throw new Error(inBDef.error.message);
+    graph = inBDef.value.graph;
+
+    const hcDef = addHasContact(graph, "task_def_vendor", "contact_null", null);
+    if (!hcDef.ok) throw new Error(hcDef.error.message);
+    graph = hcDef.value.graph;
+
+    const defRes = transitionStatus(
+      graph,
+      "task_def_vendor",
+      "deferred",
+      { now: NOW, nextId: () => `def_${++seq}` },
+      TODAY,
+    );
+    if (!defRes.ok) throw new Error(defRes.error.message);
+    graph = defRes.value.graph;
+
     const { ctx } = renderDrawer({ graph, drawerStack: ["bundle_1"] });
 
-    // Role not set badge under Candidates
-    expect(screen.getByText(/role not set/i)).toBeInTheDocument();
+    // Role not set badge + disabled placeholder option under Candidates
+    expect(screen.getAllByText(/role not set/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/1 paused task/i)).toBeInTheDocument();
+
+    // Selecting Candidate on untagged vendor (edge.role === null) triggers updateBundleVendorRole
+    const untaggedSelect = screen.getByLabelText(/role for morgan chen/i);
+    expect(untaggedSelect).toHaveValue("");
+    await user.selectOptions(untaggedSelect, "candidate");
+    expect(ctx.updateBundleVendorRole).toHaveBeenCalledWith(
+      "bundle_1",
+      "contact_null",
+      "candidate",
+    );
 
     // Rejected vendor warning for open outreach task
     expect(screen.getByText(/1 open outreach task still linked/i)).toBeInTheDocument();

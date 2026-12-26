@@ -488,6 +488,18 @@ export function EntityInspectionDrawer({
         setContactRowCheckInId(null);
         return;
       }
+      if (lookup === null) {
+        const hasRecoveryDraft =
+          titleEditor !== null ||
+          descEditor !== null ||
+          notesEditor !== null ||
+          contactEditor !== null;
+        if (hasRecoveryDraft) {
+          return;
+        }
+        closeInspectEntity();
+        return;
+      }
       if (titleEditor !== null) {
         setTitleEditor(null);
         return;
@@ -504,7 +516,7 @@ export function EntityInspectionDrawer({
         setContactEditor(null);
         return;
       }
-      if (lookup !== null && isSpecsCardDirty) {
+      if (isSpecsCardDirty) {
         setConfirmDiscardAction("close");
         return;
       }
@@ -2946,11 +2958,17 @@ export function EntityInspectionDrawer({
                                     ),
                                 );
 
-                              const overdueTask = vendorBundleTasks.find(
+                              const activeVendorTasks = vendorBundleTasks.filter(
+                                (task) =>
+                                  task.status !== "deferred" &&
+                                  !(derived.tasks[task.id]?.is_effectively_deferred ?? false),
+                              );
+
+                              const overdueTask = activeVendorTasks.find(
                                 (task) =>
                                   task.follow_up_date !== null && task.follow_up_date <= today,
                               );
-                              const waitingTask = vendorBundleTasks.find(
+                              const waitingTask = activeVendorTasks.find(
                                 (task) => task.ball_in_court === "external",
                               );
 
@@ -2960,12 +2978,16 @@ export function EntityInspectionDrawer({
                                 overdueTask.follow_up_date !== null
                               ) {
                                 const days = diffIsoDays(today, overdueTask.follow_up_date);
+                                const prefix =
+                                  overdueTask.ball_in_court === "external" ? "Waiting" : "My Turn";
                                 quoteCue =
-                                  days > 0 ? `Waiting · Overdue ${days}d` : "Waiting · Overdue";
+                                  days > 0 ? `${prefix} · Overdue ${days}d` : `${prefix} · Overdue`;
                               } else if (waitingTask !== undefined) {
                                 quoteCue = "Waiting on quote";
+                              } else if (activeVendorTasks.length > 0) {
+                                quoteCue = `${activeVendorTasks.length} open ${activeVendorTasks.length === 1 ? "task" : "tasks"}`;
                               } else if (vendorBundleTasks.length > 0) {
-                                quoteCue = `${vendorBundleTasks.length} open ${vendorBundleTasks.length === 1 ? "task" : "tasks"}`;
+                                quoteCue = `${vendorBundleTasks.length} paused ${vendorBundleTasks.length === 1 ? "task" : "tasks"}`;
                               }
 
                               const rejectedOutreachTasks =
@@ -3028,13 +3050,24 @@ export function EntityInspectionDrawer({
                                     <select
                                       aria-label={`Role for ${contact.name}`}
                                       className={styles.select}
-                                      value={edge.role ?? "candidate"}
+                                      value={edge.role ?? ""}
                                       disabled={isBusy}
                                       onChange={(event) => {
-                                        const nextRole = event.target.value as BundleContactRole;
-                                        void updateBundleVendorRole(entityId, contact.id, nextRole);
+                                        const raw = event.target.value;
+                                        if (
+                                          raw === "selected" ||
+                                          raw === "candidate" ||
+                                          raw === "rejected"
+                                        ) {
+                                          void updateBundleVendorRole(entityId, contact.id, raw);
+                                        }
                                       }}
                                     >
+                                      {edge.role === null && (
+                                        <option value="" disabled>
+                                          Role not set
+                                        </option>
+                                      )}
                                       {BUNDLE_ROLES.map((r) => (
                                         <option key={r} value={r}>
                                           {BUNDLE_CONTACT_ROLE_LABELS[r]}
