@@ -297,4 +297,101 @@ describe("RefinementBar", () => {
     await user.click(screen.getByRole("button", { name: "Restore Previous Data" }));
     expect(ctx.requestRestorePreImportBackup).toHaveBeenCalledTimes(1);
   });
+
+  it("yields Escape to higher-layer modals and open drawers unless bar inline controls are active", () => {
+    const { ctx: modalCtx, unmount: unmountModal } = renderBar({
+      refinement: makeRefinement(),
+      pendingDialog: { kind: "discard_unsaved" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(modalCtx.dismissRefinement).not.toHaveBeenCalled();
+    unmountModal();
+
+    const { ctx: drawerCtx } = renderBar({
+      refinement: makeRefinement(),
+      drawerStack: ["task_1"],
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(drawerCtx.dismissRefinement).not.toHaveBeenCalled();
+
+    // When inline [+ Note] is open inside the bar, Escape handles closing the note
+    fireEvent.click(screen.getByRole("button", { name: "+ Note" }));
+    expect(screen.getByLabelText(/add a note/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText(/add a note/i)).not.toBeInTheDocument();
+    expect(drawerCtx.dismissRefinement).not.toHaveBeenCalled();
+  });
+
+  it("auto-dismisses after clicking [+2d] or saving [+ Note] without a manual blur", async () => {
+    vi.useFakeTimers();
+    const { ctx, unmount } = renderBar({
+      refinement: makeRefinement(),
+      refinementAutoDismissMs: 4000,
+    });
+
+    const plus2d = screen.getByRole("button", { name: "+2d" });
+    plus2d.focus();
+    fireEvent.focus(plus2d);
+    await act(async () => {
+      fireEvent.click(plus2d);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(ctx.dismissRefinement).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Also verify after saving inline [+ Note]
+    const { ctx: noteCtx } = renderBar({
+      refinement: makeRefinement({ id: 2 }),
+      refinementAutoDismissMs: 4000,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "+ Note" }));
+    const noteInput = screen.getByLabelText(/add a note/i);
+    fireEvent.change(noteInput, { target: { value: "Left voicemail" } });
+    await act(async () => {
+      fireEvent.submit(noteInput.closest("form") as HTMLFormElement);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(noteCtx.dismissRefinement).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds keyboard-protection class to isRefinementNoteFocused rather than isNoteOpen", () => {
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({
+          graph: buildSampleGraph(),
+          today: TODAY,
+          refinement: makeRefinement(),
+          isRefinementNoteFocused: false,
+        })}
+      >
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const bar = screen.getByRole("status");
+    fireEvent.click(screen.getByRole("button", { name: "+ Note" }));
+    expect(bar.className).not.toContain("containerNoteActive");
+
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({
+          graph: buildSampleGraph(),
+          today: TODAY,
+          refinement: makeRefinement(),
+          isRefinementNoteFocused: true,
+        })}
+      >
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByRole("status").className).toContain("containerNoteActive");
+  });
 });

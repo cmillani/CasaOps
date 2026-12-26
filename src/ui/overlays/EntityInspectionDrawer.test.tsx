@@ -715,4 +715,92 @@ describe("EntityInspectionDrawer", () => {
     expect(scrollIntoView).toHaveBeenCalled();
     expect(scrollCtx.clearDrawerScrollTarget).toHaveBeenCalledTimes(1);
   });
+
+  it("yields Escape to higher-layer modals (pendingDialog, captureContext, quickSearchOpen, importModalOpen)", () => {
+    const cases: Partial<CasaOpsAppContextValue>[] = [
+      { pendingDialog: { kind: "discard_unsaved" } },
+      { captureContext: { initialEntityType: "task" } },
+      { quickSearchOpen: true },
+      { importModalOpen: true },
+    ];
+
+    for (const modalState of cases) {
+      const { ctx, unmount } = renderDrawer({
+        drawerStack: ["task_1"],
+        ...modalState,
+      });
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(ctx.closeInspectEntity).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it("does not double-count paused subtasks/steps as open in inline disabled reasons", () => {
+    let graph = createEmptyGraph();
+    let seq = 0;
+    const nextId = () => `dc_${++seq}`;
+
+    const d = createDeliverable(
+      graph,
+      { title: "Deck Staining" },
+      { now: NOW, nextId: () => "d_dc" },
+    );
+    if (!d.ok) throw new Error(d.error.message);
+    graph = d.value.graph;
+
+    const t = createTask(
+      graph,
+      { title: "Sand deck boards", execution_type: "diy" },
+      { now: NOW, nextId: () => "t_dc" },
+    );
+    if (!t.ok) throw new Error(t.error.message);
+    graph = t.value.graph;
+
+    const f = addFulfills(graph, "t_dc", "d_dc");
+    if (!f.ok) throw new Error(f.error.message);
+    graph = f.value.graph;
+
+    const def = transitionStatus(graph, "t_dc", "deferred", { now: NOW, nextId }, TODAY);
+    if (!def.ok) throw new Error(def.error.message);
+    graph = def.value.graph;
+
+    renderDrawer({ graph, drawerStack: ["d_dc"] });
+    expect(screen.getByText(/1 paused delivery step/i)).toBeInTheDocument();
+    expect(screen.queryByText(/open delivery step/i)).not.toBeInTheDocument();
+  });
+
+  it("omits 'Still blocked' badge in Blocks / Unlocks when inspected node or downstream node is resolved", () => {
+    let graph = createEmptyGraph();
+    let seq = 0;
+    const nextId = () => `res_${++seq}`;
+
+    const tPre = createTask(
+      graph,
+      { title: "Completed prerequisite" },
+      { now: NOW, nextId: () => "t_pre" },
+    );
+    if (!tPre.ok) throw new Error(tPre.error.message);
+    graph = tPre.value.graph;
+
+    const tDown = createTask(
+      graph,
+      { title: "Downstream task" },
+      { now: NOW, nextId: () => "t_down" },
+    );
+    if (!tDown.ok) throw new Error(tDown.error.message);
+    graph = tDown.value.graph;
+
+    const dep = addDependency(graph, "t_down", "t_pre");
+    if (!dep.ok) throw new Error(dep.error.message);
+    graph = dep.value.graph;
+
+    const donePre = transitionStatus(graph, "t_pre", "done", { now: NOW, nextId }, TODAY);
+    if (!donePre.ok) throw new Error(donePre.error.message);
+    graph = donePre.value.graph;
+
+    renderDrawer({ graph, drawerStack: ["t_pre"] });
+    expect(screen.getByText("Downstream task")).toBeInTheDocument();
+    expect(screen.queryByText("Still blocked")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unblocks right away")).not.toBeInTheDocument();
+  });
 });

@@ -13,7 +13,13 @@ export function RefinementBar(): React.JSX.Element | null {
     refinement,
     refinementAutoDismissMs,
     dismissRefinement,
+    isRefinementNoteFocused,
     setRefinementNoteFocused,
+    pendingDialog,
+    captureContext,
+    quickSearchOpen,
+    importModalOpen,
+    drawerStack,
     today,
     graph,
     updateCheckInDates,
@@ -36,6 +42,7 @@ export function RefinementBar(): React.JSX.Element | null {
   const [isBusy, setIsBusy] = useState(false);
   const [timerRevision, setTimerRevision] = useState(0);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const noteInputRef = useRef<HTMLInputElement | null>(null);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const lastRefinementIdRef = useRef<number | null>(null);
@@ -81,6 +88,24 @@ export function RefinementBar(): React.JSX.Element | null {
     }
   }, [isDatePickerOpen]);
 
+  // Resync focus-within state when inline controls close or async mutations finish so
+  // unmounted/disabled elements cannot leave isFocusWithin stuck true and stall auto-dismiss.
+  useEffect(() => {
+    if (isBusy) {
+      if (
+        document.activeElement instanceof HTMLButtonElement &&
+        document.activeElement.disabled &&
+        containerRef.current?.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
+      return;
+    }
+    if (!isNoteOpen && !isDatePickerOpen) {
+      setIsFocusWithin(containerRef.current?.contains(document.activeElement) ?? false);
+    }
+  }, [isNoteOpen, isDatePickerOpen, isBusy]);
+
   const closeNoteInput = useCallback(() => {
     setIsNoteOpen(false);
     setNoteDraft("");
@@ -88,13 +113,25 @@ export function RefinementBar(): React.JSX.Element | null {
     setTimerRevision((prev) => prev + 1);
   }, [setRefinementNoteFocused]);
 
-  // Escape closes inline note first, then date picker, then dismisses the bar.
+  const hasHigherModalOpen =
+    pendingDialog !== null || captureContext !== null || quickSearchOpen || importModalOpen;
+  const hasDrawerOpen = drawerStack.length > 0;
+
+  // Escape closes inline note first, then date picker, then dismisses the bar,
+  // yielding to higher-layer modals and drawers.
   useEffect(() => {
     if (refinement === null) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
+        return;
+      }
+      if (hasHigherModalOpen) {
+        return;
+      }
+      const focusInsideBar = containerRef.current?.contains(document.activeElement) ?? false;
+      if (hasDrawerOpen && !isNoteOpen && !isDatePickerOpen && !focusInsideBar) {
         return;
       }
       event.preventDefault();
@@ -113,7 +150,15 @@ export function RefinementBar(): React.JSX.Element | null {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [refinement, isNoteOpen, isDatePickerOpen, closeNoteInput, dismissRefinement]);
+  }, [
+    refinement,
+    hasHigherModalOpen,
+    hasDrawerOpen,
+    isNoteOpen,
+    isDatePickerOpen,
+    closeNoteInput,
+    dismissRefinement,
+  ]);
 
   // Non-racing auto-dismiss idle timer.
   const isPaused = isHovered || isFocusWithin || isDatePickerOpen || isNoteOpen || isBusy;
@@ -254,9 +299,10 @@ export function RefinementBar(): React.JSX.Element | null {
 
   return (
     <div
+      ref={containerRef}
       role="status"
       aria-live="polite"
-      className={`${styles.container} ${isNoteOpen ? styles.containerNoteActive : ""}`}
+      className={`${styles.container} ${isRefinementNoteFocused ? styles.containerNoteActive : ""}`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocusWithin(true)}

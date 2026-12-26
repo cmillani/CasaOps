@@ -207,9 +207,47 @@ describe("QuickCaptureFallbackModal", () => {
     expect(screen.getByLabelText(/title/i)).toHaveValue("Main Pantry");
   });
 
-  it("closes on Escape", () => {
+  it("closes on Escape unless a higher-layer pendingDialog is open", () => {
+    const { ctx: blockedCtx, unmount } = renderModal(
+      { initialEntityType: "task" },
+      { pendingDialog: { kind: "discard_unsaved" } },
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(blockedCtx.closeCapture).not.toHaveBeenCalled();
+    unmount();
+
     const { ctx } = renderModal({ initialEntityType: "task" });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(ctx.closeCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides inherited Space and Bundle chips and omits spaceId/bundleId when creating a Gate", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderModal({
+      initialEntityType: "task",
+      spaceId: "space_1",
+      bundleId: "bundle_1",
+    });
+
+    expect(screen.getByText(/Space: Kitchen/i)).toBeInTheDocument();
+    expect(screen.getByText(/Bundle: Stone Quotes/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Gate" }));
+    expect(screen.queryByText(/Space: Kitchen/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bundle: Stone Quotes/i)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/title/i), "City permit issued");
+    await user.click(screen.getByRole("button", { name: /create gate/i }));
+
+    await waitFor(() => {
+      expect(ctx.createFallbackEntity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: "gate",
+          title: "City permit issued",
+          spaceId: null,
+          bundleId: null,
+        }),
+      );
+    });
   });
 });

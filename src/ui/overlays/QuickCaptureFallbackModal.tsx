@@ -59,7 +59,8 @@ function resolveInitialTurn(
 }
 
 export function QuickCaptureFallbackModal(): React.JSX.Element | null {
-  const { captureContext, closeCapture, createFallbackEntity, graph } = useCasaOpsApp();
+  const { captureContext, closeCapture, createFallbackEntity, graph, pendingDialog } =
+    useCasaOpsApp();
 
   const [entityType, setEntityType] = useState<FallbackEntityType>("task");
   const [title, setTitle] = useState("");
@@ -133,22 +134,26 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
     };
   }, [isOpen]);
 
-  // Escape closes capture modal.
+  // Escape closes capture modal unless a higher-layer confirmation dialog is open.
   useEffect(() => {
     if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeCapture();
+      if (event.key !== "Escape") {
+        return;
       }
+      if (pendingDialog !== null) {
+        return;
+      }
+      event.preventDefault();
+      closeCapture();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, closeCapture]);
+  }, [isOpen, pendingDialog, closeCapture]);
 
   if (captureContext === null) {
     return null;
@@ -222,8 +227,8 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
         unlockDate: entityType === "gate" ? (unlockDate.trim() === "" ? null : unlockDate) : null,
         fulfillsDeliverableId: entityType === "task" ? fulfillsDeliverableId : null,
         parentTaskId: entityType === "task" ? parentTaskId : null,
-        spaceId,
-        bundleId,
+        spaceId: entityType !== "gate" ? spaceId : null,
+        bundleId: entityType !== "gate" ? bundleId : null,
       });
 
       if (result.ok) {
@@ -245,8 +250,10 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
       : null;
   const parentTaskTitle =
     entityType === "task" && parentTaskId !== null ? getEntityTitle(graph, parentTaskId) : null;
-  const spaceTitle = spaceId !== null ? getEntityTitle(graph, spaceId) : null;
-  const bundleTitle = bundleId !== null ? getEntityTitle(graph, bundleId) : null;
+  const spaceTitle =
+    entityType !== "gate" && spaceId !== null ? getEntityTitle(graph, spaceId) : null;
+  const bundleTitle =
+    entityType !== "gate" && bundleId !== null ? getEntityTitle(graph, bundleId) : null;
 
   const hasContextChips =
     fulfillsTitle !== null ||

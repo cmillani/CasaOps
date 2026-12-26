@@ -203,6 +203,10 @@ export function EntityInspectionDrawer({
     updateEntityTitle,
     openCapture,
     onViewInGraph,
+    pendingDialog,
+    captureContext,
+    quickSearchOpen,
+    importModalOpen,
   } = useCasaOpsApp();
 
   const isDesktop = useIsDesktop();
@@ -277,13 +281,20 @@ export function EntityInspectionDrawer({
     };
   }, [isOpen, isDesktop]);
 
-  // Escape closes inline title edit -> overflow menu -> check-in editor -> drawer.
+  const hasHigherModalOpen =
+    pendingDialog !== null || captureContext !== null || quickSearchOpen || importModalOpen;
+
+  // Escape closes inline title edit -> overflow menu -> check-in editor -> drawer,
+  // yielding to higher-layer modals.
   useEffect(() => {
     if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
+        return;
+      }
+      if (hasHigherModalOpen) {
         return;
       }
       event.preventDefault();
@@ -305,7 +316,14 @@ export function EntityInspectionDrawer({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, isEditingTitle, isOverflowOpen, isCheckInEditorOpen, closeInspectEntity]);
+  }, [
+    isOpen,
+    hasHigherModalOpen,
+    isEditingTitle,
+    isOverflowOpen,
+    isCheckInEditorOpen,
+    closeInspectEntity,
+  ]);
 
   // Scroll to drawerScrollTarget and clear it.
   useEffect(() => {
@@ -492,9 +510,13 @@ export function EntityInspectionDrawer({
           .join(", ");
         reasons.push(`Paused via ${causes}`);
       }
-      if (derivedTask.unresolved_child_count > 0) {
+      const activeOpenChildCount = Math.max(
+        0,
+        derivedTask.unresolved_child_count - derivedTask.deferred_child_ids.length,
+      );
+      if (activeOpenChildCount > 0) {
         reasons.push(
-          `${derivedTask.unresolved_child_count} open ${derivedTask.unresolved_child_count === 1 ? "subtask" : "subtasks"}`,
+          `${activeOpenChildCount} open ${activeOpenChildCount === 1 ? "subtask" : "subtasks"}`,
         );
       }
       if (derivedTask.deferred_child_ids.length > 0) {
@@ -505,9 +527,14 @@ export function EntityInspectionDrawer({
     }
 
     if (derivedDeliverable !== null) {
-      if (derivedDeliverable.unresolved_fulfills_count > 0) {
+      const activeOpenFulfillsCount = Math.max(
+        0,
+        derivedDeliverable.unresolved_fulfills_count -
+          derivedDeliverable.deferred_fulfills_ids.length,
+      );
+      if (activeOpenFulfillsCount > 0) {
         reasons.push(
-          `${derivedDeliverable.unresolved_fulfills_count} open delivery ${derivedDeliverable.unresolved_fulfills_count === 1 ? "step" : "steps"}`,
+          `${activeOpenFulfillsCount} open delivery ${activeOpenFulfillsCount === 1 ? "step" : "steps"}`,
         );
       }
       if (derivedDeliverable.deferred_fulfills_ids.length > 0) {
@@ -1288,13 +1315,15 @@ export function EntityInspectionDrawer({
                   <h3 className={styles.sectionTitle}>Blocks / Unlocks</h3>
                   <div className={styles.chipList}>
                     {downstreamDeps.map((id) => {
-                      const immediate =
-                        derivedNode.blast_radius.immediately_unblocks_ids.includes(id);
-                      return renderEntityChip(
-                        id,
-                        immediate ? "Unblocks right away" : "Still blocked",
-                        "blocks-unlocks",
-                      );
+                      const extraBadge =
+                        !isResolved && !isResolvedNode(graph, id)
+                          ? derivedNode.blast_radius.immediately_unblocks_ids.includes(id)
+                            ? "Unblocks right away"
+                            : derivedNode.blast_radius.partially_unblocks_ids.includes(id)
+                              ? "Still blocked"
+                              : undefined
+                          : undefined;
+                      return renderEntityChip(id, extraBadge, "blocks-unlocks");
                     })}
                   </div>
                 </section>
