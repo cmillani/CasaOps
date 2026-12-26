@@ -431,6 +431,10 @@ describe("AppShell", () => {
       label: "specsPreviewTarget",
       override: { specsPreviewTarget: { entityType: "task", entityId: "t1" } },
     },
+    {
+      label: "discoveryExpansionTaskId",
+      override: { discoveryExpansionTaskId: "t_disc" },
+    },
   ])("suppresses global shortcuts when $label is active (AC-1)", async ({ override }) => {
     const user = userEvent.setup();
     restoreViewport = mockViewport("desktop");
@@ -442,5 +446,204 @@ describe("AppShell", () => {
     await user.keyboard("{Control>}k{/Control}/c");
     expect(openQuickSearch).not.toHaveBeenCalled();
     expect(openCapture).not.toHaveBeenCalled();
+  });
+
+  it("passes contextual CaptureContext when clicking + Capture from Focus -> Do Now and Focus -> Waiting", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const openCapture = vi.fn();
+
+    const { unmount } = renderShell({
+      openCapture,
+      route: {
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Capture/i }));
+    expect(openCapture).toHaveBeenLastCalledWith({ sourceView: "focus_do_now" });
+    unmount();
+
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+
+    renderShell({
+      openCapture,
+      route: {
+        pillar: "focus",
+        focusSegment: "waiting",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Capture new item/i }));
+    expect(openCapture).toHaveBeenLastCalledWith({
+      defaultBallInCourt: "external",
+      sourceView: "focus_waiting",
+    });
+  });
+
+  it("inherits inspected entity CaptureContext from drawerStack (space, bundle, contact, deliverable, gate, task) and overrides Focus Waiting on + Capture and C shortcut", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const openCapture = vi.fn();
+
+    const graph = {
+      ...createEmptyGraph(),
+      spaces: {
+        sp_1: {
+          id: "sp_1",
+          title: "Bath 1",
+          description: "",
+          parent_id: null,
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      bundles: {
+        bn_1: {
+          id: "bn_1",
+          title: "Glazing Combo",
+          kind: "vendor_quote" as const,
+          description: "",
+          notes: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      contacts: {
+        ct_1: {
+          id: "ct_1",
+          name: "Alex Rivera",
+          role_or_trade: "Glazier",
+          phone: "",
+          email: "",
+          notes: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      deliverables: {
+        dl_1: {
+          id: "dl_1",
+          title: "Shower Enclosure",
+          status: "planned" as const,
+          priority: "P1" as const,
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      gates: {
+        gt_1: {
+          id: "gt_1",
+          title: "HOA Approval",
+          status: "locked" as const,
+          priority: "P1" as const,
+          ball_in_court: "external" as const,
+          parent_id: null,
+          unlock_date: null,
+          follow_up_date: null,
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      tasks: {
+        tk_std: {
+          id: "tk_std",
+          title: "Install trim",
+          status: "todo" as const,
+          priority: "P2" as const,
+          execution_type: "diy" as const,
+          ball_in_court: "me" as const,
+          parent_id: null,
+          follow_up_date: null,
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+        tk_disc: {
+          id: "tk_disc",
+          title: "Research fan models",
+          status: "todo" as const,
+          priority: "P2" as const,
+          execution_type: "discovery" as const,
+          ball_in_court: "me" as const,
+          parent_id: null,
+          follow_up_date: null,
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+    };
+
+    const waitingRoute = {
+      pillar: "focus" as const,
+      focusSegment: "waiting" as const,
+      explorePerspective: "spaces" as const,
+      inspectId: null,
+      graphFocusId: null,
+      graphMode: null,
+    };
+
+    const cases = [
+      {
+        drawerStack: ["sp_1"],
+        expected: { spaceId: "sp_1", sourceView: "space_detail" },
+      },
+      {
+        drawerStack: ["sp_1", "bn_1"],
+        expected: { bundleId: "bn_1", sourceView: "bundle_detail" },
+      },
+      {
+        drawerStack: ["ct_1"],
+        expected: { contactId: "ct_1", sourceView: "contact_detail" },
+      },
+      {
+        drawerStack: ["dl_1"],
+        expected: { fulfillsDeliverableId: "dl_1", sourceView: "deliverable_detail" },
+      },
+      {
+        drawerStack: ["gt_1"],
+        expected: { advancesGateId: "gt_1", sourceView: "gate_detail" },
+      },
+      {
+        drawerStack: ["tk_std"],
+        expected: { parentTaskId: "tk_std", sourceTaskId: "tk_std", sourceView: "task_detail" },
+      },
+      {
+        drawerStack: ["tk_disc"],
+        expected: { sourceTaskId: "tk_disc", sourceView: "task_detail" },
+      },
+    ];
+
+    for (const testCase of cases) {
+      openCapture.mockClear();
+      const { unmount } = renderShell({
+        graph,
+        route: waitingRoute,
+        drawerStack: testCase.drawerStack,
+        openCapture,
+      });
+
+      await user.click(screen.getByRole("button", { name: /Capture/i }));
+      expect(openCapture).toHaveBeenLastCalledWith(testCase.expected);
+
+      // C shortcut also inherits the top-most inspected entity and overrides Focus -> Waiting
+      await user.keyboard("c");
+      expect(openCapture).toHaveBeenLastCalledWith(testCase.expected);
+
+      unmount();
+    }
   });
 });

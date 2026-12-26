@@ -159,6 +159,7 @@ describe("RefinementBar", () => {
       expect(ctx.addNoteToEntity).toHaveBeenCalledWith(
         "task_1",
         "Called electrician, awaiting callback",
+        { source: "refinement_bar" },
       );
     });
     expect(screen.getByText(/Note added/i)).toBeInTheDocument();
@@ -431,5 +432,159 @@ describe("RefinementBar", () => {
       </CasaOpsAppContext.Provider>,
     );
     expect(screen.getByRole("status").className).toContain("containerNoteActive");
+  });
+
+  it("hides and pauses auto-dismiss timer while a Layer 4 modal is open, then reappears cleanly on close (AC-3)", () => {
+    vi.useFakeTimers();
+    const dismissRefinement = vi.fn();
+    const baseCtx = createMockAppContext({
+      graph: buildSampleGraph(),
+      today: TODAY,
+      refinement: makeRefinement(),
+      refinementAutoDismissMs: 4000,
+      dismissRefinement,
+      hasLayer4ModalOpen: true,
+      captureContext: { initialEntityType: "task" },
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={baseCtx}>
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(dismissRefinement).not.toHaveBeenCalled();
+
+    // Closing Layer 4 restores the bar and resumes the idle timer
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={{
+          ...baseCtx,
+          hasLayer4ModalOpen: false,
+          captureContext: null,
+        }}
+      >
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(dismissRefinement).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(dismissRefinement).toHaveBeenCalledTimes(1);
+  });
+
+  it("also hides while discoveryExpansionTaskId is open", () => {
+    renderBar({
+      refinement: makeRefinement(),
+      discoveryExpansionTaskId: "task_1",
+    });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("handles open_entity and set_gate_turn promotions and custom noteActionLabel", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({
+      refinement: makeRefinement({
+        showDatePresets: false,
+        showNoteAction: true,
+        noteActionLabel: '+ Note on "HOA Approval"',
+        targetEntityId: "gate_1",
+        targetEntityType: "gate",
+        promotions: [
+          { label: "Open", kind: "open_entity", entityId: "gate_1" },
+          {
+            label: "Switch to Passive / Date-Driven",
+            kind: "set_gate_turn",
+            entityId: "gate_1",
+            gateTurn: "none",
+          },
+        ],
+      }),
+    });
+
+    expect(screen.getByRole("button", { name: '+ Note on "HOA Approval"' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Open$/i }));
+    expect(ctx.inspectEntity).toHaveBeenCalledWith("gate_1");
+
+    await user.click(screen.getByRole("button", { name: /Switch to Passive \/ Date-Driven/i }));
+    expect(ctx.setEntityBallInCourt).toHaveBeenCalledWith("gate_1", "none", {
+      preserveFollowUpDate: true,
+      preserveRefinementChain: true,
+    });
+  });
+
+  it("supports dual-Undo ([Undo Note] + [Undo Flip]) and restores undone note text into focused inline input (AC-6)", async () => {
+    const user = userEvent.setup();
+    const undoRefinementNote = vi.fn(async () => true);
+    const undoLastAction = vi.fn(async () => true);
+    const clearRestoredRefinementNote = vi.fn();
+
+    const baseCtx = createMockAppContext({
+      graph: buildSampleGraph(),
+      today: TODAY,
+      undoRefinementNote,
+      undoLastAction,
+      clearRestoredRefinementNote,
+      refinement: makeRefinement({
+        summary: 'Note added to "Request electrical quotes"',
+        showDatePresets: false,
+        showNoteAction: false,
+        canUndo: true,
+        undoLabel: "Hand off",
+        canUndoNote: true,
+        flipUndoLabel: "Undo Flip",
+      }),
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={baseCtx}>
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const undoNoteBtn = screen.getByRole("button", { name: /^Undo Note$/i });
+    const undoFlipBtn = screen.getByRole("button", { name: /^Undo Flip$/i });
+
+    await user.click(undoNoteBtn);
+    expect(undoRefinementNote).toHaveBeenCalledTimes(1);
+
+    await user.click(undoFlipBtn);
+    expect(undoLastAction).toHaveBeenCalledTimes(1);
+
+    // Simulate provider emitting restoredRefinementNote after Undo Note
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={{
+          ...baseCtx,
+          refinement: makeRefinement({
+            showDatePresets: true,
+            showNoteAction: true,
+            canUndo: true,
+            canUndoNote: false,
+          }),
+          restoredRefinementNote: { text: "Typo note text", seq: 1 },
+        }}
+      >
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const input = await screen.findByLabelText(/add a note/i);
+    expect(input).toHaveValue("Typo note text");
+    expect(document.activeElement).toBe(input);
+    expect(clearRestoredRefinementNote).toHaveBeenCalledTimes(1);
   });
 });

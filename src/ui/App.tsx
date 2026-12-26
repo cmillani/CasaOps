@@ -9,7 +9,9 @@ import {
   type StorageAdapter,
 } from "../storage";
 import styles from "./App.module.css";
+import { QuickCaptureDrawer } from "./capture/QuickCaptureDrawer";
 import { PwaUpdateBanner } from "./components/PwaUpdateBanner";
+import { DiscoveryExpansionDrawer } from "./discovery/DiscoveryExpansionDrawer";
 import { ExploreHub } from "./explore/ExploreHub";
 import { FocusView } from "./focus/FocusView";
 import { GraphView } from "./graph";
@@ -18,7 +20,6 @@ import { DeleteEntityDialog } from "./overlays/DeleteEntityDialog";
 import { EntityCreateModals } from "./overlays/EntityCreateModals";
 import { EntityInspectionDrawer } from "./overlays/EntityInspectionDrawer";
 import { ImpactConfirmDialogs } from "./overlays/ImpactConfirmDialogs";
-import { QuickCaptureFallbackModal } from "./overlays/QuickCaptureFallbackModal";
 import { RefinementBar } from "./overlays/RefinementBar";
 import { RoomSpecsPreviewSheet } from "./overlays/RoomSpecsPreviewSheet";
 import { usePwaUpdate } from "./pwa/usePwaUpdate";
@@ -127,7 +128,8 @@ function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): R
       <EntityCreateModals />
       <RefinementBar />
       <ImpactConfirmDialogs />
-      {captureSlot ?? <QuickCaptureFallbackModal />}
+      {captureSlot ?? <QuickCaptureDrawer />}
+      <DiscoveryExpansionDrawer />
       {pwaBanner}
     </div>
   );

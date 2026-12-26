@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -18,6 +18,7 @@ import {
   createSpace,
   createTask,
   deleteEntity,
+  flipBallInCourt,
   transitionStatus,
   updateTask,
 } from "../../domain";
@@ -676,6 +677,7 @@ describe("EntityInspectionDrawer", () => {
     expect(ctx1.openCapture).toHaveBeenCalledWith({
       initialEntityType: "task",
       fulfillsDeliverableId: "d_prep",
+      sourceView: "deliverable_detail",
     });
     unmount1();
 
@@ -962,7 +964,8 @@ describe("EntityInspectionDrawer", () => {
     await user.selectOptions(screen.getByLabelText(/execution type/i), "");
     expect(ctx.updateTaskFields).toHaveBeenCalledWith("task_1", { execution_type: null });
 
-    await user.selectOptions(screen.getByLabelText(/^turn$/i), "external");
+    const turnGroup = screen.getByRole("group", { name: /^turn$/i });
+    await user.click(within(turnGroup).getByRole("button", { name: /waiting on external/i }));
     expect(ctx.setEntityBallInCourt).toHaveBeenCalledWith("task_1", "external");
 
     // Free-text Description editor: open, type draft, blur does NOT save
@@ -1037,7 +1040,7 @@ describe("EntityInspectionDrawer", () => {
     expect(ctx.closeInspectEntity).not.toHaveBeenCalled();
   });
 
-  it("enforces discovery Task subtask guardrail with Expand into Follow-up Work or Blocks / Unlocks jump (AC-10)", async () => {
+  it("replaces + Add Subtask with Expand into Follow-up Work, calm cue, and DiscoveryFulfillsRepairBanner on eligible discovery tasks (AC-6, AC-10)", async () => {
     const user = userEvent.setup();
     let graph = buildRichGraph();
     const discRes = createTask(
@@ -1048,6 +1051,11 @@ describe("EntityInspectionDrawer", () => {
     if (!discRes.ok) throw new Error(discRes.error.message);
     graph = discRes.value.graph;
 
+    // Attach legacy FULFILLS edge so DiscoveryFulfillsRepairBanner renders
+    const fulRes = addFulfills(graph, "task_disc", "deliv_1");
+    if (!fulRes.ok) throw new Error(fulRes.error.message);
+    graph = fulRes.value.graph;
+
     // 1. With onExpandDiscovery provided
     const onExpandDiscovery = vi.fn();
     const { unmount } = renderDrawer({
@@ -1056,25 +1064,43 @@ describe("EntityInspectionDrawer", () => {
       onExpandDiscovery,
     });
 
-    const addSubtaskBtn = screen.getByRole("button", { name: /\+ add subtask/i });
-    expect(addSubtaskBtn).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: /\+ add subtask/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/create follow-up steps via/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/research tasks expand into follow-up work instead of subtasks/i),
+      screen.getByRole("button", { name: /switch to prerequisite link/i }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /expand into follow-up work/i }));
     expect(onExpandDiscovery).toHaveBeenCalledWith("task_disc");
     unmount();
 
-    // 2. Without onExpandDiscovery -> offers Link follow-up in Blocks / Unlocks
-    renderDrawer({
+    // 2. Without onExpandDiscovery -> calls openDiscoveryExpansion(entityId)
+    const { ctx: defaultCtx, unmount: unmountDefault } = renderDrawer({
       graph,
       drawerStack: ["task_disc"],
       onExpandDiscovery: undefined,
     });
-    await user.click(screen.getByRole("button", { name: /link follow-up in blocks \/ unlocks/i }));
-    // Opens the Blocks / Unlocks RelationshipPicker
-    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /expand into follow-up work/i }));
+    expect(defaultCtx.openDiscoveryExpansion).toHaveBeenCalledWith("task_disc");
+    unmountDefault();
+
+    // 3. Canceled discovery task hides Expand into Follow-up Work
+    const cancelRes = transitionStatus(
+      graph,
+      "task_disc",
+      "canceled",
+      { now: NOW, nextId: () => "cancel_disc_1" },
+      TODAY,
+    );
+    if (!cancelRes.ok) throw new Error(cancelRes.error.message);
+    renderDrawer({
+      graph: cancelRes.value.graph,
+      drawerStack: ["task_disc"],
+      onExpandDiscovery: undefined,
+    });
+    expect(
+      screen.queryByRole("button", { name: /expand into follow-up work/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders Bundle Detail vendor role groups, rejected-vendor open outreach warning, inline role change, + Create New Contact, Link Gate, and Gate-free + Add Items (AC-6)", async () => {
@@ -1295,13 +1321,17 @@ describe("EntityInspectionDrawer", () => {
 
     // Aggregated Activity Timeline defaults to All Linked Activity with exact scope caption
     expect(
-      screen.getByText(/directly linked items only — open any via <bundle> task/i),
+      screen.getByText(
+        (_, node) =>
+          node?.tagName === "P" &&
+          /directly linked items only — open any via <bundle> task/i.test(node.textContent ?? ""),
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText("Sent specs by email")).toBeInTheDocument();
     expect(screen.getByText("Prefers morning calls")).toBeInTheDocument();
 
     // Switch to Direct Notes Only -> updates scope caption and hides linked task note
-    await user.click(screen.getByRole("button", { name: /direct notes only/i }));
+    await user.click(screen.getByRole("tab", { name: /direct notes only/i }));
     expect(screen.getByText(/notes saved directly on alex rivera only\./i)).toBeInTheDocument();
     expect(screen.queryByText("Sent specs by email")).not.toBeInTheDocument();
     expect(screen.getByText("Prefers morning calls")).toBeInTheDocument();
@@ -1369,11 +1399,9 @@ describe("EntityInspectionDrawer", () => {
     fireEvent.change(screen.getByLabelText(/unlock date/i), {
       target: { value: "2026-04-25" },
     });
-    expect(gateCtx.updateGateFields).toHaveBeenCalledWith("g_future", {
-      unlock_date: "2026-04-25",
-    });
+    expect(gateCtx.updateGateUnlockDate).toHaveBeenCalledWith("g_future", "2026-04-25");
     await user.click(screen.getByRole("button", { name: /clear date/i }));
-    expect(gateCtx.updateGateFields).toHaveBeenCalledWith("g_future", { unlock_date: null });
+    expect(gateCtx.updateGateUnlockDate).toHaveBeenCalledWith("g_future", null);
   });
 
   it("wires RelationshipPicker link/unlink actions inside Drawer and Contact inline My Turn / Check-In actions (AC-8, AC-10)", async () => {
@@ -1548,5 +1576,460 @@ describe("EntityInspectionDrawer", () => {
 
     unmount();
     expect(setDrawerDirty).toHaveBeenLastCalledWith(false);
+  });
+
+  it("adds bottom clearance class when refinement bar is active and yields Escape when discoveryExpansionTaskId is open (AC-3)", () => {
+    const { ctx, unmount } = renderDrawer({
+      drawerStack: ["task_1"],
+      discoveryExpansionTaskId: "task_1",
+      refinement: {
+        id: 1,
+        summary: "Updated",
+        targetEntityId: "task_1",
+        targetEntityType: "task",
+        showDatePresets: false,
+        showNoteAction: false,
+        canUndo: true,
+        undoLabel: "Undo",
+        promotions: [],
+      },
+    });
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.innerHTML).toContain("bodyWithRefinement");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(ctx.closeInspectEntity).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("supports 1-tap Start / Back to To Do / Back to Planned (including when blocked) and 2-way Task / 3-way Gate Turn segmented controls (AC-6)", async () => {
+    const user = userEvent.setup();
+    let graph = buildRichGraph();
+
+    // 1. Blocked task (task_2 depends on task_1) can still be Started
+    const { ctx: taskCtx, unmount: unmountTask } = renderDrawer({
+      graph,
+      drawerStack: ["task_2"],
+    });
+    await user.click(screen.getByRole("button", { name: /^Start$/i }));
+    expect(taskCtx.setTaskOrDeliverableInProgress).toHaveBeenCalledWith("task_2", true);
+    unmountTask();
+
+    // Task in_progress shows Back to To Do
+    let seq = 0;
+    const inProgTaskRes = transitionStatus(
+      graph,
+      "task_1",
+      "in_progress",
+      { now: NOW, nextId: () => `ip_${++seq}` },
+      TODAY,
+    );
+    if (!inProgTaskRes.ok) throw new Error(inProgTaskRes.error.message);
+    graph = inProgTaskRes.value.graph;
+
+    const { ctx: ipTaskCtx, unmount: unmountIpTask } = renderDrawer({
+      graph,
+      drawerStack: ["task_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /^Back to To Do$/i }));
+    expect(ipTaskCtx.setTaskOrDeliverableInProgress).toHaveBeenCalledWith("task_1", false);
+    unmountIpTask();
+
+    // 2. Deliverable Start -> Back to Planned
+    const { ctx: delivStartCtx, unmount: unmountDelivStart } = renderDrawer({
+      graph,
+      drawerStack: ["deliv_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /^Start$/i }));
+    expect(delivStartCtx.setTaskOrDeliverableInProgress).toHaveBeenCalledWith("deliv_1", true);
+    unmountDelivStart();
+
+    const inProgDelivRes = transitionStatus(
+      graph,
+      "deliv_1",
+      "in_progress",
+      { now: NOW, nextId: () => `ipd_${++seq}` },
+      TODAY,
+    );
+    if (!inProgDelivRes.ok) throw new Error(inProgDelivRes.error.message);
+    graph = inProgDelivRes.value.graph;
+
+    const { ctx: delivBackCtx, unmount: unmountDelivBack } = renderDrawer({
+      graph,
+      drawerStack: ["deliv_1"],
+    });
+    await user.click(screen.getByRole("button", { name: /^Back to Planned$/i }));
+    expect(delivBackCtx.setTaskOrDeliverableInProgress).toHaveBeenCalledWith("deliv_1", false);
+    unmountDelivBack();
+
+    // 3. Gate 3-way Turn segmented control preserves follow_up_date on me <-> none, and disables on resolved
+    const { ctx: gateCtx, unmount: unmountGate } = renderDrawer({
+      graph,
+      drawerStack: ["gate_parent"],
+    });
+    const turnGroup = screen.getByRole("group", { name: /^Turn$/i });
+    await user.click(within(turnGroup).getByRole("button", { name: /Passive \/ Date-Driven/i }));
+    expect(gateCtx.setEntityBallInCourt).toHaveBeenCalledWith("gate_parent", "none", {
+      preserveFollowUpDate: true,
+    });
+    unmountGate();
+
+    // Resolved task disables Turn segmented control
+    renderDrawer({ graph, drawerStack: ["task_done"] });
+    const doneTurnGroup = screen.getByRole("group", { name: /^Turn$/i });
+    for (const btn of within(doneTurnGroup).getAllByRole("button")) {
+      expect(btn).toBeDisabled();
+    }
+  });
+
+  it("shows early Gate unlock subtitle and persistent unlocked Gate cleanup banner strictly for tasks with 0 other locked gates (AC-6)", async () => {
+    const user = userEvent.setup();
+    let graph = createEmptyGraph();
+    let seq = 0;
+    const nextId = () => `gu_${++seq}`;
+
+    // Future-dated locked gate -> calm subtitle
+    const gFuture = createGate(
+      graph,
+      { title: "Spring Window", unlock_date: "2026-04-20", ball_in_court: "none" },
+      { now: NOW, nextId: () => "g_future" },
+    );
+    if (!gFuture.ok) throw new Error(gFuture.error.message);
+    graph = gFuture.value.graph;
+
+    const { unmount: unmountFuture } = renderDrawer({ graph, drawerStack: ["g_future"] });
+    expect(screen.getByText(/Scheduled for Apr 20 — you can unlock early/i)).toBeInTheDocument();
+    unmountFuture();
+
+    // Unlocked gate with 3 open ADVANCES tasks:
+    // - t_clean: only pushes g_unlocked (eligible, Mark Done enabled)
+    // - t_blocked_clean: only pushes g_unlocked, blocked by t_blocker (eligible, Mark Done disabled with reason)
+    // - t_shared: pushes g_unlocked AND still-locked g_future (EXCLUDED from cleanup banner)
+    const gUnlocked = createGate(
+      graph,
+      { title: "Permit Issued" },
+      { now: NOW, nextId: () => "g_unlocked" },
+    );
+    if (!gUnlocked.ok) throw new Error(gUnlocked.error.message);
+    graph = gUnlocked.value.graph;
+
+    const tClean = createTask(
+      graph,
+      { title: "Call city clerk" },
+      { now: NOW, nextId: () => "t_clean" },
+    );
+    if (!tClean.ok) throw new Error(tClean.error.message);
+    graph = tClean.value.graph;
+
+    const tBlocker = createTask(
+      graph,
+      { title: "Scan site plan" },
+      { now: NOW, nextId: () => "t_blocker" },
+    );
+    if (!tBlocker.ok) throw new Error(tBlocker.error.message);
+    graph = tBlocker.value.graph;
+
+    const tBlockedClean = createTask(
+      graph,
+      { title: "Deliver final packet" },
+      { now: NOW, nextId: () => "t_blocked_clean" },
+    );
+    if (!tBlockedClean.ok) throw new Error(tBlockedClean.error.message);
+    graph = tBlockedClean.value.graph;
+
+    const tShared = createTask(
+      graph,
+      { title: "Coordinate shared surveyor" },
+      { now: NOW, nextId: () => "t_shared" },
+    );
+    if (!tShared.ok) throw new Error(tShared.error.message);
+    graph = tShared.value.graph;
+
+    const adv1 = addAdvances(graph, "t_clean", "g_unlocked");
+    if (!adv1.ok) throw new Error(adv1.error.message);
+    graph = adv1.value.graph;
+
+    const adv2 = addAdvances(graph, "t_blocked_clean", "g_unlocked");
+    if (!adv2.ok) throw new Error(adv2.error.message);
+    graph = adv2.value.graph;
+
+    const depBlk = addDependency(graph, "t_blocked_clean", "t_blocker");
+    if (!depBlk.ok) throw new Error(depBlk.error.message);
+    graph = depBlk.value.graph;
+
+    const adv3 = addAdvances(graph, "t_shared", "g_unlocked");
+    if (!adv3.ok) throw new Error(adv3.error.message);
+    graph = adv3.value.graph;
+
+    const adv4 = addAdvances(graph, "t_shared", "g_future");
+    if (!adv4.ok) throw new Error(adv4.error.message);
+    graph = adv4.value.graph;
+
+    const unlockRes = transitionStatus(
+      graph,
+      "g_unlocked",
+      "unlocked",
+      { now: NOW, nextId },
+      TODAY,
+    );
+    if (!unlockRes.ok) throw new Error(unlockRes.error.message);
+    graph = unlockRes.value.graph;
+
+    const { ctx } = renderDrawer({ graph, drawerStack: ["g_unlocked"] });
+
+    const cleanupRegion = screen.getByRole("region", { name: /open advancing actions cleanup/i });
+    expect(cleanupRegion).toHaveTextContent(
+      /This gate is unlocked — 2 actions pushing this gate are still open/i,
+    );
+    expect(within(cleanupRegion).getByText("Call city clerk")).toBeInTheDocument();
+    expect(within(cleanupRegion).getByText("Deliver final packet")).toBeInTheDocument();
+    expect(within(cleanupRegion).queryByText("Coordinate shared surveyor")).not.toBeInTheDocument();
+
+    const cleanRow = within(cleanupRegion)
+      .getByText("Call city clerk")
+      .closest("[data-cleanup-row]");
+    const blockedRow = within(cleanupRegion)
+      .getByText("Deliver final packet")
+      .closest("[data-cleanup-row]");
+    expect(cleanRow).not.toBeNull();
+    expect(blockedRow).not.toBeNull();
+
+    if (cleanRow !== null) {
+      await user.click(
+        within(cleanRow as HTMLElement).getByRole("button", { name: /^Mark Done$/i }),
+      );
+      expect(ctx.completeOrUnlock).toHaveBeenCalledWith("t_clean");
+      await user.click(within(cleanRow as HTMLElement).getByRole("button", { name: /^Cancel$/i }));
+      expect(ctx.requestCancelEntity).toHaveBeenCalledWith("t_clean");
+    }
+
+    if (blockedRow !== null) {
+      expect(
+        within(blockedRow as HTMLElement).getByRole("button", { name: /^Mark Done$/i }),
+      ).toBeDisabled();
+      expect(blockedRow).toHaveTextContent(/Blocked by/i);
+    }
+  });
+
+  it("supports Contact Detail inline Turn toggle on Locked Gates (Take Turn with preserveFollowUpDate), 4000ms No-Teleport Row Hold, Undo badge suppression, and same-bucket Turn badge (AC-6)", async () => {
+    vi.useFakeTimers();
+    let baseGraph = buildRichGraph();
+    const gPassive = createGate(
+      baseGraph,
+      {
+        title: "City Utility Meter",
+        ball_in_court: "none",
+        follow_up_date: "2026-04-18",
+      },
+      { now: NOW, nextId: () => "g_passive" },
+    );
+    if (!gPassive.ok) throw new Error(gPassive.error.message);
+    baseGraph = gPassive.value.graph;
+
+    const hcGate = addHasContact(baseGraph, "g_passive", "contact_1", null);
+    if (!hcGate.ok) throw new Error(hcGate.error.message);
+    baseGraph = hcGate.value.graph;
+
+    // Also add a blocked task linked to contact_1 to verify same-bucket flip shows "Turn: My Turn" (not "Moved to ...")
+    const tBlocked = createTask(
+      baseGraph,
+      { title: "Mount outdoor sensor", ball_in_court: "external" },
+      { now: NOW, nextId: () => "t_blocked_same" },
+    );
+    if (!tBlocked.ok) throw new Error(tBlocked.error.message);
+    baseGraph = tBlocked.value.graph;
+
+    const depBlk = addDependency(baseGraph, "t_blocked_same", "task_1");
+    if (!depBlk.ok) throw new Error(depBlk.error.message);
+    baseGraph = depBlk.value.graph;
+
+    const hcBlk = addHasContact(baseGraph, "t_blocked_same", "contact_1", null);
+    if (!hcBlk.ok) throw new Error(hcBlk.error.message);
+    baseGraph = hcBlk.value.graph;
+
+    const flippedGateRes = flipBallInCourt(
+      baseGraph,
+      "g_passive",
+      "me",
+      { now: NOW, nextId: () => "tl_flip_gate" },
+      { follow_up_date: "2026-04-18" },
+    );
+    if (!flippedGateRes.ok) throw new Error(flippedGateRes.error.message);
+    const flippedGateGraph = flippedGateRes.value.graph;
+
+    const flippedBlockedRes = flipBallInCourt(baseGraph, "t_blocked_same", "me", {
+      now: NOW,
+      nextId: () => "tl_flip_blk",
+    });
+    if (!flippedBlockedRes.ok) throw new Error(flippedBlockedRes.error.message);
+    const flippedBlockedGraph = flippedBlockedRes.value.graph;
+
+    const ctx = createMockAppContext({
+      graph: baseGraph,
+      today: TODAY,
+      drawerStack: ["contact_1"],
+    });
+
+    const { rerender, unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // 1. Cross-bucket flip (Locked Gates -> My Turn): Take Turn preserves follow_up_date and holds row for 4000ms
+    const takeTurnBtn = screen.getByRole("button", { name: /^Take Turn$/i });
+    await act(async () => {
+      fireEvent.click(takeTurnBtn);
+      await Promise.resolve();
+    });
+
+    expect(ctx.setEntityBallInCourt).toHaveBeenCalledWith("g_passive", "me", {
+      preserveFollowUpDate: true,
+    });
+    expect(ctx.pushInspectEntity).not.toHaveBeenCalled();
+
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: flippedGateGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
+
+    // 2. Undo within 4000ms (reverting ball_in_court back to "none") immediately suppresses the stale "Moved to ..." badge
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: baseGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByText(/Moved to My Turn/i)).not.toBeInTheDocument();
+
+    // Re-trigger Take Turn and verify 4000ms expiry settles cleanly
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Take Turn$/i }));
+      await Promise.resolve();
+    });
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: flippedGateGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(screen.getByText(/Moved to My Turn/i)).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.queryByText(/Moved to My Turn/i)).not.toBeInTheDocument();
+
+    // 3. Same-bucket flip inside Blocked & Paused shows "Turn: My Turn" and never claims "Moved to ..."
+    rerender(
+      <CasaOpsAppContext.Provider value={createMockAppContext({ ...ctx, graph: baseGraph })}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /blocked & paused \(1\)/i }));
+    const blockedRow = screen.getByText("Mount outdoor sensor").closest("div")?.parentElement;
+    expect(blockedRow).toBeTruthy();
+    if (blockedRow !== null && blockedRow !== undefined) {
+      await act(async () => {
+        fireEvent.click(within(blockedRow).getByRole("button", { name: /^My Turn$/i }));
+        await Promise.resolve();
+      });
+    }
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({ ...ctx, graph: flippedBlockedGraph })}
+      >
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByText("Turn: My Turn")).toBeInTheDocument();
+    expect(screen.queryByText(/Moved to/i)).not.toBeInTheDocument();
+
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it("hides expanded Check-In Date editor immediately if the inspected entity becomes resolved", async () => {
+    const user = userEvent.setup();
+    const initialGraph = buildRichGraph();
+    const ctx = createMockAppContext({
+      graph: initialGraph,
+      today: TODAY,
+      drawerStack: ["task_waiting"],
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit check-in date/i }));
+    expect(screen.getByLabelText(/^check-in date$/i)).toBeInTheDocument();
+
+    // Resolve task_waiting -> Check-In Date editor panel must hide and toggle button must disable
+    const doneRes = transitionStatus(
+      initialGraph,
+      "task_waiting",
+      "done",
+      { now: NOW, nextId: () => "tl_done_wait" },
+      TODAY,
+    );
+    if (!doneRes.ok) throw new Error(doneRes.error.message);
+
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext({ ...ctx, graph: doneRes.value.graph })}
+      >
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByLabelText(/^check-in date$/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /edit check-in date/i })).toBeDisabled();
+  });
+
+  it("wires ActivityTimelineSection dirty-draft guard and remote-deleted recovery text preservation (AC-7)", async () => {
+    const user = userEvent.setup();
+    const initialGraph = buildRichGraph();
+    const ctx = createMockAppContext({
+      graph: initialGraph,
+      today: TODAY,
+      drawerStack: ["task_1"],
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const composer = screen.getByLabelText(/add activity note for buy duct adapter/i);
+    await user.type(composer, "Unsent field measurement note");
+    expect(ctx.setDrawerDirty).toHaveBeenLastCalledWith(true);
+
+    // Closing drawer prompts discard confirmation
+    await user.click(screen.getByRole("button", { name: /close drawer/i }));
+    expect(screen.getByText(/discard unsaved changes\?/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /keep editing/i }));
+
+    // Remote deletion preserves timeline composer text in read-only recovery banner
+    const delRes = deleteEntity(initialGraph, "task_1", { now: NOW });
+    if (!delRes.ok) throw new Error(delRes.error.message);
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, graph: delRes.value.graph }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(
+      screen.getByText(/this item was deleted in another tab — copy your text before closing/i),
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Unsent field measurement note")).toHaveAttribute("readonly");
   });
 });

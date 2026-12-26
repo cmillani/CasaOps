@@ -1,6 +1,8 @@
 import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
 import type React from "react";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { getEntity } from "../../domain";
+import type { CaptureContext } from "../capture/types";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
@@ -62,6 +64,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     bootStatus,
     graph,
     route,
+    drawerStack,
     navigatePillar,
     navigateExplorePerspective,
     openQuickSearch,
@@ -69,6 +72,8 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     quickSearchOpen,
     importModalOpen,
     captureContext,
+    discoveryExpansionTaskId,
+    hasLayer4ModalOpen,
     bulkWireModal,
     deleteEntityModalId,
     createModal,
@@ -93,11 +98,59 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     quickSearchOpen ||
     importModalOpen ||
     captureContext !== null ||
+    discoveryExpansionTaskId !== null ||
+    hasLayer4ModalOpen ||
     pendingDialog !== null ||
     bulkWireModal !== null ||
     deleteEntityModalId !== null ||
     createModal !== null ||
     specsPreviewTarget !== null;
+
+  const buildShellCaptureContext = useCallback((): CaptureContext | undefined => {
+    const activeInspectId =
+      drawerStack.length > 0 ? drawerStack[drawerStack.length - 1] : undefined;
+    if (activeInspectId !== undefined) {
+      const inspected = getEntity(graph, activeInspectId);
+      if (inspected !== null) {
+        switch (inspected.type) {
+          case "space":
+            return { spaceId: inspected.entity.id, sourceView: "space_detail" };
+          case "deliverable":
+            return {
+              fulfillsDeliverableId: inspected.entity.id,
+              sourceView: "deliverable_detail",
+            };
+          case "gate":
+            return { advancesGateId: inspected.entity.id, sourceView: "gate_detail" };
+          case "task":
+            return inspected.entity.execution_type === "discovery"
+              ? { sourceTaskId: inspected.entity.id, sourceView: "task_detail" }
+              : {
+                  parentTaskId: inspected.entity.id,
+                  sourceTaskId: inspected.entity.id,
+                  sourceView: "task_detail",
+                };
+          case "bundle":
+            return { bundleId: inspected.entity.id, sourceView: "bundle_detail" };
+          case "contact":
+            return { contactId: inspected.entity.id, sourceView: "contact_detail" };
+        }
+      }
+    }
+
+    if (route.pillar === "focus") {
+      if (route.focusSegment === "waiting") {
+        return { defaultBallInCourt: "external", sourceView: "focus_waiting" };
+      }
+      if (route.focusSegment === "do-now") {
+        return { sourceView: "focus_do_now" };
+      }
+      if (route.focusSegment === "blocked") {
+        return { sourceView: "focus_blocked" };
+      }
+    }
+    return undefined;
+  }, [drawerStack, graph, route.pillar, route.focusSegment]);
 
   const exploreCounts: Record<ExplorePerspective, number> = {
     spaces: Object.keys(graph.spaces).length,
@@ -135,7 +188,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
       if (event.key.toLowerCase() === "c" && !databaseVersionChanged) {
         event.preventDefault();
-        openCapture();
+        openCapture(buildShellCaptureContext());
       }
     };
 
@@ -143,7 +196,13 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isModalActive, openQuickSearch, openCapture, databaseVersionChanged]);
+  }, [
+    isModalActive,
+    openQuickSearch,
+    openCapture,
+    buildShellCaptureContext,
+    databaseVersionChanged,
+  ]);
 
   const activePillarLabel =
     route.pillar === "focus" ? "Focus" : route.pillar === "explore" ? "Explore" : "Graph";
@@ -239,7 +298,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
             type="button"
             className={styles.captureRailButton}
             disabled={databaseVersionChanged}
-            onClick={() => openCapture()}
+            onClick={() => openCapture(buildShellCaptureContext())}
           >
             <span className={styles.captureLabel}>
               <Plus size={18} aria-hidden="true" />
@@ -447,7 +506,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
             aria-label="Capture new item"
             disabled={databaseVersionChanged}
             className={`${styles.fab} ${refinement !== null ? styles.fabWithRefinement : ""}`}
-            onClick={() => openCapture()}
+            onClick={() => openCapture(buildShellCaptureContext())}
           >
             <Plus size={24} aria-hidden="true" />
           </button>

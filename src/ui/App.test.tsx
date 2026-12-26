@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -460,6 +460,51 @@ describe("App root assembly", () => {
     await user.click(undoBtn);
 
     expect(await screen.findByRole("heading", { name: /Sunroom Alcove/i })).toBeInTheDocument();
+
+    storage.close();
+  });
+
+  it("mounts QuickCaptureDrawer by default with 4-entity tab switcher and DiscoveryExpansionDrawer when expanding a discovery task", async () => {
+    const user = userEvent.setup();
+    const storage = createCasaOpsMemoryStorage();
+
+    render(
+      <App
+        dependencies={{
+          storage,
+          clock: () => "2026-04-09T10:00:00.000Z",
+          localDateClock: () => "2026-04-09",
+        }}
+      />,
+    );
+
+    const captureFirstBtn = await screen.findByRole("button", { name: /capture first item/i });
+    await user.click(captureFirstBtn);
+
+    const captureDialog = await screen.findByRole("dialog", { name: /quick capture/i });
+    expect(captureDialog).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Task$/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Deliverable$/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Gate$/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Contact$/i })).toBeInTheDocument();
+
+    // Capture a synthetic discovery task via QuickCaptureDrawer
+    await user.type(within(captureDialog).getByLabelText(/^Title/i), "Research solar attic fans");
+    await user.click(within(captureDialog).getByRole("button", { name: /^Type:/i }));
+    await user.click(within(captureDialog).getByRole("button", { name: /Discovery/i }));
+    await user.click(within(captureDialog).getByRole("button", { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /quick capture/i })).not.toBeInTheDocument();
+    });
+
+    // Click Expand quick action on the discovery task row in Focus -> Do Now
+    const expandBtn = await screen.findByRole("button", { name: /^Expand$/i });
+    await user.click(expandBtn);
+
+    expect(
+      await screen.findByRole("dialog", { name: /expand into follow-up work/i }),
+    ).toBeInTheDocument();
 
     storage.close();
   });

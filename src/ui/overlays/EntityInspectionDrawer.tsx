@@ -42,6 +42,7 @@ import {
   isResolvedNode,
   type Priority,
 } from "../../domain";
+import { DiscoveryFulfillsRepairBanner } from "../discovery/DiscoveryFulfillsRepairBanner";
 import { buildContactChannels } from "../format/contacts";
 import { addIsoDays, formatCheckInDate, formatUnlockDate } from "../format/dates";
 import {
@@ -51,10 +52,10 @@ import {
   describeBlockingReasons,
   ENTITY_TYPE_LABELS,
   EXECUTION_TYPE_LABELS,
-  formatTimelineEntry,
   PRIORITY_LABELS,
 } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import { ActivityTimelineSection } from "../timeline/ActivityTimelineSection";
 import styles from "./EntityInspectionDrawer.module.css";
 import { ReferenceSpecsCard } from "./ReferenceSpecsCard";
 import { RelationshipPicker, type RelationshipPickerMode } from "./RelationshipPicker";
@@ -80,6 +81,13 @@ interface ContactDraftState {
   readonly draft: ContactDraftValues;
 }
 
+type ContactWorkBucket = "overdue" | "waiting" | "my_turn" | "locked_gates" | "blocked_paused";
+
+interface ContactRowHoldState {
+  readonly sourceBucket: ContactWorkBucket;
+  readonly expectedBallInCourt: GateBallInCourt;
+}
+
 interface ContactWorkItem {
   readonly id: EntityId;
   readonly entityType: "task" | "gate";
@@ -91,6 +99,83 @@ interface ContactWorkItem {
   readonly isPaused: boolean;
   readonly unlockDate: string | null;
   readonly holdsCount: number;
+  readonly naturalBucket: ContactWorkBucket;
+}
+
+const CONTACT_ROW_HOLD_MS = 4000;
+
+const CONTACT_BUCKET_LABELS: Record<ContactWorkBucket, string> = {
+  overdue: "Overdue",
+  waiting: "Waiting on Them",
+  my_turn: "My Turn",
+  locked_gates: "Locked Gates",
+  blocked_paused: "Blocked & Paused",
+};
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function formatMonthDay(isoDate: string): string {
+  const parts = isoDate.split("-");
+  const monthIndex = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  const monthName = SHORT_MONTHS[monthIndex];
+  if (monthName === undefined || !Number.isFinite(day)) {
+    return isoDate;
+  }
+  return `${monthName} ${day}`;
+}
+
+function getTaskCompleteDisabledReason(
+  graph: CasaOpsGraph,
+  derived: DerivedGraphState,
+  taskId: EntityId,
+): string | null {
+  const task = graph.tasks[taskId];
+  const derivedTask = derived.tasks[taskId];
+  if (task === undefined || derivedTask === undefined) {
+    return null;
+  }
+  if (task.status === "deferred") {
+    return "Paused (deferred) — resume first";
+  }
+  const reasons: string[] = [];
+  if (derivedTask.is_blocked) {
+    reasons.push(describeBlockingReasons(derivedTask.blocking_reasons, 0));
+  }
+  if (derivedTask.is_effectively_deferred) {
+    const causes = derivedTask.deferred_via_ids
+      .map((id) => getEntityTitle(graph, id) ?? id)
+      .join(", ");
+    reasons.push(`Paused via ${causes}`);
+  }
+  const activeOpenChildCount = Math.max(
+    0,
+    derivedTask.unresolved_child_count - derivedTask.deferred_child_ids.length,
+  );
+  if (activeOpenChildCount > 0) {
+    reasons.push(
+      `${activeOpenChildCount} open ${activeOpenChildCount === 1 ? "subtask" : "subtasks"}`,
+    );
+  }
+  if (derivedTask.deferred_child_ids.length > 0) {
+    reasons.push(
+      `${derivedTask.deferred_child_ids.length} paused ${derivedTask.deferred_child_ids.length === 1 ? "subtask" : "subtasks"}`,
+    );
+  }
+  return reasons.length > 0 ? reasons.join(" · ") : null;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -259,12 +344,14 @@ export function EntityInspectionDrawer({
     today,
     filterFocusToSpace,
     completeOrUnlock,
+    setTaskOrDeliverableInProgress,
     reopenEntity,
     handOffEntity,
     takeTurnEntity,
     setEntityBallInCourt,
     setEntityParent,
     updateCheckInDates,
+    updateGateUnlockDate,
     dismissCancellationReviewItem,
     dismissAllCancellationReviews,
     resumeDeferredTargets,
@@ -291,6 +378,7 @@ export function EntityInspectionDrawer({
     addInBundleEdge,
     removeInBundleEdge,
     openCapture,
+    openDiscoveryExpansion,
     openBulkWireModal,
     openDeleteEntityModal,
     openCreateModal,
@@ -298,12 +386,15 @@ export function EntityInspectionDrawer({
     copyText,
     onViewInGraph,
     onExpandDiscovery,
+    refinement,
     bulkWireModal,
     deleteEntityModalId,
     createModal,
     specsPreviewTarget,
     pendingDialog,
     captureContext,
+    discoveryExpansionTaskId,
+    hasLayer4ModalOpen,
     quickSearchOpen,
     importModalOpen,
   } = useCasaOpsApp();
@@ -320,6 +411,8 @@ export function EntityInspectionDrawer({
   const [notesEditor, setNotesEditor] = useState<TextDraftState | null>(null);
   const [contactEditor, setContactEditor] = useState<ContactDraftState | null>(null);
   const [isSpecsCardDirty, setIsSpecsCardDirty] = useState(false);
+  const [isTimelineDirty, setIsTimelineDirty] = useState(false);
+  const [timelineDraftText, setTimelineDraftText] = useState("");
 
   const [confirmDiscardAction, setConfirmDiscardAction] = useState<"pop" | "close" | null>(null);
   const [isOverflowOpen, setIsOverflowOpen] = useState(false);
@@ -334,9 +427,7 @@ export function EntityInspectionDrawer({
     {},
   );
   const [contactRowCheckInId, setContactRowCheckInId] = useState<EntityId | null>(null);
-  const [contactTimelineMode, setContactTimelineMode] = useState<"all_linked" | "direct_only">(
-    "all_linked",
-  );
+  const [heldContactRows, setHeldContactRows] = useState<Record<EntityId, ContactRowHoldState>>({});
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
 
@@ -344,6 +435,7 @@ export function EntityInspectionDrawer({
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const lastEntityIdRef = useRef<EntityId | null>(null);
+  const contactHoldTimersRef = useRef<Map<EntityId, number>>(new Map());
   const blocksSectionRef = useRef<HTMLElement | null>(null);
   const contactsSectionRef = useRef<HTMLElement | null>(null);
   const cancellationSectionRef = useRef<HTMLElement | null>(null);
@@ -354,16 +446,34 @@ export function EntityInspectionDrawer({
   const contactSelectId = useId();
   const bundleVendorSelectId = useId();
   const isOpen = entityId !== null;
+  const hasRefinementClearance = refinement !== null;
+
+  // Ensure all No-Teleport Row Hold timers are cleared on unmount.
+  useEffect(() => {
+    return () => {
+      for (const timerId of contactHoldTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      contactHoldTimersRef.current.clear();
+    };
+  }, []);
 
   // Reset edit & menu state ONLY when inspected entityId changes (never on remote deletion or unrelated updates).
   useEffect(() => {
     if (lastEntityIdRef.current !== entityId) {
       lastEntityIdRef.current = entityId;
+      for (const timerId of contactHoldTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      contactHoldTimersRef.current.clear();
+      setHeldContactRows({});
       setTitleEditor(null);
       setDescEditor(null);
       setNotesEditor(null);
       setContactEditor(null);
       setIsSpecsCardDirty(false);
+      setIsTimelineDirty(false);
+      setTimelineDraftText("");
       setConfirmDiscardAction(null);
       setIsOverflowOpen(false);
       setIsCheckInEditorOpen(false);
@@ -375,7 +485,6 @@ export function EntityInspectionDrawer({
       setShowContactResolved(false);
       setExpandedContactBundles({});
       setContactRowCheckInId(null);
-      setContactTimelineMode("all_linked");
       setCopiedRecovery(false);
     }
   }, [entityId]);
@@ -413,11 +522,21 @@ export function EntityInspectionDrawer({
   const isNotesDirty = notesEditor !== null && notesEditor.draft !== notesEditor.baseline;
   const isContactDirty =
     contactEditor !== null && isContactDraftDifferent(contactEditor.draft, contactEditor.baseline);
+  const hasTimelineDraftText = timelineDraftText.trim() !== "";
   const isAnyEditorDirty =
-    isTitleDirty || isDescDirty || isNotesDirty || isContactDirty || isSpecsCardDirty;
+    isTitleDirty ||
+    isDescDirty ||
+    isNotesDirty ||
+    isContactDirty ||
+    isSpecsCardDirty ||
+    isTimelineDirty;
   const hasRecoveryDraftOpen =
     lookup === null &&
-    (titleEditor !== null || descEditor !== null || notesEditor !== null || contactEditor !== null);
+    (titleEditor !== null ||
+      descEditor !== null ||
+      notesEditor !== null ||
+      contactEditor !== null ||
+      hasTimelineDraftText);
   const isEffectiveDirty = isOpen && (isAnyEditorDirty || hasRecoveryDraftOpen);
 
   useEffect(() => {
@@ -437,6 +556,8 @@ export function EntityInspectionDrawer({
     specsPreviewTarget !== null ||
     pendingDialog !== null ||
     captureContext !== null ||
+    discoveryExpansionTaskId !== null ||
+    hasLayer4ModalOpen ||
     quickSearchOpen ||
     importModalOpen;
 
@@ -464,6 +585,8 @@ export function EntityInspectionDrawer({
     setNotesEditor(null);
     setContactEditor(null);
     setIsSpecsCardDirty(false);
+    setIsTimelineDirty(false);
+    setTimelineDraftText("");
     if (action === "pop") {
       popInspectEntity();
     } else if (action === "close") {
@@ -510,7 +633,8 @@ export function EntityInspectionDrawer({
           titleEditor !== null ||
           descEditor !== null ||
           notesEditor !== null ||
-          contactEditor !== null;
+          contactEditor !== null ||
+          hasTimelineDraftText;
         if (hasRecoveryDraft) {
           return;
         }
@@ -533,7 +657,7 @@ export function EntityInspectionDrawer({
         setContactEditor(null);
         return;
       }
-      if (isSpecsCardDirty) {
+      if (isSpecsCardDirty || isTimelineDirty) {
         setConfirmDiscardAction("close");
         return;
       }
@@ -557,6 +681,8 @@ export function EntityInspectionDrawer({
     contactEditor,
     lookup,
     isSpecsCardDirty,
+    isTimelineDirty,
+    hasTimelineDraftText,
     closeInspectEntity,
   ]);
 
@@ -642,8 +768,15 @@ export function EntityInspectionDrawer({
         recoveredDraftParts.push(contactLines.join("\n"));
       }
     }
+    if (hasTimelineDraftText) {
+      recoveredDraftParts.push(timelineDraftText);
+    }
     const hasOpenDraft =
-      titleEditor !== null || descEditor !== null || notesEditor !== null || contactEditor !== null;
+      titleEditor !== null ||
+      descEditor !== null ||
+      notesEditor !== null ||
+      contactEditor !== null ||
+      hasTimelineDraftText;
     const recoveredText = recoveredDraftParts.join("\n\n");
 
     return (
@@ -675,7 +808,9 @@ export function EntityInspectionDrawer({
               <X size={18} aria-hidden="true" />
             </button>
           </div>
-          <div className={styles.body}>
+          <div
+            className={`${styles.body} ${hasRefinementClearance ? styles.bodyWithRefinement : ""}`}
+          >
             {hasOpenDraft ? (
               <div className={styles.staleBanner} role="alert">
                 <p className={styles.staleBannerText}>
@@ -1090,25 +1225,10 @@ export function EntityInspectionDrawer({
     }
   }
 
-  // Timeline entries (newest first)
+  // Contact header Activity (N) jump chip count
   const contactAllLinkedRes =
     lookup.type === "contact" ? getContactAggregatedTimeline(graph, entityId, "all_linked") : null;
   const contactAllLinkedTimeline = contactAllLinkedRes?.ok ? contactAllLinkedRes.value : [];
-
-  const contactActiveTimelineRes =
-    lookup.type === "contact"
-      ? contactTimelineMode === "all_linked"
-        ? contactAllLinkedRes
-        : getContactAggregatedTimeline(graph, entityId, "direct_only")
-      : null;
-  const contactActiveTimeline = contactActiveTimelineRes?.ok ? contactActiveTimelineRes.value : [];
-
-  const directTimelineEntries =
-    lookup.type !== "contact"
-      ? graph.timeline
-          .filter((entry) => entry.entity_id === entityId)
-          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-      : [];
 
   const canDeferOrCancel = (lookup.type === "task" || lookup.type === "deliverable") && !isResolved;
 
@@ -1212,13 +1332,90 @@ export function EntityInspectionDrawer({
     </div>
   );
 
-  // Contact Detail operational partition helper
+  const scheduleContactRowHold = (
+    itemId: EntityId,
+    sourceBucket: ContactWorkBucket,
+    expectedBallInCourt: GateBallInCourt,
+  ) => {
+    const existingTimer = contactHoldTimersRef.current.get(itemId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+    setHeldContactRows((prev) => ({
+      ...prev,
+      [itemId]: { sourceBucket, expectedBallInCourt },
+    }));
+    const timerId = window.setTimeout(() => {
+      contactHoldTimersRef.current.delete(itemId);
+      setHeldContactRows((prev) => {
+        if (!Object.hasOwn(prev, itemId)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+    }, CONTACT_ROW_HOLD_MS);
+    contactHoldTimersRef.current.set(itemId, timerId);
+  };
+
+  const handleContactRowTurnToggle = async (
+    item: ContactWorkItem,
+    bucket: ContactWorkBucket,
+  ): Promise<void> => {
+    setIsBusy(true);
+    try {
+      let ok = false;
+      let nextOwner: GateBallInCourt = "me";
+      if (item.ballInCourt === "me") {
+        nextOwner = "external";
+        ok = await handOffEntity(item.id);
+      } else if (item.ballInCourt === "external") {
+        nextOwner = "me";
+        ok = await takeTurnEntity(item.id);
+      } else {
+        nextOwner = "me";
+        ok = await setEntityBallInCourt(item.id, "me", { preserveFollowUpDate: true });
+      }
+      if (ok) {
+        const rawHold = heldContactRows[item.id];
+        const activeSourceBucket =
+          rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+            ? rawHold.sourceBucket
+            : bucket;
+        scheduleContactRowHold(item.id, activeSourceBucket, nextOwner);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Contact Detail operational partition helper (covers all 5 buckets + 4000ms No-Teleport Row Hold)
   const renderContactWorkRow = (
     item: ContactWorkItem,
-    bucket: "overdue" | "waiting" | "my_turn" | "blocked_paused",
+    bucket: ContactWorkBucket,
   ): React.JSX.Element => {
     const isRowCheckInOpen = contactRowCheckInId === item.id;
     const isOverdueRow = bucket === "overdue";
+    const rawHold = heldContactRows[item.id];
+    const activeHold =
+      rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+        ? rawHold
+        : undefined;
+    const movedBadgeLabel =
+      activeHold !== undefined
+        ? item.naturalBucket !== activeHold.sourceBucket
+          ? `Moved to ${CONTACT_BUCKET_LABELS[item.naturalBucket]}`
+          : item.ballInCourt === "external"
+            ? "Turn: Waiting on Them"
+            : "Turn: My Turn"
+        : null;
+    const turnButtonLabel =
+      item.ballInCourt === "me"
+        ? "Hand Off"
+        : item.ballInCourt === "external"
+          ? "My Turn"
+          : "Take Turn";
 
     return (
       <div
@@ -1234,10 +1431,23 @@ export function EntityInspectionDrawer({
             {item.title}
           </button>
           <span className={styles.chipMeta}>
+            {movedBadgeLabel !== null && (
+              <span className={styles.movedBadge}>{movedBadgeLabel}</span>
+            )}
             {item.viaBundleTitle !== null && (
               <span className={styles.statusPill}>via {item.viaBundleTitle}</span>
             )}
             {bucket === "overdue" && <span className={styles.statusPill}>Overdue</span>}
+            {bucket === "locked_gates" && item.unlockDate !== null && (
+              <span className={styles.statusPill}>
+                {formatUnlockDate(item.unlockDate, today).text}
+              </span>
+            )}
+            {bucket === "locked_gates" && item.holdsCount > 0 && (
+              <span className={styles.statusPill}>
+                Holds {item.holdsCount} {item.holdsCount === 1 ? "item" : "items"}
+              </span>
+            )}
             {bucket === "blocked_paused" && (
               <span className={styles.statusPill}>
                 {item.isPaused ? "Paused" : (item.blockerSummary ?? "Blocked")}
@@ -1252,36 +1462,26 @@ export function EntityInspectionDrawer({
         </div>
 
         <div className={styles.contactWorkActions}>
-          {(bucket === "overdue" || bucket === "waiting") && item.ballInCourt === "external" && (
-            <button
-              type="button"
-              className={styles.compactButton}
-              disabled={isBusy}
-              onClick={() => {
-                void takeTurnEntity(item.id);
-              }}
-            >
-              My Turn
-            </button>
-          )}
-          {(bucket === "overdue" || bucket === "my_turn") && item.ballInCourt === "me" && (
-            <button
-              type="button"
-              className={styles.compactButton}
-              disabled={isBusy}
-              onClick={() => {
-                void handOffEntity(item.id);
-              }}
-            >
-              Hand Off
-            </button>
-          )}
+          <button
+            type="button"
+            className={styles.compactButton}
+            disabled={isBusy}
+            onClick={(event) => {
+              event.stopPropagation();
+              void handleContactRowTurnToggle(item, bucket);
+            }}
+          >
+            {turnButtonLabel}
+          </button>
           {(bucket === "overdue" || bucket === "waiting") && (
             <button
               type="button"
               className={styles.compactButton}
               disabled={isBusy}
-              onClick={() => setContactRowCheckInId((prev) => (prev === item.id ? null : item.id))}
+              onClick={(event) => {
+                event.stopPropagation();
+                setContactRowCheckInId((prev) => (prev === item.id ? null : item.id));
+              }}
             >
               <Calendar size={13} aria-hidden="true" />
               <span>Check-In</span>
@@ -1292,7 +1492,8 @@ export function EntityInspectionDrawer({
               type="button"
               className={styles.compactButton}
               disabled={isBusy}
-              onClick={() => {
+              onClick={(event) => {
+                event.stopPropagation();
                 void linkContactToEntity(item.id, entityId, null);
               }}
             >
@@ -1460,7 +1661,9 @@ export function EntityInspectionDrawer({
           </div>
         )}
 
-        <div className={styles.body}>
+        <div
+          className={`${styles.body} ${hasRefinementClearance ? styles.bodyWithRefinement : ""}`}
+        >
           {/* Header, Inline Title Edit & Computed Status Bar */}
           <div className={styles.headerSection}>
             <div className={styles.badgeRow}>
@@ -1716,6 +1919,26 @@ export function EntityInspectionDrawer({
                         </span>
                       </button>
 
+                      {(lookup.type === "task" || lookup.type === "deliverable") && (
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          disabled={isBusy}
+                          onClick={() => {
+                            void setTaskOrDeliverableInProgress(
+                              entityId,
+                              lookup.entity.status !== "in_progress",
+                            );
+                          }}
+                        >
+                          {lookup.entity.status === "in_progress"
+                            ? lookup.type === "task"
+                              ? "Back to To Do"
+                              : "Back to Planned"
+                            : "Start"}
+                        </button>
+                      )}
+
                       {(lookup.type === "task" ||
                         (lookup.type === "gate" && lookup.entity.ball_in_court !== "none")) &&
                         (lookup.entity.ball_in_court === "me" ? (
@@ -1758,6 +1981,15 @@ export function EntityInspectionDrawer({
                   {renderOverflowMenu()}
                 </div>
 
+                {isGateEarlyUnlock &&
+                  lookup.type === "gate" &&
+                  lookup.entity.unlock_date !== null && (
+                    <p className={styles.helperNote}>
+                      Scheduled for {formatMonthDay(lookup.entity.unlock_date)} — you can unlock
+                      early
+                    </p>
+                  )}
+
                 {completeDisabledReason !== null && (
                   <p className={styles.disabledReason}>{completeDisabledReason}</p>
                 )}
@@ -1791,6 +2023,12 @@ export function EntityInspectionDrawer({
               </button>
             </div>
           </div>
+
+          {lookup.type === "task" &&
+            lookup.entity.execution_type === "discovery" &&
+            lookup.entity.status !== "canceled" && (
+              <DiscoveryFulfillsRepairBanner discoveryId={entityId} presentation="detail" />
+            )}
 
           {/* Contextual State & Blocking Banners */}
           {activeCancellationReviews.length > 0 && (
@@ -1903,6 +2141,7 @@ export function EntityInspectionDrawer({
                         openCapture({
                           initialEntityType: "task",
                           fulfillsDeliverableId: entityId,
+                          sourceView: "deliverable_detail",
                         })
                       }
                     >
@@ -1947,8 +2186,17 @@ export function EntityInspectionDrawer({
                       onClick={() =>
                         openCapture(
                           lookup.type === "deliverable"
-                            ? { initialEntityType: "task", fulfillsDeliverableId: entityId }
-                            : { initialEntityType: "task", parentTaskId: entityId },
+                            ? {
+                                initialEntityType: "task",
+                                fulfillsDeliverableId: entityId,
+                                sourceView: "deliverable_detail",
+                              }
+                            : {
+                                initialEntityType: "task",
+                                parentTaskId: entityId,
+                                sourceTaskId: entityId,
+                                sourceView: "task_detail",
+                              },
                         )
                       }
                     >
@@ -2224,6 +2472,7 @@ export function EntityInspectionDrawer({
                               openCapture({
                                 initialEntityType: "task",
                                 fulfillsDeliverableId: entityId,
+                                sourceView: "deliverable_detail",
                               })
                             }
                           >
@@ -2281,6 +2530,8 @@ export function EntityInspectionDrawer({
                     .filter((task) => task.parent_id === entityId)
                     .map((task) => task.id);
                   const isDiscoveryTask = lookup.entity.execution_type === "discovery";
+                  const isEligibleDiscovery =
+                    isDiscoveryTask && lookup.entity.status !== "canceled";
 
                   return (
                     <>
@@ -2401,16 +2652,21 @@ export function EntityInspectionDrawer({
                       <section className={styles.section}>
                         <div className={styles.sectionHeader}>
                           <h3 className={styles.sectionTitle}>Subtasks</h3>
-                          {isDiscoveryTask ? (
+                          {isEligibleDiscovery ? (
                             <button
                               type="button"
-                              className={styles.compactButton}
-                              aria-disabled="true"
-                              onClick={() => undefined}
+                              className={styles.primaryButton}
+                              onClick={() => {
+                                if (onExpandDiscovery !== undefined) {
+                                  onExpandDiscovery(entityId);
+                                } else {
+                                  openDiscoveryExpansion(entityId);
+                                }
+                              }}
                             >
-                              + Add Subtask
+                              Expand into Follow-up Work
                             </button>
-                          ) : (
+                          ) : !isDiscoveryTask ? (
                             <button
                               type="button"
                               className={styles.compactButton}
@@ -2418,44 +2674,21 @@ export function EntityInspectionDrawer({
                                 openCapture({
                                   initialEntityType: "task",
                                   parentTaskId: entityId,
+                                  sourceTaskId: entityId,
+                                  sourceView: "task_detail",
                                 })
                               }
                             >
                               + Add Subtask
                             </button>
-                          )}
+                          ) : null}
                         </div>
-                        {isDiscoveryTask && (
-                          <div className={styles.staleBanner}>
-                            <p className={styles.staleBannerText}>
-                              Research tasks expand into follow-up work instead of subtasks.
-                            </p>
-                            <div className={styles.actionBar}>
-                              {onExpandDiscovery !== undefined ? (
-                                <button
-                                  type="button"
-                                  className={styles.secondaryButton}
-                                  onClick={() => onExpandDiscovery(entityId)}
-                                >
-                                  Expand into Follow-up Work
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className={styles.secondaryButton}
-                                  onClick={() => {
-                                    setActivePicker("blocks_unlocks");
-                                    const el = blocksSectionRef.current;
-                                    if (el !== null && typeof el.scrollIntoView === "function") {
-                                      el.scrollIntoView({ behavior: "smooth", block: "start" });
-                                    }
-                                  }}
-                                >
-                                  Link follow-up in Blocks / Unlocks
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                        {isEligibleDiscovery && (
+                          <p className={styles.helperNote}>
+                            Create follow-up steps via <strong>Expand into Follow-up Work</strong>{" "}
+                            so research can close cleanly. Keep small checks needed during research
+                            in Notes or Description.
+                          </p>
                         )}
                         {subtaskIds.length > 0 ? (
                           <div className={styles.chipList}>
@@ -2477,6 +2710,26 @@ export function EntityInspectionDrawer({
                   const subGateIds = Object.values(graph.gates)
                     .filter((gate) => gate.parent_id === entityId)
                     .map((gate) => gate.id);
+                  const unlockedCleanupTaskIds =
+                    lookup.entity.status === "unlocked"
+                      ? advancingTaskIds.filter((taskId) => {
+                          const task = graph.tasks[taskId];
+                          if (
+                            task === undefined ||
+                            task.status === "done" ||
+                            task.status === "canceled"
+                          ) {
+                            return false;
+                          }
+                          const pushesOtherLockedGate = graph.edges.advances.some(
+                            (edge) =>
+                              edge.task_id === taskId &&
+                              edge.gate_id !== entityId &&
+                              graph.gates[edge.gate_id]?.status === "locked",
+                          );
+                          return !pushesOtherLockedGate;
+                        })
+                      : [];
 
                   return (
                     <>
@@ -2491,6 +2744,7 @@ export function EntityInspectionDrawer({
                                 openCapture({
                                   initialEntityType: "task",
                                   advancesGateId: entityId,
+                                  sourceView: "gate_detail",
                                 })
                               }
                             >
@@ -2509,6 +2763,72 @@ export function EntityInspectionDrawer({
                           Advancing actions stay unblocked while this gate is locked and won&apos;t
                           auto-unlock it.
                         </p>
+                        {unlockedCleanupTaskIds.length > 0 && (
+                          <section
+                            aria-label="Open advancing actions cleanup"
+                            className={`${styles.banner} ${styles.bannerWarning}`}
+                          >
+                            <h4 className={styles.bannerTitle}>
+                              This gate is unlocked — {unlockedCleanupTaskIds.length}{" "}
+                              {unlockedCleanupTaskIds.length === 1 ? "action" : "actions"} pushing
+                              this gate {unlockedCleanupTaskIds.length === 1 ? "is" : "are"} still
+                              open
+                            </h4>
+                            <div className={styles.cleanupList}>
+                              {unlockedCleanupTaskIds.map((taskId) => {
+                                const cleanupTask = graph.tasks[taskId];
+                                if (cleanupTask === undefined) return null;
+                                const taskDisabledReason = getTaskCompleteDisabledReason(
+                                  graph,
+                                  derived,
+                                  taskId,
+                                );
+                                return (
+                                  <div
+                                    key={`cleanup-${taskId}`}
+                                    data-cleanup-row="true"
+                                    className={styles.cleanupRow}
+                                  >
+                                    <div className={styles.cleanupRowHeader}>
+                                      <button
+                                        type="button"
+                                        className={styles.contactNameButton}
+                                        onClick={() => pushInspectEntity(taskId)}
+                                      >
+                                        {cleanupTask.title}
+                                      </button>
+                                      <div className={styles.contactWorkActions}>
+                                        <button
+                                          type="button"
+                                          className={styles.compactButton}
+                                          disabled={isBusy || taskDisabledReason !== null}
+                                          onClick={() => {
+                                            void completeOrUnlock(taskId);
+                                          }}
+                                        >
+                                          Mark Done
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className={styles.compactButton}
+                                          disabled={isBusy}
+                                          onClick={() => {
+                                            void requestCancelEntity(taskId);
+                                          }}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                    {taskDisabledReason !== null && (
+                                      <p className={styles.disabledReason}>{taskDisabledReason}</p>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        )}
                         {advancingTaskIds.length > 0 ? (
                           <div className={styles.chipList}>
                             {advancingTaskIds.map((id) =>
@@ -2582,6 +2902,7 @@ export function EntityInspectionDrawer({
                               openCapture({
                                 initialEntityType: "gate",
                                 parentGateId: entityId,
+                                sourceView: "gate_detail",
                               })
                             }
                           >
@@ -3191,6 +3512,33 @@ export function EntityInspectionDrawer({
               }[] = [];
               const resolvedIds: EntityId[] = [];
 
+              const pushContactItem = (item: ContactWorkItem) => {
+                const rawHold = heldContactRows[item.id];
+                const activeHold =
+                  rawHold !== undefined && item.ballInCourt === rawHold.expectedBallInCourt
+                    ? rawHold
+                    : undefined;
+                const effectiveBucket =
+                  activeHold !== undefined ? activeHold.sourceBucket : item.naturalBucket;
+                switch (effectiveBucket) {
+                  case "overdue":
+                    overdueItems.push(item);
+                    break;
+                  case "waiting":
+                    waitingItems.push(item);
+                    break;
+                  case "my_turn":
+                    myTurnItems.push(item);
+                    break;
+                  case "locked_gates":
+                    lockedGateItems.push(item);
+                    break;
+                  case "blocked_paused":
+                    blockedPausedItems.push(item);
+                    break;
+                }
+              };
+
               const partitionTask = (taskId: EntityId, viaBundleTitle: string | null) => {
                 const task = graph.tasks[taskId];
                 if (task === undefined) return;
@@ -3210,7 +3558,20 @@ export function EntityInspectionDrawer({
                     ? `Blocked by ${getEntityTitle(graph, firstBlockerId) ?? firstBlockerId}`
                     : null;
 
-                const item: ContactWorkItem = {
+                const isOverdue =
+                  !isPaused &&
+                  ((task.follow_up_date !== null && task.follow_up_date <= today) ||
+                    (dTask !== undefined && dTask.overdue_pushed_gate_ids.length > 0));
+
+                const naturalBucket: ContactWorkBucket = isOverdue
+                  ? "overdue"
+                  : isPaused || isBlocked
+                    ? "blocked_paused"
+                    : task.ball_in_court === "external"
+                      ? "waiting"
+                      : "my_turn";
+
+                pushContactItem({
                   id: task.id,
                   entityType: "task",
                   title: task.title,
@@ -3221,22 +3582,8 @@ export function EntityInspectionDrawer({
                   isPaused,
                   unlockDate: null,
                   holdsCount: 0,
-                };
-
-                const isOverdue =
-                  !isPaused &&
-                  ((task.follow_up_date !== null && task.follow_up_date <= today) ||
-                    (dTask !== undefined && dTask.overdue_pushed_gate_ids.length > 0));
-
-                if (isOverdue) {
-                  overdueItems.push(item);
-                } else if (isPaused || isBlocked) {
-                  blockedPausedItems.push(item);
-                } else if (task.ball_in_court === "external") {
-                  waitingItems.push(item);
-                } else {
-                  myTurnItems.push(item);
-                }
+                  naturalBucket,
+                });
               };
 
               for (const edge of linkedEdges) {
@@ -3257,7 +3604,15 @@ export function EntityInspectionDrawer({
                   }
                   const dGate = derived.gates[gate.id];
                   const isOverdue = gate.follow_up_date !== null && gate.follow_up_date <= today;
-                  const item: ContactWorkItem = {
+                  const naturalBucket: ContactWorkBucket = isOverdue
+                    ? "overdue"
+                    : !dGate?.is_blocked && gate.ball_in_court === "external"
+                      ? "waiting"
+                      : !dGate?.is_blocked && gate.ball_in_court === "me"
+                        ? "my_turn"
+                        : "locked_gates";
+
+                  pushContactItem({
                     id: gate.id,
                     entityType: "gate",
                     title: gate.title,
@@ -3268,16 +3623,8 @@ export function EntityInspectionDrawer({
                     isPaused: false,
                     unlockDate: gate.unlock_date,
                     holdsCount: dGate?.blast_radius.total ?? 0,
-                  };
-                  if (isOverdue) {
-                    overdueItems.push(item);
-                  } else if (!dGate?.is_blocked && gate.ball_in_court === "external") {
-                    waitingItems.push(item);
-                  } else if (!dGate?.is_blocked && gate.ball_in_court === "me") {
-                    myTurnItems.push(item);
-                  } else {
-                    lockedGateItems.push(item);
-                  }
+                    naturalBucket,
+                  });
                 }
               }
 
@@ -3371,22 +3718,7 @@ export function EntityInspectionDrawer({
                         <h4 className={styles.subGroupTitle}>
                           Locked Gates ({lockedGateItems.length})
                         </h4>
-                        {lockedGateItems.map((item) => {
-                          const badgeParts: string[] = [];
-                          if (item.unlockDate !== null) {
-                            badgeParts.push(formatUnlockDate(item.unlockDate, today).text);
-                          }
-                          if (item.holdsCount > 0) {
-                            badgeParts.push(
-                              `Holds ${item.holdsCount} ${item.holdsCount === 1 ? "item" : "items"}`,
-                            );
-                          }
-                          return renderEntityChip(
-                            item.id,
-                            badgeParts.length > 0 ? badgeParts.join(" · ") : undefined,
-                            "contact-gate",
-                          );
-                        })}
+                        {lockedGateItems.map((item) => renderContactWorkRow(item, "locked_gates"))}
                       </div>
                     )}
 
@@ -3500,58 +3832,13 @@ export function EntityInspectionDrawer({
                   {/* Elevated Aggregated Activity Timeline directly above Completed & Canceled (AC-8) */}
                   <section ref={activitySectionRef} className={styles.section}>
                     <h3 className={styles.sectionTitle}>Aggregated Activity Timeline</h3>
-                    <fieldset className={styles.segmentedControl} aria-label="Timeline scope">
-                      <button
-                        type="button"
-                        aria-pressed={contactTimelineMode === "all_linked"}
-                        className={`${styles.segmentButton} ${
-                          contactTimelineMode === "all_linked" ? styles.segmentButtonActive : ""
-                        }`}
-                        onClick={() => setContactTimelineMode("all_linked")}
-                      >
-                        All Linked Activity
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={contactTimelineMode === "direct_only"}
-                        className={`${styles.segmentButton} ${
-                          contactTimelineMode === "direct_only" ? styles.segmentButtonActive : ""
-                        }`}
-                        onClick={() => setContactTimelineMode("direct_only")}
-                      >
-                        Direct Notes Only
-                      </button>
-                    </fieldset>
-                    <p className={styles.helperNote}>
-                      {contactTimelineMode === "all_linked"
-                        ? "Directly linked items only — open any via <Bundle> task for its own history, or tap Pin to contact to include its updates here."
-                        : `Notes saved directly on ${lookup.entity.name} only.`}
-                    </p>
-                    {contactActiveTimeline.length > 0 ? (
-                      <ul className={styles.timelineList}>
-                        {contactActiveTimeline.map((item) => (
-                          <li key={item.entry.id} className={styles.timelineItem}>
-                            <p className={styles.timelineText}>
-                              {formatTimelineEntry(item.entry, graph)}
-                            </p>
-                            <div className={styles.contactWorkActions}>
-                              {!item.is_direct && (
-                                <button
-                                  type="button"
-                                  className={styles.sourceChip}
-                                  onClick={() => pushInspectEntity(item.source_entity_id)}
-                                >
-                                  {item.source_entity_title}
-                                </button>
-                              )}
-                              <span className={styles.timelineMeta}>{item.entry.created_at}</span>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className={styles.mutedText}>No activity recorded yet.</p>
-                    )}
+                    <ActivityTimelineSection
+                      entityId={entityId}
+                      entityType="contact"
+                      entityTitle={lookup.entity.name}
+                      onDirtyChange={setIsTimelineDirty}
+                      onDraftTextChange={setTimelineDraftText}
+                    />
                   </section>
 
                   {resolvedIds.length > 0 && (
@@ -3760,47 +4047,74 @@ export function EntityInspectionDrawer({
                     </select>
                   </div>
 
-                  <div className={styles.metaItem}>
-                    <label className={styles.metaLabel} htmlFor={`turn-${entityId}`}>
-                      Turn
-                    </label>
-                    <select
-                      id={`turn-${entityId}`}
-                      aria-label="Turn"
-                      className={styles.select}
-                      value={lookup.entity.ball_in_court}
-                      disabled={isBusy}
-                      onChange={(event) => {
-                        void setEntityBallInCourt(entityId, event.target.value as GateBallInCourt);
-                      }}
-                    >
-                      <option value="me">{BALL_IN_COURT_LABELS.me}</option>
-                      <option value="external">{BALL_IN_COURT_LABELS.external}</option>
-                    </select>
+                  <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                    <span className={styles.metaLabel}>Turn</span>
+                    <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
+                      {(["me", "external"] as const).map((owner) => {
+                        const isActive = lookup.entity.ball_in_court === owner;
+                        return (
+                          <button
+                            key={owner}
+                            type="button"
+                            aria-pressed={isActive}
+                            disabled={isBusy || isResolved}
+                            className={`${styles.turnSegmentButton} ${
+                              isActive ? styles.turnSegmentButtonActive : ""
+                            }`}
+                            onClick={() => {
+                              if (!isActive) {
+                                void setEntityBallInCourt(entityId, owner);
+                              }
+                            }}
+                          >
+                            {BALL_IN_COURT_LABELS[owner]}
+                          </button>
+                        );
+                      })}
+                    </fieldset>
                   </div>
                 </>
               )}
 
               {lookup.type === "gate" && (
                 <>
-                  <div className={styles.metaItem}>
-                    <label className={styles.metaLabel} htmlFor={`turn-${entityId}`}>
-                      Turn
-                    </label>
-                    <select
-                      id={`turn-${entityId}`}
-                      aria-label="Turn"
-                      className={styles.select}
-                      value={lookup.entity.ball_in_court}
-                      disabled={isBusy}
-                      onChange={(event) => {
-                        void setEntityBallInCourt(entityId, event.target.value as GateBallInCourt);
-                      }}
-                    >
-                      <option value="me">{BALL_IN_COURT_LABELS.me}</option>
-                      <option value="external">{BALL_IN_COURT_LABELS.external}</option>
-                      <option value="none">{BALL_IN_COURT_LABELS.none}</option>
-                    </select>
+                  <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                    <span className={styles.metaLabel}>Turn</span>
+                    <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
+                      {(["me", "external", "none"] as const).map((owner) => {
+                        const isActive = lookup.entity.ball_in_court === owner;
+                        return (
+                          <button
+                            key={owner}
+                            type="button"
+                            aria-pressed={isActive}
+                            disabled={isBusy || isResolved}
+                            className={`${styles.turnSegmentButton} ${
+                              isActive ? styles.turnSegmentButtonActive : ""
+                            }`}
+                            onClick={() => {
+                              if (isActive) {
+                                return;
+                              }
+                              const currentOwner = lookup.entity.ball_in_court;
+                              if (
+                                (currentOwner === "me" && owner === "none") ||
+                                (currentOwner === "none" && owner === "me")
+                              ) {
+                                void setEntityBallInCourt(entityId, owner, {
+                                  preserveFollowUpDate: true,
+                                });
+                              } else {
+                                void setEntityBallInCourt(entityId, owner);
+                              }
+                            }}
+                          >
+                            {BALL_IN_COURT_LABELS[owner]}
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                    <span className={styles.helperNote}>Waits for date or outside event</span>
                   </div>
 
                   <div className={styles.metaItem}>
@@ -3814,13 +4128,13 @@ export function EntityInspectionDrawer({
                         aria-label="Unlock Date"
                         className={styles.dateInput}
                         value={lookup.entity.unlock_date ?? ""}
-                        disabled={isBusy}
+                        disabled={isBusy || isResolved}
                         onChange={(event) => {
                           const val = event.target.value;
                           if (val === "") {
-                            void updateGateFields(entityId, { unlock_date: null });
+                            void updateGateUnlockDate(entityId, null);
                           } else if (ISO_DATE_RE.test(val)) {
-                            void updateGateFields(entityId, { unlock_date: val });
+                            void updateGateUnlockDate(entityId, val);
                           }
                         }}
                       />
@@ -3828,9 +4142,9 @@ export function EntityInspectionDrawer({
                         <button
                           type="button"
                           className={styles.compactButton}
-                          disabled={isBusy}
+                          disabled={isBusy || isResolved}
                           onClick={() => {
-                            void updateGateFields(entityId, { unlock_date: null });
+                            void updateGateUnlockDate(entityId, null);
                           }}
                         >
                           Clear date
@@ -3885,6 +4199,7 @@ export function EntityInspectionDrawer({
                       type="button"
                       className={styles.iconButton}
                       aria-label="Edit check-in date"
+                      disabled={isBusy || isResolved}
                       onClick={() => setIsCheckInEditorOpen((prev) => !prev)}
                     >
                       <Calendar size={15} aria-hidden="true" />
@@ -4139,7 +4454,7 @@ export function EntityInspectionDrawer({
                 </div>
               ))}
 
-            {isCheckInEditorOpen && checkInEntityType !== null && (
+            {isCheckInEditorOpen && checkInEntityType !== null && !isResolved && (
               <div className={styles.dateEditor}>
                 <button
                   type="button"
@@ -4192,22 +4507,17 @@ export function EntityInspectionDrawer({
           {/* Extension Slot */}
           {extraSectionsSlot?.(entityId)}
 
-          {/* Read-only Activity Timeline Preview (non-Contact entities; Contact has elevated timeline above Completed) */}
+          {/* Full Append-Only Activity Timeline (non-Contact entities; Contact has elevated timeline above Completed) */}
           {lookup.type !== "contact" && (
             <section ref={activitySectionRef} className={styles.section}>
               <h3 className={styles.sectionTitle}>Activity Timeline</h3>
-              {directTimelineEntries.length > 0 ? (
-                <ul className={styles.timelineList}>
-                  {directTimelineEntries.map((entry) => (
-                    <li key={entry.id} className={styles.timelineItem}>
-                      <p className={styles.timelineText}>{formatTimelineEntry(entry, graph)}</p>
-                      <p className={styles.timelineMeta}>{entry.created_at}</p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className={styles.mutedText}>No activity recorded yet.</p>
-              )}
+              <ActivityTimelineSection
+                entityId={entityId}
+                entityType={lookup.type}
+                entityTitle={currentTitle}
+                onDirtyChange={setIsTimelineDirty}
+                onDraftTextChange={setTimelineDraftText}
+              />
             </section>
           )}
         </div>

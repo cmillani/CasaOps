@@ -125,11 +125,11 @@ describe("Operational Queues UI end-to-end integration", () => {
     expect(screen.getByRole("button", { name: /capture first item/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /import json backup/i })).toBeInTheDocument();
 
-    // Verify fallback capture modal works from empty state
+    // Verify QuickCaptureDrawer works from empty state
     await user.click(screen.getByRole("button", { name: /capture first item/i }));
-    const captureDialog = screen.getByRole("dialog");
-    expect(within(captureDialog).getByRole("button", { name: /task/i })).toBeInTheDocument();
-    await user.click(within(captureDialog).getByRole("button", { name: /^cancel$/i }));
+    const captureDialog = screen.getByRole("dialog", { name: /quick capture/i });
+    expect(within(captureDialog).getByRole("tab", { name: /^task$/i })).toBeInTheDocument();
+    await user.click(within(captureDialog).getByRole("button", { name: /close quick capture/i }));
 
     // Load sample household
     await user.click(loadSampleBtn);
@@ -326,8 +326,8 @@ describe("Operational Queues UI end-to-end integration", () => {
     await user.click(screen.getByRole("tab", { name: /waiting/i }));
     expect(screen.getByText("Request Roof Leak Quote")).toBeInTheDocument();
 
-    // Click [Undo] -> restores pre-Hand-Off state (me, no follow_up_date)
-    await user.click(screen.getByRole("button", { name: /^undo\b/i }));
+    // Click [Undo Flip] -> restores pre-Hand-Off state (me, no follow_up_date)
+    await user.click(screen.getByRole("button", { name: /^undo flip$|^undo hand off$/i }));
 
     await waitFor(async () => {
       const loaded = await storage.load();
