@@ -138,7 +138,11 @@ function auditTokensSource(rawTokensCss: string): TokensAuditResult {
         continue;
       }
       const ratio = computeContrastRatio(bgHex, inkHex);
-      if (ratio !== null && ratio < WCAG_AA_NORMAL_TEXT_MIN) {
+      if (ratio === null) {
+        failingContrastPairs.push(
+          `${themeName}:${bgToken}/${inkToken} (unparseable non-hex color value: ${bgHex} / ${inkHex})`,
+        );
+      } else if (ratio < WCAG_AA_NORMAL_TEXT_MIN) {
         failingContrastPairs.push(
           `${themeName}:${bgToken}/${inkToken} (${ratio.toFixed(2)}:1 < ${WCAG_AA_NORMAL_TEXT_MIN}:1)`,
         );
@@ -175,7 +179,7 @@ function auditCssModule(rawCss: string, allowedVars: ReadonlySet<string>): CssAu
     if (/position\s*:\s*fixed\b/.test(body) && !/z-index\s*:/.test(body)) {
       fixedWithoutZIndex += 1;
     }
-    for (const zMatch of body.matchAll(/z-index\s*:\s*([^;]+);/g)) {
+    for (const zMatch of body.matchAll(/z-index\s*:\s*([^;}\n]+)/g)) {
       const value = (zMatch[1] ?? "").trim();
       if (/^\d+$/.test(value) && Number(value) > 2) {
         magicZIndexValues.push(value);
@@ -266,6 +270,17 @@ describe("src/ui design-system boundary (docs/design-system.md)", () => {
     const cssFiles = collectCssFiles(UI_DIR).filter((filePath) => filePath !== TOKENS_FILE);
     expect(cssFiles.length).toBeGreaterThan(0);
 
+    const existingRelPaths = new Set(
+      cssFiles.map((filePath) => relative(REPO_ROOT, filePath).replaceAll("\\", "/")),
+    );
+    const staleBudgetKeys = Object.keys(LEGACY_CSS_DEBT_BUDGET).filter(
+      (key) => !existingRelPaths.has(key),
+    );
+    expect(
+      staleBudgetKeys,
+      `Stale entries in LEGACY_CSS_DEBT_BUDGET that do not map to an existing CSS file: ${staleBudgetKeys.join(", ")}`,
+    ).toEqual([]);
+
     for (const filePath of cssFiles) {
       const relPath = relative(REPO_ROOT, filePath).replaceAll("\\", "/");
       const budget = LEGACY_CSS_DEBT_BUDGET[relPath] ?? ZERO_BUDGET;
@@ -299,22 +314,31 @@ describe("src/ui design-system boundary (docs/design-system.md)", () => {
         --color-bg: #ffffff;
         --color-ink: #cccccc;
         --color-only-light: #111111;
+        --color-custom-bg: rgb(255 255 255);
+        --color-custom-ink: #0f172a;
       }
       @media (prefers-color-scheme: dark) {
         :root {
           --color-bg: #0b1120;
           --color-ink: #0f172a;
+          --color-custom-bg: #0f172a;
+          --color-custom-ink: #f8fafc;
         }
       }
     `;
     const brokenTokensAudit = auditTokensSource(brokenTokens);
     expect(brokenTokensAudit.missingInDark).toEqual(["--color-only-light"]);
-    expect(brokenTokensAudit.failingContrastPairs.length).toBeGreaterThanOrEqual(2);
+    expect(brokenTokensAudit.failingContrastPairs.length).toBeGreaterThanOrEqual(3);
+    expect(
+      brokenTokensAudit.failingContrastPairs.some((entry) =>
+        entry.includes("unparseable non-hex color value"),
+      ),
+    ).toBe(true);
 
     const brokenCss = `
       .heading { color: var(--co-text, #0f172a); background: rgb(255 255 255); }
       .toast { position: fixed; bottom: 1rem; }
-      .modal { position: fixed; z-index: 99; }
+      .modal { position: fixed; z-index: 99 }
     `;
     const brokenCssAudit = auditCssModule(brokenCss, allowedCssVars);
     expect(brokenCssAudit.undefinedVars).toEqual(["--co-text"]);
