@@ -176,6 +176,8 @@ describe("FocusView", () => {
         focusSegment: "waiting",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
     });
 
@@ -196,6 +198,8 @@ describe("FocusView", () => {
         focusSegment: "blocked",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
     });
 

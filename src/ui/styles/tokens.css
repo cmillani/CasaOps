@@ -47,6 +47,19 @@
   --color-status-ready-ink: #0f766e;
   --color-status-ready-border: #99f6e4;
 
+  /* Graph canvas & edge semantic tokens (WCAG AA >= 4.5:1) */
+  --color-graph-canvas-bg: #f1f5f9;
+  --color-graph-grid-dot: #cbd5e1;
+  --color-graph-edge-depends: #334155;
+  --color-graph-edge-depends-resolved: #5a687c;
+  --color-graph-edge-fulfills: #0f766e;
+  --color-graph-edge-advances: #0369a1;
+  --color-graph-edge-parent: #6d28d9;
+  --color-graph-focus-ring: #0369a1;
+  --color-graph-bottleneck-ring: #a14a08;
+  --color-graph-boundary-bg: #f8fafc;
+  --color-graph-boundary-border: #5a687c;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -123,6 +136,19 @@
     --color-status-ready-bg: #042f2e;
     --color-status-ready-ink: #99f6e4;
     --color-status-ready-border: #115e59;
+
+    /* Graph canvas & edge semantic tokens (WCAG AA >= 4.5:1) */
+    --color-graph-canvas-bg: #0b1120;
+    --color-graph-grid-dot: #334155;
+    --color-graph-edge-depends: #cbd5e1;
+    --color-graph-edge-depends-resolved: #94a3b8;
+    --color-graph-edge-fulfills: #2dd4bf;
+    --color-graph-edge-advances: #38bdf8;
+    --color-graph-edge-parent: #c4b5fd;
+    --color-graph-focus-ring: #38bdf8;
+    --color-graph-bottleneck-ring: #fbbf24;
+    --color-graph-boundary-bg: #162032;
+    --color-graph-boundary-border: #94a3b8;
 
     --shadow-sm: 0 1px 2px rgb(2 6 23 / 0.35);
     --shadow-md: 0 8px 24px rgb(2 6 23 / 0.5);

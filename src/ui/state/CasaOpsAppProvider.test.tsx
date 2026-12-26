@@ -2282,4 +2282,165 @@ describe("CasaOpsAppProvider", () => {
       expect(result.current.route.inspectId).toBe("sp_other");
     });
   });
+
+  describe("Issue #12 S0: Graph routing contracts, isDrawerDirty, external sync & local deletion tracking", () => {
+    it("AC-1 & AC-7: exposes graph routing helpers, preserves dependencies.onViewInGraph, and tracks isDrawerDirty", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(createTask(g, { id: "task_a", title: "Task A" }, { now: FIXED_NOW })).graph;
+      g = unwrap(createTask(g, { id: "task_b", title: "Task B" }, { now: FIXED_NOW })).graph;
+      await seedStorage(storage, g);
+
+      const onViewInGraphSpy = vi.fn();
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          onViewInGraph: onViewInGraphSpy,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // AC-7: isDrawerDirty defaults to false and updates via setDrawerDirty
+      expect(result.current.isDrawerDirty).toBe(false);
+      act(() => {
+        result.current.setDrawerDirty(true);
+      });
+      expect(result.current.isDrawerDirty).toBe(true);
+      act(() => {
+        result.current.setDrawerDirty(false);
+      });
+      expect(result.current.isDrawerDirty).toBe(false);
+
+      // dependencies.onViewInGraph preserved unchanged during S0
+      result.current.onViewInGraph?.("task_a");
+      expect(onViewInGraphSpy).toHaveBeenCalledWith("task_a");
+
+      // AC-1: graph navigation & stack contracts wired through provider
+      act(() => {
+        result.current.navigateToGraph({ focusId: "task_a", mode: "canvas" });
+      });
+      expect(result.current.route.pillar).toBe("graph");
+      expect(result.current.route.graphFocusId).toBe("task_a");
+      expect(result.current.route.graphMode).toBe("canvas");
+      expect(result.current.graphFocusStack).toEqual(["task_a"]);
+
+      act(() => {
+        result.current.pushGraphFocus("task_b");
+      });
+      expect(result.current.route.graphFocusId).toBe("task_b");
+      expect(result.current.graphFocusStack).toEqual(["task_a", "task_b"]);
+
+      act(() => {
+        result.current.setGraphMode("lineage", { replace: true });
+      });
+      expect(result.current.route.graphMode).toBe("lineage");
+
+      let pruned: { readonly removedFocusId: string | null; readonly nextFocusId: string | null } =
+        {
+          removedFocusId: null,
+          nextFocusId: null,
+        };
+      act(() => {
+        pruned = result.current.pruneGraphFocusIds((id) => id === "task_a");
+      });
+      expect(pruned).toEqual({ removedFocusId: "task_b", nextFocusId: "task_a" });
+      expect(result.current.route.graphFocusId).toBe("task_a");
+      expect(result.current.graphFocusStack).toEqual(["task_a"]);
+
+      act(() => {
+        result.current.setGraphFocus(null, { replace: true, clearStack: true });
+      });
+      expect(result.current.route.graphFocusId).toBeNull();
+      expect(result.current.graphFocusStack).toEqual([]);
+    });
+
+    it("AC-10: increments lastExternalSyncSeq on external sync, commitImportJson, and confirmRestorePreImportBackup, and tracks/clears lastLocalDeletedIds", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(createSpace(g, { id: "sp_keep", title: "Kitchen" }, { now: FIXED_NOW })).graph;
+      g = unwrap(createSpace(g, { id: "sp_del", title: "Pantry" }, { now: FIXED_NOW })).graph;
+      g = unwrap(
+        createSpace(g, { id: "sp_sub", title: "Shelf", parent_id: "sp_del" }, { now: FIXED_NOW }),
+      ).graph;
+      await seedStorage(inner, g);
+
+      const { adapter, emit } = createSubscribableAdapterWrapper(inner);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      expect(result.current.lastExternalSyncSeq).toBe(0);
+      expect(result.current.lastLocalDeletedIds).toEqual([]);
+
+      // Local deleteEntityWithPolicy records deletedIds in lastLocalDeletedIds
+      const deleted = await act(async () =>
+        result.current.deleteEntityWithPolicy("sp_del", "cascade"),
+      );
+      expect(deleted.ok).toBe(true);
+      expect(result.current.lastLocalDeletedIds).toEqual(
+        expect.arrayContaining(["sp_del", "sp_sub"]),
+      );
+      expect(result.current.lastExternalSyncSeq).toBe(0);
+
+      // External multi-tab sync increments lastExternalSyncSeq and clears lastLocalDeletedIds
+      const remoteGraph = unwrap(
+        createSpace(
+          createEmptyGraph(),
+          { id: "sp_keep", title: "Kitchen Remote" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      const remoteRev = await seedStorage(inner, remoteGraph);
+      act(() => {
+        emit({
+          type: "SNAPSHOT_UPDATED",
+          source_tab_id: "other-tab",
+          revision: remoteRev,
+          cause: "save",
+        });
+      });
+      await waitFor(() => expect(result.current.lastExternalSyncSeq).toBe(1));
+      expect(result.current.lastLocalDeletedIds).toEqual([]);
+
+      // commitImportJson increments lastExternalSyncSeq and clears lastLocalDeletedIds
+      const importGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "task_imp", title: "Imported Task" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      const importJson = JSON.stringify(createSnapshotEnvelope(importGraph, FIXED_NOW));
+      const importRes = await act(async () =>
+        result.current.commitImportJson(importJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: false,
+        }),
+      );
+      expect(importRes).toEqual({ ok: true, preImportBackupSaved: true });
+      expect(result.current.lastExternalSyncSeq).toBe(2);
+      expect(result.current.lastLocalDeletedIds).toEqual([]);
+
+      // confirmRestorePreImportBackup increments lastExternalSyncSeq and clears lastLocalDeletedIds
+      const restored = await act(async () => result.current.confirmRestorePreImportBackup());
+      expect(restored).toBe(true);
+      expect(result.current.lastExternalSyncSeq).toBe(3);
+      expect(result.current.lastLocalDeletedIds).toEqual([]);
+    });
+  });
 });

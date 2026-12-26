@@ -69,6 +69,8 @@ function renderHub(overrides: Partial<CasaOpsAppContextValue> = {}) {
       focusSegment: "do-now",
       explorePerspective: "spaces",
       inspectId: null,
+      graphFocusId: null,
+      graphMode: null,
     },
     ...overrides,
   });
@@ -127,6 +129,8 @@ describe("ExploreHub (AC-1)", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
     });
 
@@ -153,6 +157,8 @@ describe("ExploreHub (AC-1)", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       openCreateModal,
       openCapture,
@@ -180,6 +186,8 @@ describe("ExploreHub (AC-1)", () => {
         focusSegment: "do-now",
         explorePerspective: "gates",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       openCapture,
     });
@@ -200,6 +208,8 @@ describe("ExploreHub (AC-1)", () => {
           focusSegment: "do-now",
           explorePerspective: perspective,
           inspectId: null,
+          graphFocusId: null,
+          graphMode: null,
         },
       });
 
@@ -249,6 +259,8 @@ describe("ExploreHub (AC-1)", () => {
           focusSegment: "do-now",
           explorePerspective: perspective,
           inspectId: null,
+          graphFocusId: null,
+          graphMode: null,
         },
         openCreateModal,
         openCapture,
