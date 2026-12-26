@@ -22,7 +22,6 @@
     "playwright.config.ts",
     "e2e/**/*.ts",
     "src/test/domainBoundary.test.ts",
-    "src/test/designSystemBoundary.test.ts",
-    "src/test/designSystemLegacyDebt.ts"
+    "src/test/designSystemBoundary.test.ts"
   ]
 }

@@ -20,7 +20,7 @@
 .stickyBar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -608,6 +608,11 @@
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
+}
+
+.statusPill > span {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -691,7 +696,7 @@
 .sheetBackdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;

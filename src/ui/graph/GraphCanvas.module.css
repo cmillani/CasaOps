@@ -5,9 +5,18 @@
   width: 100%;
   height: 100%;
   min-height: 420px;
-  background: var(--color-graph-canvas-bg, #f1f5f9);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-graph-canvas-bg);
+  color: var(--color-ink);
   overflow: hidden;
+}
+
+.root :global(.react-flow__attribution) {
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+}
+
+.root :global(.react-flow__attribution a) {
+  color: var(--color-accent);
 }
 
 .srOnly {
@@ -25,11 +34,11 @@
 /* Desktop Toolbar */
 .toolbarWrapper {
   position: relative;
-  z-index: 20;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
-  background: var(--color-surface, #ffffff);
-  border-bottom: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .toolbarRow {
@@ -61,10 +70,10 @@
   width: 100%;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.8125rem;
 }
 
@@ -73,16 +82,16 @@
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  z-index: 40;
+  z-index: var(--z-bottom-nav);
   max-height: 260px;
   overflow-y: auto;
   margin: 0;
   padding: 4px;
   list-style: none;
-  background: var(--color-surface-elevated, #ffffff);
-  border: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  box-shadow: var(--shadow-md, 0 8px 24px rgb(15 23 42 / 0.1));
+  box-shadow: var(--shadow-md);
 }
 
 .focusPickerOption {
@@ -95,7 +104,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--color-ink, #0f172a);
+  color: var(--color-ink);
   font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
@@ -103,12 +112,12 @@
 
 .focusPickerOption:hover,
 .focusPickerOption:focus-visible {
-  background: var(--color-surface-subtle, #f1f5f9);
+  background: var(--color-surface-subtle);
 }
 
 .focusPickerType {
   font-size: 0.7rem;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
   text-transform: capitalize;
   flex-shrink: 0;
 }
@@ -120,10 +129,10 @@
   gap: 5px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.8125rem;
   font-weight: 500;
   white-space: nowrap;
@@ -131,13 +140,13 @@
 }
 
 .toolbarBtn:hover {
-  background: var(--color-surface-subtle, #f1f5f9);
+  background: var(--color-surface-subtle);
 }
 
 .toolbarBtnActive {
-  border-color: var(--color-accent-strong, #0369a1);
-  background: var(--color-priority-p2-bg, #e0f2fe);
-  color: var(--color-priority-p2-ink, #075985);
+  border-color: var(--color-accent-strong);
+  background: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
 }
 
 .toolbarChip {
@@ -147,10 +156,10 @@
   gap: 4px;
   height: 28px;
   padding: 0 9px;
-  border: 1px solid var(--color-border, #cbd5e1);
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
   font-size: 0.75rem;
   font-weight: 500;
   white-space: nowrap;
@@ -160,7 +169,7 @@
 .toolbarCounter {
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
   white-space: nowrap;
 }
 
@@ -168,17 +177,17 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 40;
+  z-index: var(--z-bottom-nav);
   min-width: 240px;
   max-width: 320px;
   max-height: 320px;
   overflow-y: auto;
   padding: 10px;
-  background: var(--color-surface-elevated, #ffffff);
-  color: var(--color-ink, #0f172a);
-  border: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  box-shadow: var(--shadow-md, 0 8px 24px rgb(15 23 42 / 0.1));
+  box-shadow: var(--shadow-md);
 }
 
 .popoverRight {
@@ -194,7 +203,7 @@
   margin-bottom: 8px;
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 .checkboxList {
@@ -208,7 +217,7 @@
   align-items: center;
   gap: 8px;
   font-size: 0.8125rem;
-  color: var(--color-ink, #0f172a);
+  color: var(--color-ink);
   cursor: pointer;
 }
 
@@ -218,7 +227,7 @@
   margin: 0 0 8px;
   padding: 2px;
   border-radius: 999px;
-  background: var(--color-surface-subtle, #f1f5f9);
+  background: var(--color-surface-subtle);
   gap: 2px;
 }
 
@@ -229,14 +238,14 @@
   font-size: 0.75rem;
   font-weight: 500;
   background: transparent;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
   cursor: pointer;
 }
 
 .pillToggleBtnActive {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
-  box-shadow: var(--shadow-sm, 0 1px 2px rgb(15 23 42 / 0.06));
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-sm);
 }
 
 .bottleneckList {
@@ -252,16 +261,16 @@
   gap: 4px;
   width: 100%;
   padding: 7px 8px;
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
   text-align: left;
   cursor: pointer;
 }
 
 .bottleneckRow:hover {
-  background: var(--color-surface-subtle, #f1f5f9);
+  background: var(--color-surface-subtle);
 }
 
 .bottleneckRowTitle {
@@ -284,17 +293,17 @@
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
-  background: var(--color-status-calendar-bg, #eff6ff);
-  color: var(--color-ink, #0f172a);
-  border-top: 1px solid var(--color-status-calendar-border, #bfdbfe);
+  background: var(--color-status-calendar-bg);
+  color: var(--color-ink);
+  border-top: 1px solid var(--color-status-calendar-border);
   font-size: 0.8125rem;
 }
 
 .focusBarBadge {
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--color-accent-strong, #0369a1);
-  color: var(--color-accent-ink, #ffffff);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-ink);
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: capitalize;
@@ -305,7 +314,7 @@
 }
 
 .focusBarSummary {
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 .focusBarPinned {
@@ -314,8 +323,8 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--color-status-ready-bg, #f0fdfa);
-  color: var(--color-status-ready-ink, #0f766e);
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -326,8 +335,8 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--color-status-blocked-bg, #fefce8);
-  color: var(--color-status-blocked-ink, #854d0e);
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
   font-size: 0.75rem;
 }
 
@@ -341,7 +350,7 @@
 /* Mobile 1-Row Top Bar */
 .mobileTopBar {
   position: relative;
-  z-index: 25;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -350,8 +359,8 @@
   max-width: 100%;
   padding: 2px 6px;
   box-sizing: border-box;
-  background: var(--color-surface, #ffffff);
-  border-bottom: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
   overflow: hidden;
 }
 
@@ -363,16 +372,21 @@
   min-height: var(--touch-target-min, 44px);
   padding: 0 6px;
   box-sizing: border-box;
-  border: 1px solid var(--color-border, #cbd5e1);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.mobileTopBtn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mobileTopBtnIcon {
@@ -382,30 +396,30 @@
 
 .mobileSubBar {
   position: relative;
-  z-index: 22;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink, #0f172a);
-  border-bottom: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  border-bottom: 1px solid var(--color-border);
   font-size: 0.75rem;
 }
 
 .mobileDensityBanner {
   position: relative;
-  z-index: 22;
+  z-index: var(--z-sticky);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   padding: 6px 10px;
-  background: var(--color-status-blocked-bg, #fefce8);
-  color: var(--color-status-blocked-ink, #854d0e);
-  border-bottom: 1px solid var(--color-status-blocked-border, #fde047);
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  border-bottom: 1px solid var(--color-status-blocked-border);
   font-size: 0.75rem;
 }
 
@@ -422,9 +436,9 @@
   left: 32px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #cbd5e1);
-  color: var(--color-ink-muted, #475569);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
+  color: var(--color-ink-muted);
   font-size: 0.72rem;
   font-weight: 600;
   pointer-events: none;
@@ -441,11 +455,11 @@
   min-height: 100px;
   padding: 8px 10px;
   box-sizing: border-box;
-  border-radius: var(--radius-md, 10px);
-  border: 2px solid var(--color-border, #cbd5e1);
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
-  box-shadow: var(--shadow-sm, 0 1px 2px rgb(15 23 42 / 0.06));
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-sm);
   transition:
     opacity 140ms ease,
     box-shadow 140ms ease;
@@ -462,69 +476,68 @@
 }
 
 .nodeCardBoundary {
-  background: var(--color-graph-boundary-bg, #f8fafc);
+  background: var(--color-graph-boundary-bg);
   border-style: dotted;
-  border-color: var(--color-graph-boundary-border, #5a687c);
+  border-color: var(--color-graph-boundary-border);
 }
 
 .nodeCardFocused {
-  border-color: var(--color-graph-focus-ring, #0369a1);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-graph-focus-ring, #0369a1) 25%, transparent);
+  border-color: var(--color-graph-focus-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-graph-focus-ring) 25%, transparent);
 }
 
 .nodeCardBottleneck {
-  border-color: var(--color-graph-bottleneck-ring, #a14a08);
-  box-shadow: 0 0 0 3px
-    color-mix(in srgb, var(--color-graph-bottleneck-ring, #a14a08) 25%, transparent);
+  border-color: var(--color-graph-bottleneck-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-graph-bottleneck-ring) 25%, transparent);
 }
 
 .nodeCardSelected {
-  outline: 2px solid var(--color-accent-strong, #0369a1);
+  outline: 2px solid var(--color-accent-strong);
   outline-offset: 2px;
 }
 
 /* Visual states */
 .stateResolved {
-  background: var(--color-surface-subtle, #f1f5f9);
-  border-color: var(--color-border, #cbd5e1);
-  color: var(--color-ink-muted, #475569);
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border);
+  color: var(--color-ink-muted);
 }
 
 .stateDeferredConflict {
   border-style: dashed;
-  border-color: var(--color-status-overdue-ink, #b91c1c);
-  background: var(--color-status-overdue-bg, #fef2f2);
+  border-color: var(--color-status-overdue-ink);
+  background: var(--color-status-overdue-bg);
 }
 
 .stateDeferred {
   border-style: dashed;
-  border-color: var(--color-border, #cbd5e1);
-  background: var(--color-surface-subtle, #f1f5f9);
+  border-color: var(--color-border);
+  background: var(--color-surface-subtle);
 }
 
 .stateReady {
-  border-color: var(--color-status-ready-ink, #0f766e);
-  background: var(--color-status-ready-bg, #f0fdfa);
+  border-color: var(--color-status-ready-ink);
+  background: var(--color-status-ready-bg);
 }
 
 .stateUpcomingDate {
-  border-color: var(--color-status-calendar-ink, #1d4ed8);
-  background: var(--color-status-calendar-bg, #eff6ff);
+  border-color: var(--color-status-calendar-ink);
+  background: var(--color-status-calendar-bg);
 }
 
 .stateBlocked {
-  border-color: var(--color-status-blocked-ink, #854d0e);
-  background: var(--color-surface, #ffffff);
+  border-color: var(--color-status-blocked-ink);
+  background: var(--color-surface);
 }
 
 .stateWaitingExternal {
-  border-color: var(--color-status-nudge-ink, #92400e);
-  background: var(--color-surface, #ffffff);
+  border-color: var(--color-status-nudge-ink);
+  background: var(--color-surface);
 }
 
 .stateActionable {
-  border-color: var(--color-accent-strong, #0369a1);
-  background: var(--color-surface, #ffffff);
+  border-color: var(--color-accent-strong);
+  background: var(--color-surface);
 }
 
 .nodeRowHeader {
@@ -533,6 +546,7 @@
   justify-content: space-between;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .nodeHeaderLeft {
@@ -540,75 +554,98 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.nodeChipIcon {
+  flex-shrink: 0;
+}
+
+.nodeChipText,
+.nodeStatusLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nodeTypeChip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink-muted, #475569);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
   font-size: 0.68rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .nodePriorityChip {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--color-priority-p3-bg, #f1f5f9);
-  color: var(--color-priority-p3-ink, #475569);
+  background: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
   font-size: 0.68rem;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .nodePriorityHigh {
-  background: var(--color-priority-p1-bg, #ffedd5);
-  color: var(--color-priority-p1-ink, #9a3412);
+  background: var(--color-priority-p1-bg);
+  color: var(--color-priority-p1-ink);
 }
 
 .nodeStatusPill {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  max-width: 120px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 112px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 0.68rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
 }
 
 .statusPillUrgent {
-  background: var(--color-status-overdue-bg, #fef2f2);
-  color: var(--color-status-overdue-ink, #b91c1c);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
 }
 
 .statusPillReady {
-  background: var(--color-status-ready-bg, #f0fdfa);
-  color: var(--color-status-ready-ink, #0f766e);
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
 }
 
 .statusPillCalendar {
-  background: var(--color-status-calendar-bg, #eff6ff);
-  color: var(--color-status-calendar-ink, #1d4ed8);
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
 }
 
 .statusPillBlocked {
-  background: var(--color-status-blocked-bg, #fefce8);
-  color: var(--color-status-blocked-ink, #854d0e);
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
 }
 
 .statusPillActionable {
-  background: var(--color-priority-p2-bg, #e0f2fe);
-  color: var(--color-priority-p2-ink, #075985);
+  background: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
 }
 
 .nodeTitle {
@@ -633,8 +670,8 @@
 .impactBadgeUnlocks {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--color-accent-strong, #0369a1);
-  color: var(--color-accent-ink, #ffffff);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-ink);
   font-size: 0.68rem;
   font-weight: 700;
   white-space: nowrap;
@@ -643,8 +680,8 @@
 .impactBadgeHelps {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink-muted, #475569);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
   font-size: 0.68rem;
   font-weight: 600;
   white-space: nowrap;
@@ -653,8 +690,8 @@
 .metaChip {
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--color-surface-subtle, #f1f5f9);
-  color: var(--color-ink-muted, #475569);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
   font-size: 0.66rem;
   font-weight: 500;
   max-width: 100%;
@@ -664,18 +701,18 @@
 }
 
 .metaChipBlockedVia {
-  background: var(--color-status-blocked-bg, #fefce8);
-  color: var(--color-status-blocked-ink, #854d0e);
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
 }
 
 .metaChipOverdue {
-  background: var(--color-status-overdue-bg, #fef2f2);
-  color: var(--color-status-overdue-ink, #b91c1c);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
   font-weight: 600;
 }
 
 .metaChipBoundary {
-  border: 1px dotted var(--color-graph-boundary-border, #5a687c);
+  border: 1px dotted var(--color-graph-boundary-border);
 }
 
 .handleHidden {
@@ -691,16 +728,16 @@
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 30;
+  z-index: var(--z-header);
   max-width: min(92%, 440px);
   padding: 6px 12px;
   border-radius: 8px;
-  background: var(--color-ink, #0f172a);
-  color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #cbd5e1);
+  background: var(--color-ink);
+  color: var(--color-surface);
+  border: 1px solid var(--color-border);
   font-size: 0.78rem;
   line-height: 1.35;
-  box-shadow: var(--shadow-md, 0 8px 24px rgb(15 23 42 / 0.1));
+  box-shadow: var(--shadow-md);
   pointer-events: none;
 }
 
@@ -709,7 +746,7 @@
   position: absolute;
   left: 12px;
   bottom: 12px;
-  z-index: 20;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -719,13 +756,13 @@
 .legendToggle {
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--color-border, #cbd5e1);
+  border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.78rem;
   font-weight: 600;
-  box-shadow: var(--shadow-sm, 0 1px 2px rgb(15 23 42 / 0.06));
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
 
@@ -733,11 +770,11 @@
   width: 290px;
   max-width: calc(100vw - 24px);
   padding: 10px 12px;
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-md, 10px);
-  background: var(--color-surface-elevated, #ffffff);
-  color: var(--color-ink, #0f172a);
-  box-shadow: var(--shadow-md, 0 8px 24px rgb(15 23 42 / 0.1));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-md);
   font-size: 0.75rem;
 }
 
@@ -747,7 +784,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 .legendList {
@@ -774,7 +811,7 @@
 }
 
 .legendDesc {
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 /* Bottom-Right Zoom & MiniMap Controls */
@@ -782,7 +819,7 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
-  z-index: 20;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -808,13 +845,13 @@
   min-width: 34px;
   height: 34px;
   padding: 0 8px;
-  border: 1px solid var(--color-border, #cbd5e1);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.8125rem;
   font-weight: 600;
-  box-shadow: var(--shadow-sm, 0 1px 2px rgb(15 23 42 / 0.06));
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
 
@@ -828,7 +865,7 @@
 .emptyState {
   position: absolute;
   inset: 0;
-  z-index: 15;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -836,8 +873,8 @@
   gap: 10px;
   padding: 24px;
   text-align: center;
-  background: var(--color-graph-canvas-bg, #f1f5f9);
-  color: var(--color-ink, #0f172a);
+  background: var(--color-graph-canvas-bg);
+  color: var(--color-ink);
 }
 
 .emptyStateTitle {
@@ -849,7 +886,7 @@
 .emptyStateBody {
   margin: 0;
   font-size: 0.85rem;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 /* Mobile Bottom Node Preview Bar */
@@ -858,16 +895,16 @@
   left: 8px;
   right: 8px;
   bottom: 8px;
-  z-index: 25;
+  z-index: var(--z-sticky);
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--color-border, #cbd5e1);
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: var(--color-surface-elevated, #ffffff);
-  color: var(--color-ink, #0f172a);
-  box-shadow: var(--shadow-lg, 0 16px 40px rgb(15 23 42 / 0.16));
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-lg);
 }
 
 .mobilePreviewBarAboveRefinement {
@@ -908,8 +945,8 @@
 .mobileSheetBackdrop {
   position: absolute;
   inset: 0;
-  z-index: 35;
-  background: var(--color-backdrop, rgb(15 23 42 / 0.45));
+  z-index: var(--z-header);
+  background: var(--color-backdrop);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -930,11 +967,11 @@
   max-height: 75%;
   overflow-y: auto;
   padding: 12px 14px 18px;
-  background: var(--color-surface-elevated, #ffffff);
-  color: var(--color-ink, #0f172a);
-  border-top-left-radius: var(--radius-lg, 14px);
-  border-top-right-radius: var(--radius-lg, 14px);
-  box-shadow: var(--shadow-lg, 0 16px 40px rgb(15 23 42 / 0.16));
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 
 .mobileSheetHeader {
@@ -958,7 +995,7 @@
   margin: 0 0 6px;
   font-size: 0.75rem;
   font-weight: 700;
-  color: var(--color-ink-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

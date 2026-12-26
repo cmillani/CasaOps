@@ -28,14 +28,14 @@
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
-  color: var(--co-text, #0f172a);
+  color: var(--color-ink);
 }
 
 .countBadge {
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--co-text-muted, #475569);
-  background: #f1f5f9;
+  color: var(--color-ink-muted);
+  background: var(--color-surface-subtle);
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
 }
@@ -47,9 +47,9 @@
 }
 
 .upcomingSection {
-  border: 1px solid #bae6fd;
+  border: 1px solid var(--color-status-calendar-border);
   border-radius: 0.75rem;
-  background: #f0f9ff;
+  background: var(--color-status-calendar-bg);
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -57,9 +57,9 @@
 }
 
 .passiveSection {
-  border: 1px solid var(--co-border, #e2e8f0);
+  border: 1px solid var(--color-border);
   border-radius: 0.75rem;
-  background: var(--co-surface-subtle, #f8fafc);
+  background: var(--color-surface-subtle);
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -76,7 +76,7 @@
   padding: 0.2rem 0;
   font-size: 0.9rem;
   font-weight: 700;
-  color: var(--co-text, #0f172a);
+  color: var(--color-ink);
   cursor: pointer;
   text-align: left;
 }
@@ -86,8 +86,8 @@
   align-items: center;
   padding: 0.125rem 0.45rem;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
   font-size: 0.74rem;
   font-weight: 600;
 }
@@ -97,8 +97,8 @@
   align-items: center;
   padding: 0.125rem 0.45rem;
   border-radius: 999px;
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
   font-size: 0.74rem;
   font-weight: 600;
 }
@@ -106,7 +106,7 @@
 .sectionSubtitle {
   margin: 0;
   font-size: 0.82rem;
-  color: var(--co-text-muted, #475569);
+  color: var(--color-ink-muted);
 }
 
 .contactChip,
@@ -119,14 +119,14 @@
 }
 
 .contactChip {
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
 }
 
 .contactButton {
-  border: 1px solid var(--co-border-strong, #cbd5e1);
-  background: var(--co-surface, #ffffff);
-  color: #1d4ed8;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-accent-strong);
   font-weight: 500;
   cursor: pointer;
 }
@@ -136,8 +136,8 @@
   align-items: center;
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
-  background: #e0f2fe;
-  color: #075985;
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -147,17 +147,17 @@
   align-items: center;
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
   font-size: 0.75rem;
   font-weight: 500;
 }
 
 .impactButton {
-  border: 1px solid #bae6fd;
+  border: 1px solid var(--color-status-calendar-border);
   border-radius: 999px;
-  background: #ffffff;
-  color: #0369a1;
+  background: var(--color-surface);
+  color: var(--color-accent-strong);
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.15rem 0.5rem;
@@ -165,10 +165,10 @@
 }
 
 .actionPrimary {
-  border: 1px solid #2563eb;
+  border: 1px solid var(--color-accent);
   border-radius: 0.5rem;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
   font-size: 0.82rem;
   font-weight: 600;
   padding: 0.4rem 0.75rem;
@@ -176,10 +176,10 @@
 }
 
 .actionSecondary {
-  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border: 1px solid var(--color-border-strong);
   border-radius: 0.5rem;
-  background: var(--co-surface, #ffffff);
-  color: var(--co-text, #0f172a);
+  background: var(--color-surface);
+  color: var(--color-ink);
   font-size: 0.82rem;
   font-weight: 500;
   padding: 0.4rem 0.75rem;
@@ -189,9 +189,9 @@
 .checkInPopover {
   margin-top: 0.5rem;
   padding: 0.75rem;
-  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border: 1px solid var(--color-border-strong);
   border-radius: 0.625rem;
-  background: var(--co-surface, #ffffff);
+  background: var(--color-surface);
   display: flex;
   flex-direction: column;
   gap: 0.625rem;
@@ -229,12 +229,14 @@
 .dateInput {
   min-height: 36px;
   padding: 0.25rem 0.5rem;
-  border: 1px solid var(--co-border-strong, #cbd5e1);
+  border: 1px solid var(--color-border-strong);
   border-radius: 0.5rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
 }
 
 .emptyCard {
-  border: 1px dashed var(--co-border-strong, #cbd5e1);
+  border: 1px dashed var(--color-border-strong);
   border-radius: 0.75rem;
   padding: 1.25rem;
   text-align: center;
@@ -242,5 +244,5 @@
   flex-direction: column;
   align-items: center;
   gap: 0.625rem;
-  color: var(--co-text-muted, #475569);
+  color: var(--color-ink-muted);
 }

@@ -1,7 +1,7 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -12,6 +12,7 @@
 
 .backdropButton {
   position: fixed;
+  z-index: 0;
   inset: 0;
   border: none;
   background: transparent;

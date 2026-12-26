@@ -161,7 +161,7 @@
 .headerDesktop {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--z-header);
   height: var(--header-height-desktop);
   display: flex;
   align-items: center;
@@ -175,7 +175,7 @@
 .headerMobile {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--z-header);
   height: var(--header-height-mobile);
   display: flex;
   align-items: center;
@@ -359,7 +359,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: var(--z-bottom-nav);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
@@ -391,7 +391,7 @@
   position: fixed;
   right: var(--space-4);
   bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
-  z-index: 45;
+  z-index: var(--z-fab);
   width: 56px;
   height: 56px;
   display: inline-flex;

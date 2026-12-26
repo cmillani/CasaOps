@@ -9,8 +9,9 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { CasaOpsPayloadSummary } from "../../storage";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./DataBackupMenu.module.css";
 
@@ -59,34 +60,12 @@ export function DataBackupMenu(): React.JSX.Element {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        containerRef.current !== null &&
-        event.target instanceof Node &&
-        !containerRef.current.contains(event.target)
-      ) {
-        setOpen(false);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open]);
+  useDismissiblePopover({
+    isOpen: open,
+    containerRef,
+    onDismiss: () => setOpen(false),
+    returnFocusOnEscapeRef: triggerRef,
+  });
 
   const isUnsaved = unsavedState !== null;
   const isVolatile = persistenceMode === "volatile";

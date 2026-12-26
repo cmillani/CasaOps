@@ -3,7 +3,7 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-modal);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -12,6 +12,7 @@
 
 .backdropScrim {
   position: fixed;
+  z-index: 0;
   inset: 0;
   border: 0;
   padding: 0;
@@ -639,7 +640,7 @@
 .layer5Backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-picker);
   display: flex;
   align-items: flex-end;
   justify-content: center;

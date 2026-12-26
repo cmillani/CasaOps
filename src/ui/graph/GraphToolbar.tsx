@@ -1,6 +1,7 @@
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { CasaOpsGraph, DerivedGraphState, EntityId, EntityType } from "../../domain";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import styles from "./GraphCanvas.module.css";
 import type {
   BottleneckItem,
@@ -179,40 +180,17 @@ export function GraphToolbar({
   const [bottleneckTab, setBottleneckTab] = useState<"all" | "mine">("all");
   const [focusQuery, setFocusQuery] = useState("");
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const activePopoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Capture-phase Escape closes active toolbar popover or focus picker before canvas handles Escape
-  useEffect(() => {
-    const handleCaptureKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      if (openPopover !== null || isPickerOpen) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setOpenPopover(null);
-        setIsPickerOpen(false);
-      }
-    };
-
-    window.addEventListener("keydown", handleCaptureKeyDown, true);
-    return () => window.removeEventListener("keydown", handleCaptureKeyDown, true);
-  }, [openPopover, isPickerOpen]);
-
-  // Close open popover on outside pointerdown
-  useEffect(() => {
-    if (openPopover === null && !isPickerOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent): void => {
-      if (wrapperRef.current !== null && !wrapperRef.current.contains(event.target as Node)) {
-        setOpenPopover(null);
-        setIsPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [openPopover, isPickerOpen]);
+  useDismissiblePopover({
+    isOpen: openPopover !== null || isPickerOpen,
+    containerRef: activePopoverRef,
+    onDismiss: () => {
+      setOpenPopover(null);
+      setIsPickerOpen(false);
+    },
+    captureEscape: true,
+  });
 
   const spaceOptions = useMemo(() => buildIndentedSpaceOptions(graph), [graph]);
 
@@ -312,10 +290,10 @@ export function GraphToolbar({
   };
 
   return (
-    <div ref={wrapperRef} className={styles.toolbarWrapper}>
+    <div className={styles.toolbarWrapper}>
       <div className={styles.toolbarRow} role="toolbar" aria-label="Graph controls">
         {/* 1. Quick Focus Picker */}
-        <div className={styles.focusPickerWrap}>
+        <div ref={isPickerOpen ? activePopoverRef : undefined} className={styles.focusPickerWrap}>
           <input
             type="text"
             role="combobox"
@@ -362,7 +340,10 @@ export function GraphToolbar({
         </div>
 
         {/* 2. Scope Filter Popovers */}
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "space" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={`${styles.toolbarBtn} ${filters.spaceIds.length > 0 ? styles.toolbarBtnActive : ""}`}
@@ -399,7 +380,10 @@ export function GraphToolbar({
           )}
         </div>
 
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "bundle" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={`${styles.toolbarBtn} ${filters.bundleIds.length > 0 ? styles.toolbarBtnActive : ""}`}
@@ -432,7 +416,10 @@ export function GraphToolbar({
           )}
         </div>
 
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "gate" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={`${styles.toolbarBtn} ${filters.gateIds.length > 0 ? styles.toolbarBtnActive : ""}`}
@@ -465,7 +452,10 @@ export function GraphToolbar({
           )}
         </div>
 
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "contact" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={`${styles.toolbarBtn} ${filters.contactIds.length > 0 ? styles.toolbarBtnActive : ""}`}
@@ -505,7 +495,10 @@ export function GraphToolbar({
         )}
 
         {/* 3. Leverage Controls (side-by-side) */}
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "bottlenecks" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={`${styles.toolbarBtn} ${filters.highlightBottlenecks ? styles.toolbarBtnActive : ""}`}
@@ -611,7 +604,10 @@ export function GraphToolbar({
           </button>
         )}
 
-        <div className={styles.toolbarGroup}>
+        <div
+          ref={openPopover === "display" ? activePopoverRef : undefined}
+          className={styles.toolbarGroup}
+        >
           <button
             type="button"
             className={styles.toolbarBtn}
