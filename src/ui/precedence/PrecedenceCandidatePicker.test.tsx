@@ -132,6 +132,10 @@ describe("CycleErrorBanner", () => {
     expect(
       within(alert).getByText("blocks Shower Enclosure, which holds back"),
     ).toBeInTheDocument();
+    const stepItem = within(alert).getByRole("listitem");
+    expect(stepItem.textContent).toBe(
+      "This new quote task → blocks Shower Enclosure, which holds back → This new quote task",
+    );
     expect(
       within(alert).getByText(
         "Tip: Keep research or quoting as a prerequisite for the deliverable (Prerequisite for / listed under the deliverable's Blocked By), not as a delivery step (Delivers).",
@@ -445,6 +449,70 @@ describe("PrecedenceCandidatePicker", () => {
       await user.click(scrim);
     }
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("traps Tab/Shift+Tab and blocks underlying window Escape listener even when focus is on document.body", () => {
+    const graph = buildPickerTestGraph();
+    const onClose = vi.fn();
+    const underlyingWindowKeyDown = vi.fn();
+    window.addEventListener("keydown", underlyingWindowKeyDown);
+
+    try {
+      const options: readonly PrecedenceCandidateOption[] = [
+        {
+          id: "g_permit",
+          entityType: "gate",
+          title: "City Permit",
+          statusLabel: "Gate · Locked",
+          check: checkCandidateEdge(graph, {
+            type: "depends_on",
+            from_id: "t_prep",
+            to_id: "g_permit",
+          }),
+          isSelected: false,
+        },
+      ];
+
+      render(
+        <PrecedenceCandidatePicker
+          title="Blocked By"
+          graph={graph}
+          options={options}
+          onToggleOption={vi.fn()}
+          onClose={onClose}
+        />,
+      );
+
+      const dialog = screen.getByRole("dialog", { name: "Blocked By" });
+      expect(dialog).toHaveAttribute("tabindex", "-1");
+
+      const closeBtn = screen.getByRole("button", { name: "Close picker" });
+      const optionBtn = screen.getByRole("button", { name: /city permit/i });
+
+      // Simulate focus falling onto document.body (e.g., clicking non-focusable text)
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+
+      // Tab moves focus into first focusable element inside picker
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Shift+Tab from document.body moves focus to last focusable element inside picker
+      closeBtn.blur();
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(optionBtn);
+
+      // Escape from document.body closes picker WITHOUT reaching underlying window keydown listener
+      optionBtn.blur();
+      expect(document.activeElement).toBe(document.body);
+      underlyingWindowKeyDown.mockClear();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(underlyingWindowKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", underlyingWindowKeyDown);
+    }
   });
 
   it("restores focus to the triggering element on unmount", () => {

@@ -35,14 +35,14 @@ export function CycleErrorBanner({
               key={`${index}-${step.fromLabel}-${step.connectorPhrase}-${step.toLabel}`}
               className={styles.cycleStepItem}
             >
-              <strong className={styles.cycleStepEntity}>{step.fromLabel}</strong>
+              <strong className={styles.cycleStepEntity}>{step.fromLabel}</strong>{" "}
               <span className={styles.cycleStepArrow} aria-hidden="true">
                 →
-              </span>
-              <em className={styles.cycleStepRelation}>{step.connectorPhrase}</em>
+              </span>{" "}
+              <em className={styles.cycleStepRelation}>{step.connectorPhrase}</em>{" "}
               <span className={styles.cycleStepArrow} aria-hidden="true">
                 →
-              </span>
+              </span>{" "}
               <strong className={styles.cycleStepEntity}>{step.toLabel}</strong>
             </li>
           ))}

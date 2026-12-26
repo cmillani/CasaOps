@@ -123,32 +123,56 @@ export function PrecedenceCandidatePicker({
     return { activeOptions: active, resolvedOptions: resolved };
   }, [preparedOptions, trimmedQuery]);
 
-  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      event.preventDefault();
-      onClose();
-      return;
-    }
-
-    if (event.key === "Tab" && dialogRef.current !== null) {
-      const focusable = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      );
-      if (focusable.length === 0) {
+  // Layer-scoped capture-phase Escape + Tab focus trap (including when focus falls on document.body)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        onClose();
         return;
       }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
+
+      if (event.key === "Tab" && dialogRef.current !== null) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusable.length === 0) {
+          event.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const activeInsideDialog =
+          document.activeElement !== null && dialogRef.current.contains(document.activeElement);
+
+        if (!activeInsideDialog) {
+          event.preventDefault();
+          if (event.shiftKey) {
+            last?.focus();
+          } else {
+            first?.focus();
+          }
+          return;
+        }
+
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
-    }
-  };
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [onClose]);
 
   const handleOptionActivate = (entry: PreparedOption) => {
     if (entry.dimReason !== null) {
@@ -241,8 +265,8 @@ export function PrecedenceCandidatePicker({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         className={styles.sheet}
-        onKeyDown={handleDialogKeyDown}
       >
         <div className={styles.header}>
           <h3 id={titleId} className={styles.title}>
