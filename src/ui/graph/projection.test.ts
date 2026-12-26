@@ -861,11 +861,216 @@ describe("projectGraphCanvas (AC-2, AC-3, AC-5, AC-10)", () => {
       visibleDownstreamCount: 2,
       hiddenDownstreamCount: 1,
     });
-    expect(result.nodesById.get("tk-kitchen-down")?.scopeRole).toBe("boundary");
+    expect(result.nodesById.get("tk-kitchen-down")).toMatchObject({
+      scopeRole: "boundary",
+      hiddenUpstreamOutsideFilterCount: 0,
+    });
     expect(result.nodesById.has("tk-kitchen-upstream")).toBe(false);
     expect(result.nodesById.has("tk-far-upstream")).toBe(false);
     expect(result.counts.hiddenOutOfScopeCount).toBe(2);
     expect(result.counts.activeScopeFilterCount).toBe(1);
+  });
+
+  it("does not traverse through visible nodes in hiddenUpstreamOutsideFilterCount, while counting a downstream boundary's own hidden direct blocker", () => {
+    const graph = makeGraph({
+      spaces: {
+        "sp-bath": makeSpace("sp-bath", "Bath 1"),
+        "sp-kitchen": makeSpace("sp-kitchen", "Kitchen"),
+      },
+      deliverables: {
+        "dl-bath": makeDeliverable("dl-bath", "Bath Vanity"),
+        "dl-kitchen": makeDeliverable("dl-kitchen", "Kitchen Plumbing"),
+      },
+      tasks: {
+        "tk-kitchen-upstream": makeTask("tk-kitchen-upstream", "Order Manifold"),
+        "tk-kitchen-down-clean": makeTask("tk-kitchen-down-clean", "Install Sink"),
+        "tk-kitchen-down-blocked": makeTask("tk-kitchen-down-blocked", "Install Faucet"),
+        "tk-hidden-faucet-supply": makeTask("tk-hidden-faucet-supply", "Order Faucet Supply"),
+      },
+      edges: {
+        depends_on: [
+          { from_id: "dl-bath", to_id: "dl-kitchen" },
+          { from_id: "dl-kitchen", to_id: "tk-kitchen-upstream" },
+          { from_id: "tk-kitchen-down-clean", to_id: "dl-bath" },
+          { from_id: "tk-kitchen-down-blocked", to_id: "dl-bath" },
+          { from_id: "tk-kitchen-down-blocked", to_id: "tk-hidden-faucet-supply" },
+        ],
+        fulfills: [],
+        advances: [],
+        in_space: [
+          { entity_id: "dl-bath", space_id: "sp-bath" },
+          { entity_id: "dl-kitchen", space_id: "sp-kitchen" },
+          { entity_id: "tk-kitchen-upstream", space_id: "sp-kitchen" },
+          { entity_id: "tk-kitchen-down-clean", space_id: "sp-kitchen" },
+          { entity_id: "tk-kitchen-down-blocked", space_id: "sp-kitchen" },
+          { entity_id: "tk-hidden-faucet-supply", space_id: "sp-kitchen" },
+        ],
+        in_bundle: [],
+        has_contact: [],
+      },
+    });
+
+    const derived = makeDerived(graph, {
+      deliverables: {
+        "dl-bath": {
+          is_blocked: true,
+          blocking_reasons: [{ kind: "depends_on", source_id: "dl-kitchen" }],
+          root_blockers: [
+            {
+              node_id: "tk-kitchen-upstream",
+              entity_type: "task",
+              kind: "actionable_task",
+              unlock_date: null,
+            },
+          ],
+        },
+        "dl-kitchen": {
+          is_blocked: true,
+          blocking_reasons: [{ kind: "depends_on", source_id: "tk-kitchen-upstream" }],
+          root_blockers: [
+            {
+              node_id: "tk-kitchen-upstream",
+              entity_type: "task",
+              kind: "actionable_task",
+              unlock_date: null,
+            },
+          ],
+        },
+      },
+      tasks: {
+        "tk-kitchen-down-clean": {
+          is_blocked: true,
+          blocking_reasons: [{ kind: "depends_on", source_id: "dl-bath" }],
+          root_blockers: [
+            {
+              node_id: "tk-kitchen-upstream",
+              entity_type: "task",
+              kind: "actionable_task",
+              unlock_date: null,
+            },
+          ],
+        },
+        "tk-kitchen-down-blocked": {
+          is_blocked: true,
+          blocking_reasons: [
+            { kind: "depends_on", source_id: "dl-bath" },
+            { kind: "depends_on", source_id: "tk-hidden-faucet-supply" },
+          ],
+          root_blockers: [
+            {
+              node_id: "tk-kitchen-upstream",
+              entity_type: "task",
+              kind: "actionable_task",
+              unlock_date: null,
+            },
+            {
+              node_id: "tk-hidden-faucet-supply",
+              entity_type: "task",
+              kind: "actionable_task",
+              unlock_date: null,
+            },
+          ],
+        },
+      },
+    });
+
+    const result = projectGraphCanvas(
+      graph,
+      derived,
+      { ...DEFAULT_GRAPH_FILTER_STATE, spaceIds: ["sp-bath"] },
+      TODAY,
+    );
+
+    // Only direct blocker is visible dl-bath => must NOT traverse through dl-bath/dl-kitchen to tk-kitchen-upstream
+    expect(result.nodesById.get("tk-kitchen-down-clean")).toMatchObject({
+      scopeRole: "boundary",
+      hiddenUpstreamOutsideFilterCount: 0,
+    });
+    // Has its own hidden direct blocker tk-hidden-faucet-supply (must NOT double-count tk-kitchen-upstream via visible dl-bath)
+    expect(result.nodesById.get("tk-kitchen-down-blocked")).toMatchObject({
+      scopeRole: "boundary",
+      hiddenUpstreamOutsideFilterCount: 1,
+    });
+  });
+
+  it("keeps a completed 1-hop boundary node as scopeRole boundary when pinned without pulling in its 2-hop neighbors", () => {
+    const graph = makeGraph({
+      spaces: {
+        "sp-bath": makeSpace("sp-bath", "Bath 1"),
+        "sp-kitchen": makeSpace("sp-kitchen", "Kitchen"),
+      },
+      deliverables: {
+        "dl-bath": makeDeliverable("dl-bath", "Bath Vanity"),
+        "dl-kitchen-done": makeDeliverable("dl-kitchen-done", "Kitchen Plumbing", {
+          status: "done",
+        }),
+      },
+      tasks: {
+        "tk-two-hop": makeTask("tk-two-hop", "Order Manifold"),
+      },
+      edges: {
+        depends_on: [
+          { from_id: "dl-bath", to_id: "dl-kitchen-done" },
+          { from_id: "dl-kitchen-done", to_id: "tk-two-hop" },
+        ],
+        fulfills: [],
+        advances: [],
+        in_space: [
+          { entity_id: "dl-bath", space_id: "sp-bath" },
+          { entity_id: "dl-kitchen-done", space_id: "sp-kitchen" },
+          { entity_id: "tk-two-hop", space_id: "sp-kitchen" },
+        ],
+        in_bundle: [],
+        has_contact: [],
+      },
+    });
+    const derived = makeDerived(graph);
+
+    const result = projectGraphCanvas(
+      graph,
+      derived,
+      { ...DEFAULT_GRAPH_FILTER_STATE, spaceIds: ["sp-bath"] },
+      TODAY,
+      { pinnedCompletedId: "dl-kitchen-done" },
+    );
+
+    expect(result.nodesById.get("dl-bath")?.scopeRole).toBe("in_scope");
+    expect(result.nodesById.get("dl-kitchen-done")).toMatchObject({
+      scopeRole: "boundary",
+      isPinnedCompleted: true,
+      visualState: "resolved",
+    });
+    // Completing & pinning a boundary node must NOT pull its 2-hop neighbor onto the canvas
+    expect(result.nodesById.has("tk-two-hop")).toBe(false);
+  });
+
+  it("sorts Gate waiting contact IDs deterministically regardless of HAS_CONTACT edge insertion order", () => {
+    const graph = makeGraph({
+      contacts: {
+        "ct-a": makeContact("ct-a", "Alpha Electric"),
+        "ct-b": makeContact("ct-b", "Beta Plumbing"),
+      },
+      gates: {
+        "gt-1": makeGate("gt-1", "Inspection", { ball_in_court: "external" }),
+      },
+      edges: {
+        depends_on: [],
+        fulfills: [],
+        advances: [],
+        in_space: [],
+        in_bundle: [],
+        has_contact: [
+          { entity_id: "gt-1", contact_id: "ct-b", role: null },
+          { entity_id: "gt-1", contact_id: "ct-a", role: null },
+        ],
+      },
+    });
+    const derived = makeDerived(graph);
+
+    expect(classifyGraphNodeVisualState(graph, derived, "gt-1", TODAY)).toMatchObject({
+      visualState: "waiting_external",
+      statusLabel: "Waiting on Alpha Electric +1",
+    });
   });
 
   it("supports gateIds filtering via getNodeLineage including unlocked gates when showResolved is ON", () => {

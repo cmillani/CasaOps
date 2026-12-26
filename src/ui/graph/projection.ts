@@ -146,7 +146,8 @@ function resolveGateWaitingContactIds(gateId: EntityId, graph: CasaOpsGraph): re
     const checkId: EntityId = currentId;
     const directIds = graph.edges.has_contact
       .filter((edge) => edge.entity_id === checkId && edge.role !== "rejected")
-      .map((edge) => edge.contact_id);
+      .map((edge) => edge.contact_id)
+      .sort(compareIds);
     if (directIds.length > 0) {
       return directIds;
     }
@@ -821,13 +822,24 @@ function countHiddenUpstreamOutsideFilter(
     const candidates: EntityId[] = [];
     if (lineageResult.ok) {
       candidates.push(...lineageResult.value.upstream_direct_blocker_ids);
-      for (const rb of lineageResult.value.upstream_root_blockers) {
-        candidates.push(rb.node_id);
+      if (currentId !== nodeId) {
+        for (const rb of lineageResult.value.upstream_root_blockers) {
+          candidates.push(rb.node_id);
+        }
       }
     }
     if (derivedCur !== undefined) {
-      for (const rb of derivedCur.root_blockers) {
-        candidates.push(rb.node_id);
+      for (const reason of derivedCur.blocking_reasons) {
+        if (reason.kind === "inherited_from_deliverable") {
+          candidates.push(reason.deliverable_id);
+        } else if (reason.kind === "inherited_from_parent_task") {
+          candidates.push(reason.ancestor_id);
+        }
+      }
+      if (currentId !== nodeId) {
+        for (const rb of derivedCur.root_blockers) {
+          candidates.push(rb.node_id);
+        }
       }
     }
 
@@ -836,13 +848,14 @@ function countHiddenUpstreamOutsideFilter(
         continue;
       }
       visited.add(candidateId);
+      if (visibleIdSet.has(candidateId)) {
+        continue;
+      }
       const derivedCandidate = getDerivedBlockable(derived, candidateId);
       if (derivedCandidate === undefined || derivedCandidate.is_resolved) {
         continue;
       }
-      if (!visibleIdSet.has(candidateId)) {
-        hidden.add(candidateId);
-      }
+      hidden.add(candidateId);
       queue.push(candidateId);
     }
   }
@@ -1091,10 +1104,6 @@ export function projectGraphCanvas(
       inScopeSet.add(id);
     }
 
-    if (pinnedIsBlockable && pinnedCompletedId !== null && baseVisibleSet.has(pinnedCompletedId)) {
-      inScopeSet.add(pinnedCompletedId);
-    }
-
     // Group Focus non-destructive widening if active Scope filters hide any Base-visible group member
     const widenedExecutionContextIds = new Set<EntityId>();
     if (focusedGroup !== null) {
@@ -1166,6 +1175,16 @@ export function projectGraphCanvas(
           boundarySet.add(rb.node_id);
         }
       }
+    }
+
+    // Keep pinnedCompletedId visible without promoting boundary nodes or pulling 2-hop neighbors
+    if (
+      pinnedIsBlockable &&
+      pinnedCompletedId !== null &&
+      baseVisibleSet.has(pinnedCompletedId) &&
+      !inScopeSet.has(pinnedCompletedId)
+    ) {
+      boundarySet.add(pinnedCompletedId);
     }
   }
 
