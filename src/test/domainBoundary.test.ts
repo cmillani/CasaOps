@@ -21,9 +21,13 @@ const FORBIDDEN_IMPORT_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp 
   { label: "@xyflow/react", pattern: /(?:from|import)\s+["']@xyflow\/react(?:\/[^"']*)?["']/ },
   { label: "@dagrejs/dagre", pattern: /(?:from|import)\s+["']@dagrejs\/dagre(?:\/[^"']*)?["']/ },
   {
+    label: "Firebase SDK",
+    pattern: /(?:from|import)\s+["'](?:firebase(?:\/[^"']*)?|@firebase\/[^"']+)["']/,
+  },
+  {
     label: "Dynamic forbidden import",
     pattern:
-      /import\(\s*["'](?:react|virtual:|node:|@xyflow\/react|@dagrejs\/dagre|(?:\.\.\/)+(?:storage|ui))/,
+      /import\(\s*["'](?:react|virtual:|node:|@xyflow\/react|@dagrejs\/dagre|firebase(?:\/|["'])|@firebase\/|(?:\.\.\/)+(?:storage|ui))/,
   },
 ];
 
@@ -83,6 +87,23 @@ describe("src/domain architectural boundary", () => {
       expect(matched, `Expected forbidden graph library sample to be rejected: ${sample}`).toBe(
         true,
       );
+    }
+  });
+
+  it("explicitly forbids static and dynamic firebase and @firebase/* imports", () => {
+    const forbiddenSamples = [
+      'import firebase from "firebase";',
+      'import { initializeApp } from "firebase/app";',
+      'import { getFirestore } from "firebase/firestore";',
+      'import { assertFails } from "@firebase/rules-unit-testing";',
+      'const rootMod = await import("firebase");',
+      'const appMod = await import("firebase/app");',
+      'const rulesMod = await import("@firebase/rules-unit-testing");',
+    ];
+
+    for (const sample of forbiddenSamples) {
+      const matched = FORBIDDEN_IMPORT_PATTERNS.some(({ pattern }) => pattern.test(sample));
+      expect(matched, `Expected forbidden Firebase sample to be rejected: ${sample}`).toBe(true);
     }
   });
 });
