@@ -1,0 +1,328 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEmptyGraph } from "../../domain";
+import { DEFAULT_NOW } from "../../test/domainFixtures";
+import { createMockAppContext, mockViewport } from "../../test/uiTestHelpers";
+import { CasaOpsAppContext, type CasaOpsAppContextValue } from "../state/context";
+import { AppShell, type AppShellProps } from "./AppShell";
+
+let restoreViewport: (() => void) | null = null;
+
+afterEach(() => {
+  cleanup();
+  restoreViewport?.();
+  restoreViewport = null;
+});
+
+function renderShell(
+  overrides: Partial<CasaOpsAppContextValue> = {},
+  props: Partial<AppShellProps> = {},
+) {
+  const ctx = createMockAppContext(overrides);
+  const utils = render(
+    <CasaOpsAppContext.Provider value={ctx}>
+      <AppShell {...props}>
+        <div data-testid="focus-content">Focus Workspace</div>
+      </AppShell>
+    </CasaOpsAppContext.Provider>,
+  );
+  return { ctx, ...utils };
+}
+
+describe("AppShell", () => {
+  it("renders desktop left rail, utility header, and navigates between pillars", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const navigatePillar = vi.fn();
+    const openCapture = vi.fn();
+    const openQuickSearch = vi.fn();
+
+    renderShell({ navigatePillar, openCapture, openQuickSearch });
+
+    expect(screen.getByTestId("focus-content")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: /Primary navigation/i });
+    expect(nav).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /Capture/i }));
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Search everything/i }));
+    expect(openQuickSearch).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /^Explore$/i }));
+    expect(navigatePillar).toHaveBeenCalledWith("explore");
+  });
+
+  it("renders mobile bottom nav + FAB and hides both when isRefinementNoteFocused is true (AC-7)", () => {
+    restoreViewport = mockViewport("mobile");
+    const { unmount } = renderShell({ isRefinementNoteFocused: false });
+
+    expect(screen.getByRole("navigation", { name: /Primary navigation/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Capture new item/i })).toBeTruthy();
+    unmount();
+
+    renderShell({ isRefinementNoteFocused: true });
+    expect(screen.queryByRole("navigation", { name: /Primary navigation/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Capture new item/i })).toBeNull();
+  });
+
+  it("renders calm placeholder slots for Explore and Graph and custom slots when provided", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const navigatePillar = vi.fn();
+    const openQuickSearch = vi.fn();
+
+    const { unmount } = renderShell({
+      route: { pillar: "explore", focusSegment: "do-now", inspectId: null },
+      navigatePillar,
+      openQuickSearch,
+    });
+    expect(
+      screen.getByText(/Browse by room, vendor combo, or contact — coming next/i),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Back to Focus/i }));
+    expect(navigatePillar).toHaveBeenCalledWith("focus");
+    await user.click(screen.getByRole("button", { name: /Open Quick Search/i }));
+    expect(openQuickSearch).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const { unmount: unmountGraph } = renderShell({
+      route: { pillar: "graph", focusSegment: "do-now", inspectId: null },
+    });
+    expect(screen.getByText(/Dependency map — coming next/i)).toBeTruthy();
+    unmountGraph();
+
+    renderShell(
+      { route: { pillar: "explore", focusSegment: "do-now", inspectId: null } },
+      { exploreSlot: <div data-testid="custom-explore">Custom Explore</div> },
+    );
+    expect(screen.getByTestId("custom-explore")).toBeTruthy();
+  });
+
+  it("triggers Cmd/Ctrl+K, /, and C globally, and suppresses all shortcuts inside inputs, contenteditable, and modals", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const openQuickSearch = vi.fn();
+    const openCapture = vi.fn();
+
+    const ctx = createMockAppContext({ openQuickSearch, openCapture });
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <AppShell>
+          <input aria-label="Sample text field" />
+          <textarea aria-label="Sample textarea" />
+          <select aria-label="Sample select">
+            <option value="a">A</option>
+          </select>
+          <div contentEditable suppressContentEditableWarning data-testid="editable-div">
+            Editable
+          </div>
+        </AppShell>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Outside inputs -> shortcuts work
+    await user.keyboard("{Control>}k{/Control}");
+    expect(openQuickSearch).toHaveBeenCalledTimes(1);
+    await user.keyboard("/");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    await user.keyboard("c");
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    // Inside <input> -> suppressed (including Ctrl+K)
+    const input = screen.getByLabelText("Sample text field");
+    await user.click(input);
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    // Inside <textarea> -> suppressed
+    const textarea = screen.getByLabelText("Sample textarea");
+    await user.click(textarea);
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    // Inside <select> -> suppressed
+    const select = screen.getByLabelText("Sample select");
+    select.focus();
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    // Inside [contenteditable] -> suppressed
+    const editable = screen.getByTestId("editable-div");
+    editable.focus();
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    // When a modal dialog is open -> suppressed
+    (document.activeElement as HTMLElement | null)?.blur();
+    const modalCtx = createMockAppContext({
+      openQuickSearch,
+      openCapture,
+      importModalOpen: true,
+    });
+    rerender(
+      <CasaOpsAppContext.Provider value={modalCtx}>
+        <AppShell>
+          <div>Background</div>
+        </AppShell>
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    expect(openCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders QUOTA_EXCEEDED Unsaved banner, volatile banners, database version banner, and loading skeleton (AC-11)", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = {
+      ...createEmptyGraph(),
+      spaces: {
+        s1: {
+          id: "s1",
+          title: "Garage",
+          description: "",
+          parent_id: null,
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+    };
+    const retrySaveUnsaved = vi.fn(async () => true);
+    const downloadUnsavedBackup = vi.fn(() => true);
+    const requestDiscardUnsaved = vi.fn();
+
+    const { unmount } = renderShell({
+      graph,
+      unsavedState: { graph, pendingRemoteRevision: null },
+      retrySaveUnsaved,
+      downloadUnsavedBackup,
+      requestDiscardUnsaved,
+    });
+
+    expect(
+      screen.getByText(/Browser storage is full — your latest change is not saved locally/i),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Retry Save/i }));
+    expect(retrySaveUnsaved).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /Download Unsaved Backup/i }));
+    expect(downloadUnsavedBackup).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /Discard & Reload/i }));
+    expect(requestDiscardUnsaved).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Volatile empty omits Export JSON button
+    const { unmount: unmountVolEmpty } = renderShell({
+      persistenceMode: "volatile",
+      bootStatus: "volatile_empty",
+      isEmpty: true,
+    });
+    expect(
+      screen.getByText(/Temporary browser session — items stay in this tab only/i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Export JSON/i })).toBeNull();
+    unmountVolEmpty();
+
+    // Volatile ready shows Export JSON button
+    const exportBackupJson = vi.fn(async () => true);
+    const { unmount: unmountVolReady } = renderShell({
+      graph,
+      persistenceMode: "volatile",
+      bootStatus: "volatile_ready",
+      isEmpty: false,
+      exportBackupJson,
+    });
+    expect(
+      screen.getByText(/Temporary browser session — export JSON to save your changes/i),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Export JSON/i }));
+    expect(exportBackupJson).toHaveBeenCalledTimes(1);
+    unmountVolReady();
+
+    // DATABASE_VERSION_CHANGE reload banner
+    const { unmount: unmountDb } = renderShell({
+      databaseVersionChanged: true,
+    });
+    expect(
+      screen.getByText(
+        /CasaOps was updated in another tab\. Reload this page to continue safely\./i,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Reload$/i })).toBeTruthy();
+    unmountDb();
+
+    // Loading skeleton
+    renderShell({ bootStatus: "loading" });
+    expect(screen.getByLabelText(/Loading household data/i)).toBeTruthy();
+  });
+
+  it("handles mobile header search, FAB capture with refinement offset, remote-conflict unsaved banner, errorNotice dismiss, and Graph slot", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("mobile");
+    const openQuickSearch = vi.fn();
+    const openCapture = vi.fn();
+    const navigatePillar = vi.fn();
+    const dismissErrorNotice = vi.fn();
+    const graph = createEmptyGraph();
+
+    const { unmount } = renderShell({
+      openQuickSearch,
+      openCapture,
+      navigatePillar,
+      dismissErrorNotice,
+      errorNotice: "Could not save task",
+      unsavedState: { graph, pendingRemoteRevision: 9 },
+      refinement: {
+        id: 1,
+        summary: "Marked done",
+        targetEntityId: "t1",
+        targetEntityType: "task",
+        showDatePresets: false,
+        showNoteAction: true,
+        canUndo: true,
+        undoLabel: "Undo",
+        promotions: [],
+      },
+    });
+
+    expect(
+      screen.getByText(/Browser storage is full, and another tab saved newer changes/i),
+    ).toBeTruthy();
+    expect(screen.getByText(/Could not save task/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Dismiss error/i }));
+    expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Quick Search/i }));
+    expect(openQuickSearch).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Capture new item/i }));
+    expect(openCapture).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /^Graph$/i }));
+    expect(navigatePillar).toHaveBeenCalledWith("graph");
+    unmount();
+
+    // Graph placeholder buttons & custom graphSlot
+    const { unmount: unmountPlaceholder } = renderShell({
+      route: { pillar: "graph", focusSegment: "do-now", inspectId: null },
+      navigatePillar,
+      openQuickSearch,
+    });
+    await user.click(screen.getByRole("button", { name: /Back to Focus/i }));
+    expect(navigatePillar).toHaveBeenCalledWith("focus");
+    await user.click(screen.getByRole("button", { name: /Open Quick Search/i }));
+    expect(openQuickSearch).toHaveBeenCalledTimes(2);
+    unmountPlaceholder();
+
+    renderShell(
+      { route: { pillar: "graph", focusSegment: "do-now", inspectId: null } },
+      { graphSlot: <div data-testid="custom-graph">Custom Graph</div> },
+    );
+    expect(screen.getByTestId("custom-graph")).toBeTruthy();
+  });
+});
