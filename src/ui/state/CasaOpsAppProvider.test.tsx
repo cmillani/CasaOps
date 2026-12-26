@@ -2443,4 +2443,622 @@ describe("CasaOpsAppProvider", () => {
       expect(result.current.lastLocalDeletedIds).toEqual([]);
     });
   });
+
+  describe("Issue #13 S0B: Layer 4 discovery/capture contracts, operational parity, dual note Undo & atomic commits", () => {
+    it("exposes clock, idGenerator, Layer 4 discovery state, hasLayer4ModalOpen, and defaults onExpandDiscovery to openDiscoveryExpansion", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let seq = 0;
+      const customIdGen = () => `id_${++seq}`;
+
+      const { result, unmount } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          idGenerator: customIdGen,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_empty"));
+
+      expect(result.current.clock()).toBe(FIXED_NOW);
+      expect(result.current.idGenerator()).toBe("id_1");
+      expect(result.current.discoveryExpansionTaskId).toBeNull();
+      expect(result.current.hasLayer4ModalOpen).toBe(false);
+
+      // Default onExpandDiscovery opens DiscoveryExpansionDrawer state and sets hasLayer4ModalOpen
+      act(() => {
+        result.current.onExpandDiscovery?.("task_disc_1");
+      });
+      expect(result.current.discoveryExpansionTaskId).toBe("task_disc_1");
+      expect(result.current.hasLayer4ModalOpen).toBe(true);
+
+      act(() => {
+        result.current.closeDiscoveryExpansion();
+      });
+      expect(result.current.discoveryExpansionTaskId).toBeNull();
+      expect(result.current.hasLayer4ModalOpen).toBe(false);
+
+      // Opening Quick Capture also sets hasLayer4ModalOpen
+      act(() => {
+        result.current.openCapture({ initialEntityType: "task", sourceView: "focus_do_now" });
+      });
+      expect(result.current.hasLayer4ModalOpen).toBe(true);
+      act(() => {
+        result.current.closeCapture();
+      });
+      expect(result.current.hasLayer4ModalOpen).toBe(false);
+      unmount();
+
+      // Custom dependencies.onExpandDiscovery override is preserved
+      const customExpandSpy = vi.fn();
+      const { result: overrideResult } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          onExpandDiscovery: customExpandSpy,
+        }),
+      });
+      await waitFor(() => expect(overrideResult.current.bootStatus).toBe("volatile_empty"));
+
+      act(() => {
+        overrideResult.current.onExpandDiscovery?.("task_disc_override");
+      });
+      expect(customExpandSpy).toHaveBeenCalledWith("task_disc_override");
+      expect(overrideResult.current.discoveryExpansionTaskId).toBeNull();
+    });
+
+    it("AC-6: supports setTaskOrDeliverableInProgress for Tasks (even when blocked) and Deliverables with Undo", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createGate(
+          g,
+          { id: "gate_lock", title: "Permit Approval", ball_in_court: "external" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createTask(g, { id: "task_blocked", title: "Order Fixtures" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(addDependency(g, "task_blocked", "gate_lock")).graph;
+      g = unwrap(
+        createDeliverable(g, { id: "deliv_bath", title: "Shower Enclosure" }, { now: FIXED_NOW }),
+      ).graph;
+      await seedStorage(storage, g);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+      expect(result.current.derived.tasks.task_blocked?.is_blocked).toBe(true);
+
+      // Start blocked task -> allowed
+      const startedTask = await act(async () =>
+        result.current.setTaskOrDeliverableInProgress("task_blocked", true),
+      );
+      expect(startedTask).toBe(true);
+      expect(result.current.graph.tasks.task_blocked?.status).toBe("in_progress");
+      expect(result.current.refinement?.summary).toBe('Started "Order Fixtures"');
+
+      // Back to To Do
+      const backTask = await act(async () =>
+        result.current.setTaskOrDeliverableInProgress("task_blocked", false),
+      );
+      expect(backTask).toBe(true);
+      expect(result.current.graph.tasks.task_blocked?.status).toBe("todo");
+      expect(result.current.refinement?.summary).toBe('Moved "Order Fixtures" back to To Do');
+
+      // Deliverable: Start -> Back to Planned -> Undo
+      const startedDeliv = await act(async () =>
+        result.current.setTaskOrDeliverableInProgress("deliv_bath", true),
+      );
+      expect(startedDeliv).toBe(true);
+      expect(result.current.graph.deliverables.deliv_bath?.status).toBe("in_progress");
+      expect(result.current.refinement?.summary).toBe('Started "Shower Enclosure"');
+
+      const backDeliv = await act(async () =>
+        result.current.setTaskOrDeliverableInProgress("deliv_bath", false),
+      );
+      expect(backDeliv).toBe(true);
+      expect(result.current.graph.deliverables.deliv_bath?.status).toBe("planned");
+      expect(result.current.refinement?.summary).toBe('Moved "Shower Enclosure" back to Planned');
+
+      await act(async () => result.current.undoLastAction());
+      expect(result.current.graph.deliverables.deliv_bath?.status).toBe("in_progress");
+    });
+
+    it("AC-6: preserves follow_up_date on Gate me<->none transitions and Take Turn, clears & announces on external->me/none only when date existed", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createGate(
+          g,
+          {
+            id: "gate_a",
+            title: "Electrical Inspection",
+            ball_in_court: "me",
+            follow_up_date: "2026-10-20",
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createGate(
+          g,
+          {
+            id: "gate_no_date",
+            title: "HOA Sign-Off",
+            ball_in_court: "external",
+            follow_up_date: null,
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(storage, g);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Gate me -> none preserves follow_up_date and does NOT say "(check-in cleared)"
+      const toNone = await act(async () => result.current.setEntityBallInCourt("gate_a", "none"));
+      expect(toNone).toBe(true);
+      expect(result.current.graph.gates.gate_a?.ball_in_court).toBe("none");
+      expect(result.current.graph.gates.gate_a?.follow_up_date).toBe("2026-10-20");
+      expect(result.current.refinement?.summary).not.toContain("check-in cleared");
+      expect(result.current.refinement?.noteActionLabel).toBe('+ Note on "Electrical Inspection"');
+      expect(result.current.refinement?.flipUndoLabel).toBe("Undo Flip");
+
+      // Gate none -> me via takeTurnEntity also preserves follow_up_date
+      const takeFromNone = await act(async () => result.current.takeTurnEntity("gate_a"));
+      expect(takeFromNone).toBe(true);
+      expect(result.current.graph.gates.gate_a?.ball_in_court).toBe("me");
+      expect(result.current.graph.gates.gate_a?.follow_up_date).toBe("2026-10-20");
+      expect(result.current.refinement?.summary).not.toContain("check-in cleared");
+      expect(result.current.refinement?.noteActionLabel).toBe('+ Note on "Electrical Inspection"');
+      expect(result.current.refinement?.flipUndoLabel).toBe("Undo Flip");
+
+      // Move to external (keeps follow_up_date), then external -> none auto-clears and announces "(check-in cleared)"
+      await act(async () => result.current.setEntityBallInCourt("gate_a", "external"));
+      expect(result.current.graph.gates.gate_a?.follow_up_date).toBe("2026-10-20");
+
+      await act(async () => result.current.setEntityBallInCourt("gate_a", "none"));
+      expect(result.current.graph.gates.gate_a?.ball_in_court).toBe("none");
+      expect(result.current.graph.gates.gate_a?.follow_up_date).toBeNull();
+      expect(result.current.refinement?.summary).toContain("(check-in cleared)");
+
+      // external -> me when prevFollowUpDate === null does NOT append "(check-in cleared)"
+      await act(async () => result.current.setEntityBallInCourt("gate_no_date", "me"));
+      expect(result.current.graph.gates.gate_no_date?.ball_in_court).toBe("me");
+      expect(result.current.refinement?.summary).not.toContain("(check-in cleared)");
+      expect(result.current.refinement?.noteActionLabel).toBe('+ Note on "HOA Sign-Off"');
+      expect(result.current.refinement?.flipUndoLabel).toBe("Undo Flip");
+    });
+
+    it("AC-6: updateGateUnlockDate offers bidirectional set_gate_turn promotions preserving follow_up_date and refinement undo chain", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createGate(
+          g,
+          {
+            id: "gate_cal",
+            title: "Cabinet Delivery Window",
+            ball_in_court: "external",
+            follow_up_date: "2026-10-18",
+            unlock_date: null,
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(storage, g);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Setting future unlock_date on non-passive gate offers Switch to Passive / Date-Driven
+      const setFuture = await act(async () =>
+        result.current.updateGateUnlockDate("gate_cal", "2026-10-30"),
+      );
+      expect(setFuture).toBe(true);
+      expect(result.current.graph.gates.gate_cal?.unlock_date).toBe("2026-10-30");
+      expect(result.current.refinement?.promotions).toContainEqual({
+        kind: "set_gate_turn",
+        entityId: "gate_cal",
+        gateTurn: "none",
+        label: "Switch to Passive / Date-Driven",
+      });
+
+      // Applying the promotion with preserveFollowUpDate + preserveRefinementChain preserves check-in date and chains Undo
+      const switchedPassive = await act(async () =>
+        result.current.setEntityBallInCourt("gate_cal", "none", {
+          preserveFollowUpDate: true,
+          preserveRefinementChain: true,
+        }),
+      );
+      expect(switchedPassive).toBe(true);
+      expect(result.current.graph.gates.gate_cal?.ball_in_court).toBe("none");
+      expect(result.current.graph.gates.gate_cal?.follow_up_date).toBe("2026-10-18");
+
+      // Single Undo reverts BOTH turn switch and unlock date update
+      await act(async () => result.current.undoLastAction());
+      expect(result.current.graph.gates.gate_cal?.unlock_date).toBeNull();
+      expect(result.current.graph.gates.gate_cal?.ball_in_court).toBe("external");
+      expect(result.current.graph.gates.gate_cal?.follow_up_date).toBe("2026-10-18");
+
+      // Now set unlock_date & switch to passive, then clear unlock_date -> warns Passive Watch & offers Switch to My Turn
+      await act(async () => result.current.updateGateUnlockDate("gate_cal", "2026-10-30"));
+      await act(async () =>
+        result.current.setEntityBallInCourt("gate_cal", "none", { preserveFollowUpDate: true }),
+      );
+
+      const cleared = await act(async () => result.current.updateGateUnlockDate("gate_cal", null));
+      expect(cleared).toBe(true);
+      expect(result.current.graph.gates.gate_cal?.unlock_date).toBeNull();
+      expect(result.current.refinement?.summary).toBe(
+        "Unlock date cleared — gate is now in Passive Watch",
+      );
+      expect(result.current.refinement?.promotions).toContainEqual({
+        kind: "set_gate_turn",
+        entityId: "gate_cal",
+        gateTurn: "me",
+        label: "Switch to My Turn",
+      });
+    });
+
+    it("AC-6 & AC-7: supports dual RefinementBar [+ Note] Undo, Timeline composer Undo restore, and clears undo slots on external sync/import", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createTask(
+          g,
+          { id: "task_note", title: "Confirm Tile Order", ball_in_court: "me" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, g);
+      const { adapter, emit } = createSubscribableAdapterWrapper(inner);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // 1. Hand off task -> add inline note via refinement_bar -> Undo Note -> Undo Flip
+      await act(async () => result.current.handOffEntity("task_note"));
+      expect(result.current.refinement?.noteActionLabel).toBe('+ Note on "Confirm Tile Order"');
+      expect(result.current.refinement?.flipUndoLabel).toBe("Undo Flip");
+
+      const barNoteOk = await act(async () =>
+        result.current.addNoteToEntity("task_note", "Left voicemail for vendor", {
+          source: "refinement_bar",
+        }),
+      );
+      expect(barNoteOk).toBe(true);
+      expect(result.current.refinement?.summary).toBe('Note added to "Confirm Tile Order"');
+      expect(result.current.refinement?.canUndoNote).toBe(true);
+      expect(result.current.refinement?.showNoteAction).toBe(false);
+      expect(result.current.refinement?.canUndo).toBe(true);
+      expect(result.current.graph.timeline.filter((e) => e.kind === "note")).toHaveLength(1);
+
+      // Undo Note restores preNoteGraph (keeps flip!) and sets restoredRefinementNote
+      const noteUndone = await act(async () => result.current.undoRefinementNote());
+      expect(noteUndone).toBe(true);
+      expect(result.current.graph.tasks.task_note?.ball_in_court).toBe("external");
+      expect(result.current.graph.timeline.filter((e) => e.kind === "note")).toHaveLength(0);
+      expect(result.current.refinement?.canUndoNote).toBe(false);
+      expect(result.current.refinement?.showNoteAction).toBe(true);
+      expect(result.current.refinement?.canUndo).toBe(true);
+      expect(result.current.restoredRefinementNote).toEqual({
+        text: "Left voicemail for vendor",
+        seq: 1,
+      });
+
+      act(() => result.current.clearRestoredRefinementNote());
+      expect(result.current.restoredRefinementNote).toBeNull();
+
+      // Undo Flip (undoLastAction) still restores preTriggerGraph cleanly!
+      const flipUndone = await act(async () => result.current.undoLastAction());
+      expect(flipUndone).toBe(true);
+      expect(result.current.graph.tasks.task_note?.ball_in_court).toBe("me");
+
+      // 2. AC-7 Timeline composer note -> undoLastAction restores previousGraph AND sets restoredTimelineDraft
+      const timelineNoteOk = await act(async () =>
+        result.current.addNoteToEntity("task_note", "  Measured 42 sq ft  ", {
+          source: "timeline",
+        }),
+      );
+      expect(timelineNoteOk).toBe(true);
+      expect(result.current.refinement?.summary).toBe('Note added to "Confirm Tile Order"');
+      expect(result.current.graph.timeline.filter((e) => e.kind === "note")).toHaveLength(1);
+
+      const timelineUndone = await act(async () => result.current.undoLastAction());
+      expect(timelineUndone).toBe(true);
+      expect(result.current.graph.timeline.filter((e) => e.kind === "note")).toHaveLength(0);
+      expect(result.current.restoredTimelineDraft).toEqual({
+        entityId: "task_note",
+        text: "Measured 42 sq ft",
+        seq: 1,
+      });
+
+      act(() => result.current.clearRestoredTimelineDraft());
+      expect(result.current.restoredTimelineDraft).toBeNull();
+
+      // 3. External SNAPSHOT_UPDATED, STORAGE_CLEARED, REVISION_CONFLICT, and JSON import all clear preTriggerGraph and preNoteGraph
+      await act(async () => result.current.handOffEntity("task_note"));
+      await act(async () =>
+        result.current.addNoteToEntity("task_note", "Draft note before sync", {
+          source: "refinement_bar",
+        }),
+      );
+      expect(result.current.refinement?.canUndoNote).toBe(true);
+
+      const remoteRev = await seedStorage(inner, result.current.graph);
+      act(() => {
+        emit({
+          type: "SNAPSHOT_UPDATED",
+          source_tab_id: "tab-2",
+          revision: remoteRev,
+          cause: "save",
+        });
+      });
+      await waitFor(() => expect(result.current.lastExternalSyncSeq).toBe(1));
+      expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+
+      // JSON import clears both preTriggerGraph and preNoteGraph
+      await act(async () => result.current.handOffEntity("task_note"));
+      await act(async () =>
+        result.current.addNoteToEntity("task_note", "Note before import", {
+          source: "refinement_bar",
+        }),
+      );
+      expect(result.current.refinement?.canUndoNote).toBe(true);
+      const importJson = JSON.stringify(createSnapshotEnvelope(g, FIXED_NOW));
+      await act(async () =>
+        result.current.commitImportJson(importJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: false,
+        }),
+      );
+      expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+
+      // REVISION_CONFLICT clears both preTriggerGraph, preNoteGraph, and canUndoNote
+      await act(async () => result.current.handOffEntity("task_note"));
+      await act(async () =>
+        result.current.addNoteToEntity("task_note", "Note before conflict", {
+          source: "refinement_bar",
+        }),
+      );
+      expect(result.current.refinement?.canUndoNote).toBe(true);
+      vi.spyOn(inner, "save").mockResolvedValueOnce(
+        err({
+          code: "REVISION_CONFLICT",
+          message: "Stale revision",
+          expected_revision: result.current.revision,
+          actual_revision: result.current.revision + 1,
+        }),
+      );
+      const conflicted = await act(async () =>
+        result.current.updateEntityTitle("task_note", "Conflicted Title"),
+      );
+      expect(conflicted).toBe(false);
+      expect(result.current.refinement?.canUndo).toBe(false);
+      expect(result.current.refinement?.canUndoNote).toBe(false);
+      expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+
+      // STORAGE_CLEARED clears both preTriggerGraph and preNoteGraph
+      await act(async () => result.current.handOffEntity("task_note"));
+      await act(async () =>
+        result.current.addNoteToEntity("task_note", "Note before clear", {
+          source: "refinement_bar",
+        }),
+      );
+      await inner.clear();
+      act(() => {
+        emit({
+          type: "STORAGE_CLEARED",
+          source_tab_id: "tab-3",
+          revision: 0,
+        });
+      });
+      await waitFor(() => expect(result.current.isEmpty).toBe(true));
+      expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+    });
+
+    it("AC-3 & AC-10: commitAtomicGraphChange, switchDiscoveryFulfillsToPrerequisite, and unlinkDiscoveryFulfills support suppressRefinementBar, atomic Undo, and silent domain errors", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createDeliverable(g, { id: "deliv_vanity", title: "Bathroom Vanity" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(
+        createTask(
+          g,
+          { id: "task_disc", title: "Measure Plumbing Clearance", execution_type: "discovery" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(addFulfills(g, "task_disc", "deliv_vanity")).graph;
+      g = unwrap(
+        createTask(
+          g,
+          { id: "task_dup_disc", title: "Check Electrical Load", execution_type: "discovery" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createDeliverable(g, { id: "deliv_panel", title: "Panel Upgrade" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(addFulfills(g, "task_dup_disc", "deliv_panel")).graph;
+      // task_disc depends on deliv_panel, so adding deliv_panel -> task_disc triggers G_PREC_CYCLE
+      g = unwrap(addDependency(g, "task_disc", "deliv_panel")).graph;
+      await seedStorage(storage, g);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // 1. commitAtomicGraphChange with suppressRefinementBar: true clears any pre-existing Layer 3 RefinementBar and records Undo
+      await act(async () => result.current.handOffEntity("task_disc"));
+      expect(result.current.refinement).not.toBeNull();
+      expect(result.current.refinement?.canUndo).toBe(true);
+
+      const atomicRes = await act(async () =>
+        result.current.commitAtomicGraphChange(
+          (graph, ctx) => createTask(graph, { id: "task_atomic", title: "Atomic Step" }, ctx),
+          () => ({
+            undoLabel: "Create Atomic Step",
+            suppressRefinementBar: true,
+            refinement: null,
+          }),
+        ),
+      );
+      expect(atomicRes.ok).toBe(true);
+      expect(result.current.graph.tasks.task_atomic?.title).toBe("Atomic Step");
+      expect(result.current.refinement).toBeNull();
+
+      // Undo reverts the atomic change without mounting Layer 3 RefinementBar
+      const undoneAtomic = await act(async () => result.current.undoLastAction());
+      expect(undoneAtomic).toBe(true);
+      expect(result.current.graph.tasks.task_atomic).toBeUndefined();
+      expect(result.current.refinement).toBeNull();
+
+      // 2. commitAtomicGraphChange on G_PREC_CYCLE returns structured domainError without firing global errorNotice
+      const cycleAtomicRes = await act(async () =>
+        result.current.commitAtomicGraphChange(
+          (graph) => addDependency(graph, "task_dup_disc", "deliv_panel"),
+          () => ({
+            undoLabel: "Add cycle",
+            refinement: null,
+          }),
+        ),
+      );
+      expect(cycleAtomicRes.ok).toBe(false);
+      if (!cycleAtomicRes.ok) {
+        expect(cycleAtomicRes.domainError?.code).toBe("G_PREC_CYCLE");
+        expect(cycleAtomicRes.message.length).toBeGreaterThan(0);
+      }
+      expect(result.current.errorNotice).toBeNull();
+
+      // 3. switchDiscoveryFulfillsToPrerequisite with suppressRefinementBar: true removes FULFILLS & adds DEPENDS_ON(deliv, disc)
+      const switchRes = await act(async () =>
+        result.current.switchDiscoveryFulfillsToPrerequisite("task_disc", "deliv_vanity", {
+          suppressRefinementBar: true,
+        }),
+      );
+      expect(switchRes.ok).toBe(true);
+      expect(
+        result.current.graph.edges.fulfills.some(
+          (e) => e.task_id === "task_disc" && e.deliverable_id === "deliv_vanity",
+        ),
+      ).toBe(false);
+      expect(
+        result.current.graph.edges.depends_on.some(
+          (e) => e.from_id === "deliv_vanity" && e.to_id === "task_disc",
+        ),
+      ).toBe(true);
+      expect(result.current.refinement).toBeNull();
+
+      // Undo restores FULFILLS and removes DEPENDS_ON atomically
+      await act(async () => result.current.undoLastAction());
+      expect(
+        result.current.graph.edges.fulfills.some(
+          (e) => e.task_id === "task_disc" && e.deliverable_id === "deliv_vanity",
+        ),
+      ).toBe(true);
+      expect(
+        result.current.graph.edges.depends_on.some(
+          (e) => e.from_id === "deliv_vanity" && e.to_id === "task_disc",
+        ),
+      ).toBe(false);
+
+      // Non-suppressed switchDiscoveryFulfillsToPrerequisite populates Layer 3 RefinementBar
+      const detailSwitchRes = await act(async () =>
+        result.current.switchDiscoveryFulfillsToPrerequisite("task_disc", "deliv_vanity"),
+      );
+      expect(detailSwitchRes.ok).toBe(true);
+      expect(result.current.refinement?.summary).toBe(
+        'Switched "Measure Plumbing Clearance" to prerequisite for "Bathroom Vanity"',
+      );
+      await act(async () => result.current.undoLastAction());
+
+      // 4. Cycle-blocked switchDiscoveryFulfillsToPrerequisite aborts cleanly with G_PREC_CYCLE & NO global errorNotice
+      const cycleSwitchRes = await act(async () =>
+        result.current.switchDiscoveryFulfillsToPrerequisite("task_disc", "deliv_panel"),
+      );
+      expect(cycleSwitchRes.ok).toBe(false);
+      if (!cycleSwitchRes.ok) {
+        expect(cycleSwitchRes.domainError?.code).toBe("G_PREC_CYCLE");
+        expect(cycleSwitchRes.message.length).toBeGreaterThan(0);
+      }
+      expect(result.current.errorNotice).toBeNull();
+
+      // 5. unlinkDiscoveryFulfills removes FULFILLS cleanly and supports Layer 3 RefinementBar + Undo
+      const unlinkRes = await act(async () =>
+        result.current.unlinkDiscoveryFulfills("task_dup_disc", "deliv_panel"),
+      );
+      expect(unlinkRes.ok).toBe(true);
+      expect(
+        result.current.graph.edges.fulfills.some(
+          (e) => e.task_id === "task_dup_disc" && e.deliverable_id === "deliv_panel",
+        ),
+      ).toBe(false);
+      expect(result.current.refinement?.summary).toBe(
+        'Unlinked "Check Electrical Load" from "Panel Upgrade"',
+      );
+      await act(async () => result.current.undoLastAction());
+      expect(
+        result.current.graph.edges.fulfills.some(
+          (e) => e.task_id === "task_dup_disc" && e.deliverable_id === "deliv_panel",
+        ),
+      ).toBe(true);
+    });
+  });
 });

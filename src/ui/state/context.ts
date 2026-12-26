@@ -10,11 +10,13 @@ import type {
   DeferralImpact,
   DeleteChildrenPolicy,
   DerivedGraphState,
+  DomainError,
   EntityId,
   ExecutionType,
   GateBallInCourt,
   IsoDate,
   IsoTimestamp,
+  MutationContext,
   PersistenceMode,
   Priority,
   Result,
@@ -33,6 +35,12 @@ import type {
   StorageAdapter,
   StorageError,
 } from "../../storage";
+import type {
+  CaptureContext,
+  CaptureEntityType,
+  CaptureSourceView,
+  PendingContactDraft,
+} from "../capture/types";
 import type { ExploreUiSessionState } from "../explore/sessionState";
 import type { FocusUiSessionState } from "../focus/filters";
 import type {
@@ -43,6 +51,8 @@ import type {
   NavigateToGraphOptions,
   PrimaryPillar,
 } from "../routing/hashRouter";
+
+export type { CaptureContext, CaptureEntityType, CaptureSourceView, PendingContactDraft };
 
 export type BootStatus =
   | "loading"
@@ -68,18 +78,6 @@ export interface UnsavedState {
   readonly pendingRemoteRevision: number | null;
 }
 
-export interface CaptureContext {
-  readonly initialEntityType?: "task" | "deliverable" | "gate" | "contact";
-  readonly defaultBallInCourt?: GateBallInCourt;
-  readonly fulfillsDeliverableId?: EntityId;
-  readonly parentTaskId?: EntityId;
-  readonly parentGateId?: EntityId;
-  readonly advancesGateId?: EntityId;
-  readonly spaceId?: EntityId;
-  readonly bundleId?: EntityId;
-  readonly contactId?: EntityId;
-}
-
 export interface CaptureProviderContract {
   readonly openCapture: (context?: CaptureContext) => void;
 }
@@ -103,6 +101,17 @@ export interface SpecsPreviewTarget {
   readonly entityId: EntityId;
 }
 
+export interface RestoredTimelineDraft {
+  readonly entityId: EntityId;
+  readonly text: string;
+  readonly seq: number;
+}
+
+export interface RestoredRefinementNote {
+  readonly text: string;
+  readonly seq: number;
+}
+
 export interface RefinementPromotionAction {
   readonly label: string;
   readonly kind:
@@ -111,9 +120,12 @@ export interface RefinementPromotionAction {
     | "add_step"
     | "cancel_entity"
     | "inspect_entity"
+    | "open_entity"
+    | "set_gate_turn"
     | "restore_pre_import"
     | "reject_other_candidates";
   readonly entityId?: EntityId;
+  readonly gateTurn?: GateBallInCourt;
   readonly bundleId?: EntityId;
   readonly candidateContactIds?: readonly EntityId[];
 }
@@ -125,10 +137,24 @@ export interface RefinementState {
   readonly targetEntityType: "task" | "gate" | "deliverable" | null;
   readonly showDatePresets: boolean;
   readonly showNoteAction: boolean;
+  readonly noteActionLabel?: string | null;
   readonly canUndo: boolean;
   readonly undoLabel: string | null;
+  readonly canUndoNote?: boolean;
+  readonly flipUndoLabel?: string | null;
   readonly promotions: readonly RefinementPromotionAction[];
 }
+
+export interface AtomicCommitFeedback {
+  readonly undoLabel: string | null;
+  readonly suppressRefinementBar?: boolean;
+  readonly reopenEntityIdOnUndo?: EntityId;
+  readonly refinement: Omit<RefinementState, "id" | "canUndo" | "undoLabel"> | null;
+}
+
+export type AtomicCommitResult<TOutput> =
+  | { readonly ok: true; readonly output: TOutput }
+  | { readonly ok: false; readonly domainError?: DomainError; readonly message: string };
 
 export type PendingDialogState =
   | { readonly kind: "defer"; readonly entityId: EntityId; readonly impact: DeferralImpact }
@@ -165,6 +191,8 @@ export interface CasaOpsAppContextValue {
   readonly graph: CasaOpsGraph;
   readonly derived: DerivedGraphState;
   readonly today: IsoDate;
+  readonly clock: () => IsoTimestamp;
+  readonly idGenerator: () => EntityId;
   readonly revision: number;
   readonly meta: BackupMetadata;
   readonly freshness: BackupFreshnessState;
@@ -229,6 +257,10 @@ export interface CasaOpsAppContextValue {
   readonly captureContext: CaptureContext | null;
   readonly openCapture: (context?: CaptureContext) => void;
   readonly closeCapture: () => void;
+  readonly discoveryExpansionTaskId: EntityId | null;
+  readonly openDiscoveryExpansion: (taskId: EntityId) => void;
+  readonly closeDiscoveryExpansion: () => void;
+  readonly hasLayer4ModalOpen: boolean;
   readonly bulkWireModal: BulkWireModalState | null;
   readonly openBulkWireModal: (state?: BulkWireModalState) => void;
   readonly closeBulkWireModal: () => void;
@@ -246,26 +278,65 @@ export interface CasaOpsAppContextValue {
   readonly dismissRefinement: () => void;
   readonly isRefinementNoteFocused: boolean;
   readonly setRefinementNoteFocused: (focused: boolean) => void;
+  readonly restoredTimelineDraft: RestoredTimelineDraft | null;
+  readonly clearRestoredTimelineDraft: () => void;
+  readonly restoredRefinementNote: RestoredRefinementNote | null;
+  readonly clearRestoredRefinementNote: () => void;
   readonly pendingDialog: PendingDialogState | null;
   readonly closePendingDialog: () => void;
   readonly copyText: (text: string) => Promise<boolean>;
   readonly onViewInGraph?: (entityId: EntityId) => void;
   readonly onExpandDiscovery?: (taskId: EntityId) => void;
+  readonly commitAtomicGraphChange: <TOutput extends { readonly graph: CasaOpsGraph }>(
+    mutate: (
+      graph: CasaOpsGraph,
+      ctx: MutationContext,
+      currentToday: IsoDate,
+    ) => Result<TOutput, DomainError>,
+    buildFeedback: (output: TOutput, previousGraph: CasaOpsGraph) => AtomicCommitFeedback,
+  ) => Promise<AtomicCommitResult<TOutput>>;
   readonly completeOrUnlock: (
     entityId: EntityId,
     options?: { readonly skipEmptyDeliverableConfirm?: boolean },
   ) => Promise<boolean>;
+  readonly setTaskOrDeliverableInProgress: (
+    entityId: EntityId,
+    inProgress: boolean,
+  ) => Promise<boolean>;
   readonly reopenEntity: (entityId: EntityId) => Promise<boolean>;
   readonly handOffEntity: (entityId: EntityId) => Promise<boolean>;
   readonly takeTurnEntity: (entityId: EntityId) => Promise<boolean>;
-  readonly setEntityBallInCourt: (entityId: EntityId, owner: GateBallInCourt) => Promise<boolean>;
+  readonly setEntityBallInCourt: (
+    entityId: EntityId,
+    owner: GateBallInCourt,
+    options?: {
+      readonly preserveFollowUpDate?: boolean;
+      readonly preserveRefinementChain?: boolean;
+    },
+  ) => Promise<boolean>;
   readonly setEntityParent: (childId: EntityId, parentId: EntityId | null) => Promise<boolean>;
   readonly updateCheckInDates: (
     targets: readonly { readonly id: EntityId; readonly entityType: "task" | "gate" }[],
     followUpDate: IsoDate | null,
     options?: { readonly preserveRefinementChain?: boolean },
   ) => Promise<boolean>;
-  readonly addNoteToEntity: (entityId: EntityId, text: string) => Promise<boolean>;
+  readonly updateGateUnlockDate: (gateId: EntityId, unlockDate: IsoDate | null) => Promise<boolean>;
+  readonly switchDiscoveryFulfillsToPrerequisite: (
+    discoveryTaskId: EntityId,
+    deliverableId: EntityId,
+    options?: { readonly suppressRefinementBar?: boolean },
+  ) => Promise<AtomicCommitResult<{ readonly graph: CasaOpsGraph }>>;
+  readonly unlinkDiscoveryFulfills: (
+    discoveryTaskId: EntityId,
+    deliverableId: EntityId,
+    options?: { readonly suppressRefinementBar?: boolean },
+  ) => Promise<AtomicCommitResult<{ readonly graph: CasaOpsGraph }>>;
+  readonly addNoteToEntity: (
+    entityId: EntityId,
+    text: string,
+    options?: { readonly source?: "timeline" | "refinement_bar" },
+  ) => Promise<boolean>;
+  readonly undoRefinementNote: () => Promise<boolean>;
   readonly dismissCancellationReviewItem: (
     entityId: EntityId,
     canceledPrereqId: EntityId,

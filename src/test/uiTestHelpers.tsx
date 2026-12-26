@@ -61,12 +61,28 @@ export function createMockAppContext(
     throw new Error("createMockAppContext failed to resolve backup freshness state");
   }
 
+  const defaultCommitAtomicGraphChange: CasaOpsAppContextValue["commitAtomicGraphChange"] = vi.fn(
+    async (mutate) => {
+      const result = mutate(graph, { now: DEFAULT_NOW, nextId: () => "mock_id_1" }, today);
+      if (!result.ok) {
+        return {
+          ok: false as const,
+          domainError: result.error,
+          message: result.error.message,
+        };
+      }
+      return { ok: true as const, output: result.value };
+    },
+  );
+
   return {
     bootStatus: isEmpty ? "empty" : "ready",
     bootError: null,
     graph,
     derived,
     today,
+    clock: () => DEFAULT_NOW,
+    idGenerator: vi.fn(() => "mock_id_1"),
     revision: 1,
     meta,
     freshness,
@@ -125,6 +141,10 @@ export function createMockAppContext(
     captureContext: null,
     openCapture: vi.fn(),
     closeCapture: vi.fn(),
+    discoveryExpansionTaskId: null,
+    openDiscoveryExpansion: vi.fn(),
+    closeDiscoveryExpansion: vi.fn(),
+    hasLayer4ModalOpen: false,
     bulkWireModal: null,
     openBulkWireModal: vi.fn(),
     closeBulkWireModal: vi.fn(),
@@ -142,17 +162,30 @@ export function createMockAppContext(
     dismissRefinement: vi.fn(),
     isRefinementNoteFocused: false,
     setRefinementNoteFocused: vi.fn(),
+    restoredTimelineDraft: null,
+    clearRestoredTimelineDraft: vi.fn(),
+    restoredRefinementNote: null,
+    clearRestoredRefinementNote: vi.fn(),
     pendingDialog: null,
     closePendingDialog: vi.fn(),
     copyText: vi.fn(async () => true),
+    commitAtomicGraphChange: defaultCommitAtomicGraphChange,
     completeOrUnlock: vi.fn(async () => true),
+    setTaskOrDeliverableInProgress: vi.fn(async () => true),
     reopenEntity: vi.fn(async () => true),
     handOffEntity: vi.fn(async () => true),
     takeTurnEntity: vi.fn(async () => true),
     setEntityBallInCourt: vi.fn(async () => true),
     setEntityParent: vi.fn(async () => true),
     updateCheckInDates: vi.fn(async () => true),
+    updateGateUnlockDate: vi.fn(async () => true),
+    switchDiscoveryFulfillsToPrerequisite: vi.fn(async () => ({
+      ok: true as const,
+      output: { graph },
+    })),
+    unlinkDiscoveryFulfills: vi.fn(async () => ({ ok: true as const, output: { graph } })),
     addNoteToEntity: vi.fn(async () => true),
+    undoRefinementNote: vi.fn(async () => true),
     dismissCancellationReviewItem: vi.fn(async () => true),
     dismissAllCancellationReviews: vi.fn(async () => true),
     resumeDeferredTargets: vi.fn(async () => true),
