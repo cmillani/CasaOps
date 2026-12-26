@@ -40,3 +40,9 @@ jobs:
 
       - name: Production PWA build
         run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Real-browser UI invariants and WCAG contrast gate (Playwright)
+        run: npm run test:e2e

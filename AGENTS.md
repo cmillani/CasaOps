@@ -32,7 +32,7 @@ CasaOps is built as a **zero-backend, privacy-first, offline-first static PWA** 
 
 - **Language**: TypeScript (`strict: true`, no implicit `any`, no unsafe casts without explicit validation).
 - **Frontend & PWA**: Vite + React (`vite-plugin-pwa`).
-- **Testing & Coverage**: Vitest + React Testing Library.
+- **Testing & Coverage**: Vitest + React Testing Library + Playwright (`@axe-core/playwright` for real-browser accessibility and layout invariants).
 - **Linting & Formatting**: Biome + `tsc --noEmit`.
 - **Hosting & CI/CD**: GitHub Actions + GitHub Pages (deployed automatically from `main`).
 - **Persistence (Phase 1)**: Local browser **IndexedDB** + versioned **JSON Export/Import** behind a clean `StorageAdapter` interface.
@@ -44,7 +44,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 
 - `src/domain/` — **Pure domain logic only** (types, invariants, DAG cycle detection, computed blocking, ball-in-court derivation, priority/combo queries, JSON schema validation & migrations). Zero React, DOM, IndexedDB, or network imports.
 - `src/storage/` — Persistence adapters (`StorageAdapter`, IndexedDB implementation, JSON export/import, future `SyncAdapter`).
-- `src/ui/` — React components, views, state bindings, and graph visualization consuming `src/domain/` and `src/storage/`.
+- `src/ui/` — React components, views, state bindings, and graph visualization consuming `src/domain/`, `src/storage/`, and the canonical design tokens in `src/ui/styles/tokens.css` (governed by `docs/design-system.md` and enforced by `src/test/designSystemBoundary.test.ts`).
 
 ## 5. Engineering Methodology
 
@@ -55,14 +55,14 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 - **Issue-to-PR traceability:** Link every PR to its originating GitHub Issue using `Closes #<n>` (or `Refs #<n>` when splitting a spec PR from an implementation PR).
 
 ### Spec-Driven Development
-1. **Foundational specs first**: Complete and agree on `docs/domain-model.md` and `docs/ux-views.md` before scaffolding application features.
-2. **Per-feature specs**: Every feature evolution tracked in a GitHub Issue translates into a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria before writing production code.
+1. **Foundational specs first**: Complete and agree on `docs/domain-model.md`, `docs/ux-views.md`, and `docs/design-system.md` before scaffolding or evolving application features.
+2. **Per-feature specs**: Every feature evolution tracked in a GitHub Issue translates into a concise spec in `docs/specs/<feature>.md` covering rules, invariants, edge cases, and numbered acceptance criteria before writing production code. Any spec touching `src/ui/` **must** include a `## UI & Visual Invariants` section (tokens/themes, `--z-*` elevation & mobile chrome clearance, narrow-viewport stress geometry, and `e2e/ui-audit-scenarios.ts` entries).
 3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
 4. **Parallel slice delivery (`spec-delivery`)**: For non-trivial specs that benefit from smaller reviewable sub-PRs and parallel TDD execution, follow `.agents/skills/spec-delivery/SKILL.md`—decomposing the spec into a wave-ordered slice DAG on `"pro"` tier (`casaops-planner` or flagship coordinator), then implementing disjoint slices in parallel inside isolated git worktrees on `"flash"` tier (`casaops-implementer`).
 
 ### Multi-Agent Feature Validation Loop
-- Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
-- The loop pairs **3–6 independent, blind User agents** (hard floor of **3**, Iteration 1 cap of **6**, sized to scope with distinct user archetypes and coverage lenses, plus **at most 1 fresh blind User** on re-test for cold-eyes validation—zero coaching or bias) with **1 PM** (optional on focused 3–4 User runs), **1 Designer** (covering UX flows and visual/interactive validation on UI deliveries), and **1 Engineer**, iterating until **100% of active User agents give a green light**.
+- Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`, `docs/design-system.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
+- The loop pairs **3–6 independent, blind User agents** (hard floor of **3**, Iteration 1 cap of **6**, sized to scope with distinct user archetypes and coverage lenses, plus **at most 1 fresh blind User** on re-test for cold-eyes validation—zero coaching or bias) with **1 PM** (optional on focused 3–4 User runs), **1 Designer** (covering UX flows and mandatory real-browser screenshot inspection across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + active overlays on UI deliveries), and **1 Engineer**, iterating until **100% of active User agents give a green light**.
 - **Model tiering & efficiency:** Prefer the static `.agents/agents/casaops-*.md` subagents with explicit `Model` tiers (`"flash"` for Users, PM, and routine Designer passes; `"inherit"` for Engineer and foundational UX/domain passes), enforce output budgets, and run Step 3 as a parallel hub-and-spoke alignment instead of unbounded peer-to-peer chat.
 - Small bug fixes (`fix:`), internal refactors (`refactor:`) with no user-facing change, and minor maintenance (`chore:`) are exempt.
 
@@ -72,6 +72,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
   2. Implement the minimal code required to pass the tests.
   3. Refactor for clarity and modularity while keeping all checks green.
 - Every bug fix must start with a regression test reproducing the issue before applying the fix.
+- Every new UI view, primary segment/tab, or fixed overlay must register its populated state in `e2e/ui-audit-scenarios.ts` so `npm run test:e2e` audits its contrast, geometry, and non-occlusion across `light`/`dark` and `mobile`/`desktop`.
 
 ### Code Coverage Targets (Blocking CI Gate)
 - **Core domain (`src/domain/`)**: **≥ 90%** statement, branch, function, and line coverage.
@@ -103,8 +104,9 @@ GitHub Actions workflows enforce (and local development should run before pushin
 - **On every Pull Request to `main` (blocking check: `PR Quality Gate` in `.github/workflows/ci.yml`)**:
   1. Lint & format check: `npm run check` (`biome check .`; auto-fix locally with `npm run check:write`)
   2. Typecheck (including isolated pure domain check `tsconfig.domain.json`): `npm run typecheck` (`tsc --noEmit -p tsconfig.domain.json && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json`)
-  3. Unit/component test suite + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global): `npm run test:coverage` (`vitest run --coverage`; fast run without coverage via `npm test`)
+  3. Unit/component test suite + architectural/design-system boundary tests + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global): `npm run test:coverage` (`vitest run --coverage`; fast run without coverage via `npm test`)
   4. Production PWA build verification: `npm run build` (`vite build`, defaulting to `VITE_BASE_PATH=/`; local dev server via `npm run dev`)
+  5. Real-browser UI invariants & WCAG contrast gate (Playwright + `@axe-core/playwright` across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + concurrent fixed overlays): `npm run test:e2e`
 - **On merge to `main` (`.github/workflows/deploy.yml`)**:
   - Run full verification (`check`, `typecheck`, `test:coverage`, `npm run build` with `VITE_BASE_PATH` resolved automatically from `actions/configure-pages`) and automatically deploy the static PWA to **GitHub Pages**.
 - **Branch protection invariant**:

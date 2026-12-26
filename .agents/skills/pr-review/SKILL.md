@@ -35,6 +35,7 @@ Evaluate the PR diff and related repository files against every category below:
 | **4. Spec-Driven & TDD Discipline** | Non-trivial behavior aligns with `docs/domain-model.md`, `docs/ux-views.md`, or `docs/specs/*.md`; meaningful behavioral/edge-case tests (no coverage padding); regression tests for bug fixes. | `High` / `Medium` |
 | **5. English-Only Repository Policy** | All committed code, comments, docs, filenames, commit messages, branch names, and PR title/body are strictly in English. | `High` |
 | **6. Git & CI Hygiene** | Conventional Commits title/commits, small focused PR scope, branch protection ruleset invariant honored if blocking CI checks change. | `Medium` / `Low` |
+| **7. Visual Design System, Dark Mode & Fixed Chrome** | For PRs touching `src/ui/` or UI specs: zero undefined CSS custom properties, zero hardcoded literal colors outside `src/ui/styles/tokens.css`, light/dark token parity maintained, official `--z-*` elevation tokens on `position: fixed` surfaces, mobile `bottomNav`/`FAB`/safe-area clearance, uniform `[role="tablist"]` tab heights, and new views/segments/overlays registered in `e2e/ui-audit-scenarios.ts`. | `High` |
 
 ### Verdict Policy
 
@@ -82,8 +83,8 @@ Evaluate the PR diff and related repository files against every category below:
    - Do **not** re-read `AGENTS.md` or `.agents/skills/pr-review/SKILL.md` when already loaded in your context (unless verifying a diff that edits them). Read referenced specs in `docs/` or full surrounding files only when diff context alone is insufficient.
 
 2. **Analyze thoroughly**:
-   - Check every changed file against the 6 checklist categories.
-   - Rely on `gh pr checks` for lint, typecheck, coverage, and build status instead of re-running local `npm run test:coverage` or `npm run build` inside the reviewer subagent; run targeted local verification only when CI is absent or a specific defect needs reproduction.
+   - Check every changed file against the 7 checklist categories.
+   - Rely on `gh pr checks` for lint, typecheck, coverage, build, and E2E status instead of re-running local `npm run test:coverage`, `npm run build`, or `npm run test:e2e` inside the reviewer subagent; run targeted local verification only when CI is absent or a specific defect needs reproduction.
    - Classify each finding with severity (`Critical`, `High`, `Medium`, `Low`), exact `path`, exact right-side `line` number within the diff hunk, why it matters, and a concrete fix.
 
 3. **Post a single consolidated GitHub PR Review**:
@@ -94,7 +95,7 @@ Evaluate the PR diff and related repository files against every category below:
    {
      "commit_id": "<HEAD_REF_OID>",
      "event": "COMMENT",
-     "body": "## Automated Subagent PR Review — <VERDICT>\n\n**Summary:** ...\n\n**Findings:** Critical: 0 | High: 0 | Medium: 0 | Low: 0\n\n### Checklist\n- [x] Privacy & Public Repo Hygiene\n- [x] English-Only Policy\n- [x] Architecture & Boundaries\n- [x] Correctness & Security\n- [x] Spec & TDD Alignment\n- [x] Git & CI Hygiene",
+     "body": "## Automated Subagent PR Review — <VERDICT>\n\n**Summary:** ...\n\n**Findings:** Critical: 0 | High: 0 | Medium: 0 | Low: 0\n\n### Checklist\n- [x] Privacy & Public Repo Hygiene\n- [x] English-Only Policy\n- [x] Architecture & Boundaries\n- [x] Correctness & Security\n- [x] Spec & TDD Alignment\n- [x] Git & CI Hygiene\n- [x] Visual Design System, Dark Mode & Fixed Chrome",
      "comments": [
        {
          "path": "path/to/file.ts",
