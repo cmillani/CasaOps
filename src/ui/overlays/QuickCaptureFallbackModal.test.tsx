@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   createBundle,
+  createContact,
   createDeliverable,
   createEmptyGraph,
+  createGate,
   createSpace,
   createTask,
 } from "../../domain";
@@ -47,6 +49,18 @@ function buildGraph() {
   );
   if (!b.ok) throw new Error(b.error.message);
   graph = b.value.graph;
+
+  const g = createGate(graph, { title: "Permit Approval" }, { now: NOW, nextId: () => "gate_1" });
+  if (!g.ok) throw new Error(g.error.message);
+  graph = g.value.graph;
+
+  const c = createContact(
+    graph,
+    { name: "Alex Plumber", role_or_trade: "Plumber" },
+    { now: NOW, nextId: () => "contact_1" },
+  );
+  if (!c.ok) throw new Error(c.error.message);
+  graph = c.value.graph;
 
   return graph;
 }
@@ -246,6 +260,125 @@ describe("QuickCaptureFallbackModal", () => {
           title: "City permit issued",
           spaceId: null,
           bundleId: null,
+        }),
+      );
+    });
+  });
+
+  it("honors parentGateId, advancesGateId, and contactId context chips (AC-11)", async () => {
+    const user = userEvent.setup();
+
+    // 1. Sub-gate with parentGateId and contactId
+    const { ctx: gateCtx, unmount } = renderModal({
+      initialEntityType: "gate",
+      parentGateId: "gate_1",
+      contactId: "contact_1",
+    });
+
+    expect(screen.getByText(/Part of: Permit Approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/Contact: Alex Plumber/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/title/i), "Structural review sign-off");
+    await user.click(screen.getByRole("button", { name: /create gate/i }));
+
+    await waitFor(() => {
+      expect(gateCtx.createFallbackEntity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: "gate",
+          title: "Structural review sign-off",
+          parentGateId: "gate_1",
+          contactId: "contact_1",
+        }),
+      );
+    });
+    unmount();
+
+    // 2. Task pushing a gate with advancesGateId and contactId
+    const { ctx: taskCtx } = renderModal({
+      initialEntityType: "task",
+      advancesGateId: "gate_1",
+      contactId: "contact_1",
+    });
+
+    expect(screen.getByText(/Pushes: Permit Approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/Contact: Alex Plumber/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/title/i), "Submit updated drawings");
+    await user.click(screen.getByRole("button", { name: /create task/i }));
+
+    await waitFor(() => {
+      expect(taskCtx.createFallbackEntity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: "task",
+          title: "Submit updated drawings",
+          advancesGateId: "gate_1",
+          contactId: "contact_1",
+        }),
+      );
+    });
+  });
+
+  it("shows discovery/outreach advisory under fulfillsDeliverableId with 1-tap toggle to Link as Blocked By instead (AC-10)", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderModal({
+      initialEntityType: "task",
+      fulfillsDeliverableId: "deliv_1",
+    });
+
+    // Select outreach execution type
+    await user.selectOptions(screen.getByLabelText(/Execution Type/i), "outreach");
+
+    expect(
+      screen.getByText(
+        /Research and quote outreach usually run before a deliverable rather than completing it\./i,
+      ),
+    ).toBeInTheDocument();
+
+    const blockedByBtn = screen.getByRole("button", { name: /Link as Blocked By instead/i });
+    const keepDeliveryBtn = screen.getByRole("button", { name: /Keep as delivery step/i });
+    expect(blockedByBtn).toBeInTheDocument();
+    expect(keepDeliveryBtn).toBeInTheDocument();
+
+    await user.click(blockedByBtn);
+    expect(blockedByBtn).toHaveAttribute("aria-pressed", "true");
+
+    await user.type(screen.getByLabelText(/title/i), "Get countertop quotes");
+    await user.click(screen.getByRole("button", { name: /create task/i }));
+
+    await waitFor(() => {
+      expect(ctx.createFallbackEntity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: "task",
+          title: "Get countertop quotes",
+          executionType: "outreach",
+          fulfillsDeliverableId: null,
+          dependsOnDeliverableId: "deliv_1",
+        }),
+      );
+    });
+  });
+
+  it("allows keeping discovery task as a delivery step when explicitly selected (AC-10)", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderModal({
+      initialEntityType: "task",
+      fulfillsDeliverableId: "deliv_1",
+    });
+
+    await user.selectOptions(screen.getByLabelText(/Execution Type/i), "discovery");
+    await user.click(screen.getByRole("button", { name: /Link as Blocked By instead/i }));
+    await user.click(screen.getByRole("button", { name: /Keep as delivery step/i }));
+
+    await user.type(screen.getByLabelText(/title/i), "Check quartz seam options");
+    await user.click(screen.getByRole("button", { name: /create task/i }));
+
+    await waitFor(() => {
+      expect(ctx.createFallbackEntity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: "task",
+          title: "Check quartz seam options",
+          executionType: "discovery",
+          fulfillsDeliverableId: "deliv_1",
         }),
       );
     });
