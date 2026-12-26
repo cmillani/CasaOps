@@ -1,7 +1,11 @@
 import {
   type AnyNodeStatus,
   type BlockingReason,
+  type BundleContactRole,
+  type BundleKind,
+  type CandidateEdgeDirectionHint,
   type CasaOpsGraph,
+  type CycleHintCode,
   type EntityType,
   type ExecutionType,
   type GateBallInCourt,
@@ -9,6 +13,65 @@ import {
   type Priority,
   type TimelineEntry,
 } from "../../domain";
+import type { ExplorePerspective } from "../routing/hashRouter";
+
+export interface ExplorePerspectiveMeta {
+  readonly id: ExplorePerspective;
+  readonly label: string;
+  readonly singularLabel: string;
+  readonly hint: string;
+}
+
+export const EXPLORE_PERSPECTIVE_META: Record<ExplorePerspective, ExplorePerspectiveMeta> = {
+  spaces: {
+    id: "spaces",
+    label: "Spaces",
+    singularLabel: "Space",
+    hint: "Rooms and zones in your home, plus pinned room measurements and links",
+  },
+  gates: {
+    id: "gates",
+    label: "Gates",
+    singularLabel: "Gate",
+    hint: "External blockers, approvals, or future unlock dates",
+  },
+  deliverables: {
+    id: "deliverables",
+    label: "Deliverables",
+    singularLabel: "Deliverable",
+    hint: "Finished physical outcomes or installations to complete in your home",
+  },
+  tasks: {
+    id: "tasks",
+    label: "Tasks",
+    singularLabel: "Task",
+    hint: "Concrete steps to do yourself, buy, quote, or research",
+  },
+  bundles: {
+    id: "bundles",
+    label: "Bundles",
+    singularLabel: "Bundle",
+    hint: "Cross-room vendor combos, work windows, or purchase batches — groups items without blocking them",
+  },
+  contacts: {
+    id: "contacts",
+    label: "Contacts",
+    singularLabel: "Contact",
+    hint: "Vendors, contractors, providers, and helpers",
+  },
+};
+
+export const BUNDLE_KIND_LABELS: Record<BundleKind, string> = {
+  vendor_quote: "Vendor Quote",
+  work_window: "Work Window",
+  purchase_batch: "Purchase Batch",
+};
+
+export const BUNDLE_CONTACT_ROLE_LABELS: Record<BundleContactRole, string> = {
+  selected: "Selected",
+  candidate: "Candidate",
+  rejected: "Rejected",
+};
 
 export const PRIORITY_LABELS: Record<Priority, { readonly short: string; readonly full: string }> =
   {
@@ -28,10 +91,47 @@ export const EXECUTION_TYPE_LABELS: Record<ExecutionType | "tbd", string> = {
   tbd: "TBD",
 };
 
+export const EXECUTION_TYPE_HINTS: Record<ExecutionType | "tbd", string> = {
+  diy: "Do it yourself",
+  outreach: "Quotes or messages",
+  purchase: "Buy item or material",
+  vendor: "Contractor work",
+  coordination: "Logistics or handoffs",
+  discovery: "Research or scoping",
+  tbd: "Type not set yet",
+};
+
 export const BALL_IN_COURT_LABELS: Record<GateBallInCourt, string> = {
   me: "My Turn",
   external: "Waiting on External",
   none: "Passive / Date-Driven",
+};
+
+export const BALL_IN_COURT_HINTS: Record<GateBallInCourt, string> = {
+  me: "You can act now",
+  external: "Waiting on someone else",
+  none: "Waits for a calendar date or outside event with no active owner",
+};
+
+export const WAITING_ON_PAUSED_WORK_LABEL = "Waiting on paused work";
+
+export const CYCLE_DIRECTION_HINT_LABELS: Record<CandidateEdgeDirectionHint, string> = {
+  already_blocks_target: "Already blocks this item",
+  waits_on_target: "Already waits on this item",
+  already_ancestor: "Already part of this hierarchy",
+  target_already_resolved: "Item is already finished",
+  self_reference: "Cannot link an item to itself",
+  duplicate: "Already linked",
+  invalid_endpoint: "Cannot link these item types",
+};
+
+export const CYCLE_HINT_CODE_GUIDANCE: Record<CycleHintCode, string> = {
+  use_depends_on_instead_of_fulfills:
+    "Use Blocked By instead of Work to Deliver This when one step must happen before another.",
+  use_depends_on_instead_of_parent_of:
+    "Use Blocked By instead of nesting under a parent when one item simply waits on another.",
+  existing_precedence_conflict:
+    "Remove or reverse an existing link in this chain to avoid a circular dependency.",
 };
 
 export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
@@ -157,4 +257,38 @@ export function describeBlockingReasons(
     return "Not blocked";
   }
   return `Blocked by ${parts.join(", ")}`;
+}
+
+export function describeGateUnlockGuard(
+  blockingReasons: readonly BlockingReason[],
+  lockedSubGateCount: number,
+): string | null {
+  let dependsOnCount = 0;
+  let otherNonDateCount = 0;
+
+  for (const reason of blockingReasons) {
+    if (reason.kind === "depends_on") {
+      dependsOnCount += 1;
+    } else if (reason.kind !== "unlock_date") {
+      otherNonDateCount += 1;
+    }
+  }
+
+  const parts: string[] = [];
+  if (dependsOnCount > 0) {
+    parts.push(`${dependsOnCount} open ${dependsOnCount === 1 ? "prerequisite" : "prerequisites"}`);
+  }
+  if (otherNonDateCount > 0) {
+    parts.push(`${otherNonDateCount} other ${otherNonDateCount === 1 ? "blocker" : "blockers"}`);
+  }
+  if (lockedSubGateCount > 0) {
+    parts.push(
+      `${lockedSubGateCount} locked ${lockedSubGateCount === 1 ? "sub-gate" : "sub-gates"}`,
+    );
+  }
+
+  if (parts.length === 0) {
+    return null;
+  }
+  return `Cannot unlock yet: waiting on ${parts.join(" and ")}`;
 }

@@ -1,82 +1,185 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseHashRoute, serializeHashRoute, useHashRouter } from "./hashRouter";
+import {
+  EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY,
+  EXPLORE_PERSPECTIVES,
+  parseHashRoute,
+  readLastExplorePerspective,
+  serializeHashRoute,
+  useHashRouter,
+} from "./hashRouter";
 
 describe("hashRouter pure parsing & serialization", () => {
-  it("normalizes empty, root, and unknown hashes to #/focus/do-now", () => {
-    for (const raw of [
-      "",
-      "#",
-      "#/",
-      "#/unknown",
-      "#/focus",
-      "#/focus/invalid",
-      "#/explore/extra",
-    ]) {
+  it("normalizes empty, root, and unknown non-explore hashes to #/focus/do-now", () => {
+    for (const raw of ["", "#", "#/", "#/unknown", "#/focus", "#/focus/invalid"]) {
       const parsed = parseHashRoute(raw);
       expect(parsed.route).toEqual({
         pillar: "focus",
         focusSegment: "do-now",
+        explorePerspective: "spaces",
         inspectId: null,
       });
       expect(parsed.needsNormalization).toBe(true);
     }
   });
 
-  it("parses canonical routes without flagging normalization", () => {
+  it("normalizes bare #/explore, #/explore/, and #/explore/<unknown> to fallback perspective while preserving ?inspect", () => {
+    for (const raw of ["#/explore", "#/explore/", "#/explore/extra", "#/explore/spaces/extra"]) {
+      const parsedDefault = parseHashRoute(raw);
+      expect(parsedDefault.route).toEqual({
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      });
+      expect(parsedDefault.needsNormalization).toBe(true);
+
+      const parsedFallback = parseHashRoute(`${raw}?inspect=bundle_1`, "bundles");
+      expect(parsedFallback.route).toEqual({
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "bundles",
+        inspectId: "bundle_1",
+      });
+      expect(parsedFallback.needsNormalization).toBe(true);
+    }
+  });
+
+  it("parses canonical routes across focus, all 6 explore perspectives, and graph without flagging normalization", () => {
     expect(parseHashRoute("#/focus/do-now")).toEqual({
-      route: { pillar: "focus", focusSegment: "do-now", inspectId: null },
+      route: {
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
       needsNormalization: false,
     });
     expect(parseHashRoute("#/focus/waiting")).toEqual({
-      route: { pillar: "focus", focusSegment: "waiting", inspectId: null },
+      route: {
+        pillar: "focus",
+        focusSegment: "waiting",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
       needsNormalization: false,
     });
     expect(parseHashRoute("#/focus/blocked?inspect=task_123")).toEqual({
-      route: { pillar: "focus", focusSegment: "blocked", inspectId: "task_123" },
+      route: {
+        pillar: "focus",
+        focusSegment: "blocked",
+        explorePerspective: "spaces",
+        inspectId: "task_123",
+      },
       needsNormalization: false,
     });
-    expect(parseHashRoute("#/explore")).toEqual({
-      route: { pillar: "explore", focusSegment: "do-now", inspectId: null },
+    for (const perspective of EXPLORE_PERSPECTIVES) {
+      expect(parseHashRoute(`#/explore/${perspective}`)).toEqual({
+        route: {
+          pillar: "explore",
+          focusSegment: "do-now",
+          explorePerspective: perspective,
+          inspectId: null,
+        },
+        needsNormalization: false,
+      });
+    }
+    expect(parseHashRoute("#/explore/bundles?inspect=bundle_glazing")).toEqual({
+      route: {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "bundles",
+        inspectId: "bundle_glazing",
+      },
       needsNormalization: false,
     });
     expect(parseHashRoute("#/graph?inspect=gate_9")).toEqual({
-      route: { pillar: "graph", focusSegment: "do-now", inspectId: "gate_9" },
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "gate_9",
+      },
       needsNormalization: false,
     });
   });
 
   it("normalizes empty inspect params and extra query params", () => {
     expect(parseHashRoute("#/focus/waiting?inspect=")).toEqual({
-      route: { pillar: "focus", focusSegment: "waiting", inspectId: null },
+      route: {
+        pillar: "focus",
+        focusSegment: "waiting",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
       needsNormalization: true,
     });
     expect(parseHashRoute("#/focus/do-now?extra=1&inspect=task_1")).toEqual({
-      route: { pillar: "focus", focusSegment: "do-now", inspectId: "task_1" },
+      route: {
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "task_1",
+      },
       needsNormalization: true,
     });
   });
 
   it("serializes routes canonically and encodes inspectId", () => {
-    expect(serializeHashRoute({ pillar: "focus", focusSegment: "do-now", inspectId: null })).toBe(
-      "#/focus/do-now",
-    );
     expect(
-      serializeHashRoute({ pillar: "explore", focusSegment: "waiting", inspectId: null }),
-    ).toBe("#/explore");
+      serializeHashRoute({
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      }),
+    ).toBe("#/focus/do-now");
     expect(
-      serializeHashRoute({ pillar: "graph", focusSegment: "blocked", inspectId: "task_a b" }),
+      serializeHashRoute({
+        pillar: "explore",
+        focusSegment: "waiting",
+        explorePerspective: "contacts",
+        inspectId: null,
+      }),
+    ).toBe("#/explore/contacts");
+    expect(
+      serializeHashRoute({
+        pillar: "graph",
+        focusSegment: "blocked",
+        explorePerspective: "gates",
+        inspectId: "task_a b",
+      }),
     ).toBe("#/graph?inspect=task_a%20b");
+  });
+
+  it("reads last explore perspective safely from localStorage with fallback to spaces", () => {
+    window.localStorage.clear();
+    expect(readLastExplorePerspective()).toBe("spaces");
+
+    window.localStorage.setItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY, "deliverables");
+    expect(readLastExplorePerspective()).toBe("deliverables");
+
+    window.localStorage.setItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY, "invalid_tab");
+    expect(readLastExplorePerspective()).toBe("spaces");
+
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("Blocked storage");
+    });
+    expect(readLastExplorePerspective()).toBe("spaces");
+    getItemSpy.mockRestore();
+    window.localStorage.clear();
   });
 });
 
 describe("useHashRouter hook", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/CasaOps/");
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/");
   });
 
@@ -89,6 +192,7 @@ describe("useHashRouter hook", () => {
     expect(result.current.route).toEqual({
       pillar: "focus",
       focusSegment: "do-now",
+      explorePerspective: "spaces",
       inspectId: null,
     });
     expect(replaceSpy).toHaveBeenCalledTimes(1);
@@ -97,7 +201,42 @@ describe("useHashRouter hook", () => {
     expect(window.location.hash).toBe("#/focus/do-now");
   });
 
-  it("switches pillars and focus segments while preserving subpath", () => {
+  it("resolves bare #/explore and #/explore/<unknown> to lastPerspective via replaceState preserving ?inspect and persists valid perspective visits (AC-1)", () => {
+    window.localStorage.setItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY, "bundles");
+    window.history.replaceState(null, "", "/CasaOps/#/explore?inspect=bundle_glazing");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const pushSpy = vi.spyOn(window.history, "pushState");
+
+    const { result } = renderHook(() => useHashRouter());
+
+    expect(result.current.route).toEqual({
+      pillar: "explore",
+      focusSegment: "do-now",
+      explorePerspective: "bundles",
+      inspectId: "bundle_glazing",
+    });
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/explore/bundles?inspect=bundle_glazing");
+
+    act(() => {
+      result.current.navigateExplorePerspective("contacts");
+    });
+    expect(result.current.route.explorePerspective).toBe("contacts");
+    expect(window.location.hash).toBe("#/explore/contacts?inspect=bundle_glazing");
+    expect(window.localStorage.getItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY)).toBe("contacts");
+
+    // Manual hashchange to #/explore/unknown resolves to lastPerspective ("contacts") via replaceState
+    act(() => {
+      window.location.hash = "#/explore/unknown?inspect=contact_1";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(result.current.route.explorePerspective).toBe("contacts");
+    expect(result.current.route.inspectId).toBe("contact_1");
+    expect(window.location.hash).toBe("#/explore/contacts?inspect=contact_1");
+  });
+
+  it("switches pillars, focus segments, and explore perspectives while preserving subpath", () => {
     window.history.replaceState(null, "", "/CasaOps/#/focus/do-now");
     const { result } = renderHook(() => useHashRouter());
 
@@ -112,7 +251,15 @@ describe("useHashRouter hook", () => {
       result.current.navigatePillar("explore");
     });
     expect(result.current.route.pillar).toBe("explore");
-    expect(window.location.hash).toBe("#/explore");
+    expect(result.current.route.explorePerspective).toBe("spaces");
+    expect(window.location.hash).toBe("#/explore/spaces");
+
+    act(() => {
+      result.current.navigateExplorePerspective("gates");
+    });
+    expect(result.current.route.explorePerspective).toBe("gates");
+    expect(window.location.hash).toBe("#/explore/gates");
+    expect(window.localStorage.getItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY)).toBe("gates");
 
     act(() => {
       result.current.navigatePillar("focus");
@@ -295,6 +442,7 @@ describe("useHashRouter hook", () => {
     expect(result.current.route).toEqual({
       pillar: "focus",
       focusSegment: "do-now",
+      explorePerspective: "spaces",
       inspectId: null,
     });
     expect(window.location.hash).toBe("#/focus/do-now");

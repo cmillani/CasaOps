@@ -3,10 +3,24 @@ import type { EntityId } from "../../domain";
 
 export type PrimaryPillar = "focus" | "explore" | "graph";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
+export type ExplorePerspective =
+  "spaces" | "gates" | "deliverables" | "tasks" | "bundles" | "contacts";
+
+export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
+  "spaces",
+  "gates",
+  "deliverables",
+  "tasks",
+  "bundles",
+  "contacts",
+];
+
+export const EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY = "casaops.ui.explore.lastPerspective.v1";
 
 export interface AppRoute {
   readonly pillar: PrimaryPillar;
   readonly focusSegment: FocusSegment;
+  readonly explorePerspective: ExplorePerspective;
   readonly inspectId: EntityId | null;
 }
 
@@ -20,6 +34,7 @@ export interface UseHashRouterResult {
   readonly drawerStack: readonly EntityId[];
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
+  readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
   readonly openInspect: (entityId: EntityId) => void;
   readonly pushInspect: (entityId: EntityId) => void;
   readonly popInspect: () => void;
@@ -30,12 +45,14 @@ export interface UseHashRouterResult {
 interface RouterHistoryState {
   readonly casaopsDrawerStack: readonly EntityId[];
   readonly focusSegment: FocusSegment;
+  readonly explorePerspective?: ExplorePerspective;
   readonly casaopsPushedInspectDepth: number;
 }
 
 const DEFAULT_ROUTE: AppRoute = {
   pillar: "focus",
   focusSegment: "do-now",
+  explorePerspective: "spaces",
   inspectId: null,
 };
 
@@ -43,15 +60,61 @@ function isFocusSegment(value: string): value is FocusSegment {
   return value === "do-now" || value === "waiting" || value === "blocked";
 }
 
+function isExplorePerspective(value: string): value is ExplorePerspective {
+  return (
+    value === "spaces" ||
+    value === "gates" ||
+    value === "deliverables" ||
+    value === "tasks" ||
+    value === "bundles" ||
+    value === "contacts"
+  );
+}
+
+export function readLastExplorePerspective(): ExplorePerspective {
+  if (typeof window === "undefined") {
+    return "spaces";
+  }
+  try {
+    const raw = window.localStorage.getItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY);
+    if (raw !== null && isExplorePerspective(raw)) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return "spaces";
+}
+
+function writeLastExplorePerspective(perspective: ExplorePerspective): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY, perspective);
+  } catch {
+    // Ignore storage quota or restricted browsing errors
+  }
+}
+
 export function serializeHashRoute(route: AppRoute): string {
-  const basePath = route.pillar === "focus" ? `#/focus/${route.focusSegment}` : `#/${route.pillar}`;
+  const basePath =
+    route.pillar === "focus"
+      ? `#/focus/${route.focusSegment}`
+      : route.pillar === "explore"
+        ? `#/explore/${route.explorePerspective}`
+        : `#/${route.pillar}`;
   if (route.inspectId !== null && route.inspectId.length > 0) {
     return `${basePath}?inspect=${encodeURIComponent(route.inspectId)}`;
   }
   return basePath;
 }
 
-export function parseHashRoute(rawHash: string): ParsedHashRoute {
+export function parseHashRoute(
+  rawHash: string,
+  fallbackExplorePerspective?: ExplorePerspective,
+): ParsedHashRoute {
+  const fallbackExplore: ExplorePerspective = fallbackExplorePerspective ?? "spaces";
   const stripped = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
   const queryIndex = stripped.indexOf("?");
   const pathPart = queryIndex === -1 ? stripped : stripped.slice(0, queryIndex);
@@ -64,7 +127,11 @@ export function parseHashRoute(rawHash: string): ParsedHashRoute {
   const trimmedPath = pathPart.replace(/^\/+/, "").replace(/\/+$/, "");
   const segments = trimmedPath === "" ? [] : trimmedPath.split("/");
 
-  let route: AppRoute = { ...DEFAULT_ROUTE, inspectId };
+  let route: AppRoute = {
+    ...DEFAULT_ROUTE,
+    explorePerspective: fallbackExplore,
+    inspectId,
+  };
 
   if (segments[0] === "focus") {
     const segmentCandidate = segments.length === 2 ? segments[1] : undefined;
@@ -72,19 +139,27 @@ export function parseHashRoute(rawHash: string): ParsedHashRoute {
       route = {
         pillar: "focus",
         focusSegment: segmentCandidate,
+        explorePerspective: fallbackExplore,
         inspectId,
       };
     }
-  } else if (segments[0] === "explore" && segments.length === 1) {
+  } else if (segments[0] === "explore") {
+    const perspectiveCandidate = segments.length === 2 ? segments[1] : undefined;
+    const explorePerspective: ExplorePerspective =
+      perspectiveCandidate !== undefined && isExplorePerspective(perspectiveCandidate)
+        ? perspectiveCandidate
+        : fallbackExplore;
     route = {
       pillar: "explore",
       focusSegment: "do-now",
+      explorePerspective,
       inspectId,
     };
   } else if (segments[0] === "graph" && segments.length === 1) {
     route = {
       pillar: "graph",
       focusSegment: "do-now",
+      explorePerspective: fallbackExplore,
       inspectId,
     };
   }
@@ -112,12 +187,16 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
   const rawSegment = record.focusSegment;
   const focusSegment: FocusSegment =
     typeof rawSegment === "string" && isFocusSegment(rawSegment) ? rawSegment : "do-now";
+  const rawExplore = record.explorePerspective;
+  const explorePerspective =
+    typeof rawExplore === "string" && isExplorePerspective(rawExplore) ? rawExplore : undefined;
   const rawDepth = record.casaopsPushedInspectDepth;
   const casaopsPushedInspectDepth =
     typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 0 ? rawDepth : 0;
   return {
     casaopsDrawerStack: rawStack,
     focusSegment,
+    ...(explorePerspective !== undefined ? { explorePerspective } : {}),
     casaopsPushedInspectDepth,
   };
 }
@@ -131,7 +210,8 @@ function createInitialRouterState(): RouterInternalState {
   if (typeof window === "undefined") {
     return { route: DEFAULT_ROUTE, drawerStack: [] };
   }
-  const parsed = parseHashRoute(window.location.hash);
+  const lastExplore = readLastExplorePerspective();
+  const parsed = parseHashRoute(window.location.hash, lastExplore);
   const historyState = readHistoryState(window.history.state);
   const stackFromHistory =
     historyState !== null &&
@@ -147,9 +227,13 @@ function createInitialRouterState(): RouterInternalState {
     parsed.route.pillar === "focus"
       ? parsed.route.focusSegment
       : (historyState?.focusSegment ?? parsed.route.focusSegment);
+  const explorePerspective =
+    parsed.route.pillar === "explore"
+      ? parsed.route.explorePerspective
+      : (historyState?.explorePerspective ?? lastExplore);
 
   return {
-    route: { ...parsed.route, focusSegment },
+    route: { ...parsed.route, focusSegment, explorePerspective },
     drawerStack: stackFromHistory,
   };
 }
@@ -172,12 +256,17 @@ export function useHashRouter(): UseHashRouterResult {
       pushedInspectDepthRef.current = nextPushedDepth;
       setState(nextState);
 
+      if (nextRoute.pillar === "explore") {
+        writeLastExplorePerspective(nextRoute.explorePerspective);
+      }
+
       if (typeof window === "undefined") {
         return;
       }
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: nextStack,
         focusSegment: nextRoute.focusSegment,
+        explorePerspective: nextRoute.explorePerspective,
         casaopsPushedInspectDepth: nextPushedDepth,
       };
       const nextUrl = buildSubpathSafeUrl(serializeHashRoute(nextRoute));
@@ -190,17 +279,22 @@ export function useHashRouter(): UseHashRouterResult {
     [],
   );
 
-  // Normalize empty/invalid hash silently via replaceState on mount
+  // Normalize empty/invalid/bare-explore hash silently via replaceState on mount
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
-    const parsed = parseHashRoute(window.location.hash);
+    const lastExplore = readLastExplorePerspective();
+    const parsed = parseHashRoute(window.location.hash, lastExplore);
+    const current = stateRef.current;
+    if (current.route.pillar === "explore") {
+      writeLastExplorePerspective(current.route.explorePerspective);
+    }
     if (parsed.needsNormalization) {
-      const current = stateRef.current;
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: current.drawerStack,
         focusSegment: current.route.focusSegment,
+        explorePerspective: current.route.explorePerspective,
         casaopsPushedInspectDepth: pushedInspectDepthRef.current,
       };
       window.history.replaceState(
@@ -219,7 +313,8 @@ export function useHashRouter(): UseHashRouterResult {
 
     const syncFromLocation = (popStateValue?: unknown) => {
       const current = stateRef.current;
-      const parsed = parseHashRoute(window.location.hash);
+      const lastExplore = readLastExplorePerspective();
+      const parsed = parseHashRoute(window.location.hash, lastExplore);
       const historyState = readHistoryState(popStateValue ?? window.history.state);
 
       const nextFocusSegment =
@@ -227,11 +322,21 @@ export function useHashRouter(): UseHashRouterResult {
           ? parsed.route.focusSegment
           : (historyState?.focusSegment ?? current.route.focusSegment);
 
+      const nextExplorePerspective =
+        parsed.route.pillar === "explore"
+          ? parsed.route.explorePerspective
+          : (historyState?.explorePerspective ?? current.route.explorePerspective);
+
       const nextRoute: AppRoute = {
         pillar: parsed.route.pillar,
         focusSegment: nextFocusSegment,
+        explorePerspective: nextExplorePerspective,
         inspectId: parsed.route.inspectId,
       };
+
+      if (nextRoute.pillar === "explore") {
+        writeLastExplorePerspective(nextRoute.explorePerspective);
+      }
 
       let nextStack: readonly EntityId[];
       if (
@@ -262,6 +367,7 @@ export function useHashRouter(): UseHashRouterResult {
         const historyPayload: RouterHistoryState = {
           casaopsDrawerStack: nextStack,
           focusSegment: nextFocusSegment,
+          explorePerspective: nextExplorePerspective,
           casaopsPushedInspectDepth: nextPushedDepth,
         };
         window.history.replaceState(
@@ -316,6 +422,23 @@ export function useHashRouter(): UseHashRouterResult {
         ...current.route,
         pillar: "focus",
         focusSegment: segment,
+      };
+      commitRoute(nextRoute, current.drawerStack, "push", 0);
+    },
+    [commitRoute],
+  );
+
+  const navigateExplorePerspective = useCallback(
+    (perspective: ExplorePerspective) => {
+      const current = stateRef.current;
+      writeLastExplorePerspective(perspective);
+      if (current.route.pillar === "explore" && current.route.explorePerspective === perspective) {
+        return;
+      }
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "explore",
+        explorePerspective: perspective,
       };
       commitRoute(nextRoute, current.drawerStack, "push", 0);
     },
@@ -410,6 +533,7 @@ export function useHashRouter(): UseHashRouterResult {
     drawerStack: state.drawerStack,
     navigatePillar,
     navigateFocusSegment,
+    navigateExplorePerspective,
     openInspect,
     pushInspect,
     popInspect,

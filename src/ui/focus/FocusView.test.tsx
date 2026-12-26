@@ -171,7 +171,12 @@ describe("FocusView", () => {
       today: "2026-04-10",
       isDemoActive: true,
       isDemoBannerDismissed: true,
-      route: { pillar: "focus", focusSegment: "waiting", inspectId: null },
+      route: {
+        pillar: "focus",
+        focusSegment: "waiting",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
     });
 
     const { rerender } = render(
@@ -186,7 +191,12 @@ describe("FocusView", () => {
     const blockedCtx = createMockAppContext({
       graph,
       today: "2026-04-10",
-      route: { pillar: "focus", focusSegment: "blocked", inspectId: null },
+      route: {
+        pillar: "focus",
+        focusSegment: "blocked",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
     });
 
     rerender(

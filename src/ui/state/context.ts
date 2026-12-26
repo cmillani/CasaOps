@@ -2,9 +2,13 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type {
   BackupFreshnessState,
   BackupMetadata,
+  BulkWireGateToBundleOutput,
+  BundleContactRole,
+  BundleKind,
   CancellationImpact,
   CasaOpsGraph,
   DeferralImpact,
+  DeleteChildrenPolicy,
   DerivedGraphState,
   EntityId,
   ExecutionType,
@@ -14,6 +18,13 @@ import type {
   PersistenceMode,
   Priority,
   Result,
+  UpdateBundlePatch,
+  UpdateContactPatch,
+  UpdateDeliverablePatch,
+  UpdateGatePatch,
+  UpdateReferenceSpecPatch,
+  UpdateSpacePatch,
+  UpdateTaskPatch,
 } from "../../domain";
 import type {
   CasaOpsPayloadSummary,
@@ -22,8 +33,14 @@ import type {
   StorageAdapter,
   StorageError,
 } from "../../storage";
+import type { ExploreUiSessionState } from "../explore/sessionState";
 import type { FocusUiSessionState } from "../focus/filters";
-import type { AppRoute, FocusSegment, PrimaryPillar } from "../routing/hashRouter";
+import type {
+  AppRoute,
+  ExplorePerspective,
+  FocusSegment,
+  PrimaryPillar,
+} from "../routing/hashRouter";
 
 export type BootStatus =
   | "loading"
@@ -36,7 +53,13 @@ export type BootStatus =
   | "recovery_migration_failed"
   | "recovery_upgrade_blocked";
 
-export type DrawerScrollTarget = "blocks-unlocks" | "contacts" | "cancellation-review" | null;
+export type DrawerScrollTarget =
+  | "blocks-unlocks"
+  | "contacts"
+  | "cancellation-review"
+  | "advances-actions"
+  | "activity-timeline"
+  | null;
 
 export interface UnsavedState {
   readonly graph: CasaOpsGraph;
@@ -48,6 +71,8 @@ export interface CaptureContext {
   readonly defaultBallInCourt?: GateBallInCourt;
   readonly fulfillsDeliverableId?: EntityId;
   readonly parentTaskId?: EntityId;
+  readonly parentGateId?: EntityId;
+  readonly advancesGateId?: EntityId;
   readonly spaceId?: EntityId;
   readonly bundleId?: EntityId;
   readonly contactId?: EntityId;
@@ -55,6 +80,25 @@ export interface CaptureContext {
 
 export interface CaptureProviderContract {
   readonly openCapture: (context?: CaptureContext) => void;
+}
+
+export interface BulkWireModalState {
+  readonly gateId?: EntityId;
+  readonly bundleId?: EntityId;
+}
+
+export type CreateEntityModalState =
+  | { readonly kind: "space"; readonly parentSpaceId?: EntityId | null }
+  | { readonly kind: "bundle" }
+  | {
+      readonly kind: "contact";
+      readonly autoLinkEntityId?: EntityId;
+      readonly autoLinkRole?: BundleContactRole | null;
+    };
+
+export interface SpecsPreviewTarget {
+  readonly entityType: "task" | "deliverable";
+  readonly entityId: EntityId;
 }
 
 export interface RefinementPromotionAction {
@@ -65,8 +109,11 @@ export interface RefinementPromotionAction {
     | "add_step"
     | "cancel_entity"
     | "inspect_entity"
-    | "restore_pre_import";
+    | "restore_pre_import"
+    | "reject_other_candidates";
   readonly entityId?: EntityId;
+  readonly bundleId?: EntityId;
+  readonly candidateContactIds?: readonly EntityId[];
 }
 
 export interface RefinementState {
@@ -105,7 +152,9 @@ export interface CasaOpsRuntimeDependencies {
   readonly idGenerator?: () => EntityId;
   readonly refinementAutoDismissMs?: number;
   readonly downloadFile?: (filename: string, content: string) => void;
+  readonly copyText?: (text: string) => Promise<boolean>;
   readonly onViewInGraph?: (entityId: EntityId) => void;
+  readonly onExpandDiscovery?: (taskId: EntityId) => void;
 }
 
 export interface CasaOpsAppContextValue {
@@ -133,6 +182,7 @@ export interface CasaOpsAppContextValue {
   readonly drawerScrollTarget: DrawerScrollTarget;
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
+  readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
   readonly inspectEntity: (entityId: EntityId, scrollTarget?: DrawerScrollTarget) => void;
   readonly pushInspectEntity: (entityId: EntityId, scrollTarget?: DrawerScrollTarget) => void;
   readonly popInspectEntity: () => void;
@@ -141,6 +191,10 @@ export interface CasaOpsAppContextValue {
   readonly focusSession: FocusUiSessionState;
   readonly updateFocusSession: (
     updater: (prev: FocusUiSessionState) => FocusUiSessionState,
+  ) => void;
+  readonly exploreSession: ExploreUiSessionState;
+  readonly updateExploreSession: (
+    updater: (prev: ExploreUiSessionState) => ExploreUiSessionState,
   ) => void;
   readonly filterFocusToSpace: (spaceId: EntityId) => void;
   readonly quickSearchOpen: boolean;
@@ -153,6 +207,18 @@ export interface CasaOpsAppContextValue {
   readonly captureContext: CaptureContext | null;
   readonly openCapture: (context?: CaptureContext) => void;
   readonly closeCapture: () => void;
+  readonly bulkWireModal: BulkWireModalState | null;
+  readonly openBulkWireModal: (state?: BulkWireModalState) => void;
+  readonly closeBulkWireModal: () => void;
+  readonly deleteEntityModalId: EntityId | null;
+  readonly openDeleteEntityModal: (entityId: EntityId) => void;
+  readonly closeDeleteEntityModal: () => void;
+  readonly createModal: CreateEntityModalState | null;
+  readonly openCreateModal: (state: CreateEntityModalState) => void;
+  readonly closeCreateModal: () => void;
+  readonly specsPreviewTarget: SpecsPreviewTarget | null;
+  readonly openSpecsPreview: (target: SpecsPreviewTarget) => void;
+  readonly closeSpecsPreview: () => void;
   readonly refinement: RefinementState | null;
   readonly refinementAutoDismissMs: number;
   readonly dismissRefinement: () => void;
@@ -160,7 +226,9 @@ export interface CasaOpsAppContextValue {
   readonly setRefinementNoteFocused: (focused: boolean) => void;
   readonly pendingDialog: PendingDialogState | null;
   readonly closePendingDialog: () => void;
+  readonly copyText: (text: string) => Promise<boolean>;
   readonly onViewInGraph?: (entityId: EntityId) => void;
+  readonly onExpandDiscovery?: (taskId: EntityId) => void;
   readonly completeOrUnlock: (
     entityId: EntityId,
     options?: { readonly skipEmptyDeliverableConfirm?: boolean },
@@ -168,6 +236,8 @@ export interface CasaOpsAppContextValue {
   readonly reopenEntity: (entityId: EntityId) => Promise<boolean>;
   readonly handOffEntity: (entityId: EntityId) => Promise<boolean>;
   readonly takeTurnEntity: (entityId: EntityId) => Promise<boolean>;
+  readonly setEntityBallInCourt: (entityId: EntityId, owner: GateBallInCourt) => Promise<boolean>;
+  readonly setEntityParent: (childId: EntityId, parentId: EntityId | null) => Promise<boolean>;
   readonly updateCheckInDates: (
     targets: readonly { readonly id: EntityId; readonly entityType: "task" | "gate" }[],
     followUpDate: IsoDate | null,
@@ -184,9 +254,100 @@ export interface CasaOpsAppContextValue {
   readonly confirmDeferEntity: (entityId: EntityId) => Promise<boolean>;
   readonly requestCancelEntity: (entityId: EntityId) => Promise<boolean>;
   readonly confirmCancelEntity: (entityId: EntityId) => Promise<boolean>;
-  readonly linkContactToEntity: (entityId: EntityId, contactId: EntityId) => Promise<boolean>;
+  readonly linkContactToEntity: (
+    entityId: EntityId,
+    contactId: EntityId,
+    role?: BundleContactRole | null,
+  ) => Promise<boolean>;
   readonly unlinkContactFromEntity: (entityId: EntityId, contactId: EntityId) => Promise<boolean>;
+  readonly updateBundleVendorRole: (
+    bundleId: EntityId,
+    contactId: EntityId,
+    role: BundleContactRole,
+  ) => Promise<boolean>;
+  readonly rejectOtherBundleCandidates: (
+    bundleId: EntityId,
+    candidateContactIds: readonly EntityId[],
+  ) => Promise<boolean>;
   readonly updateEntityTitle: (entityId: EntityId, nextTitle: string) => Promise<boolean>;
+  readonly updateSpaceFields: (spaceId: EntityId, patch: UpdateSpacePatch) => Promise<boolean>;
+  readonly updateGateFields: (gateId: EntityId, patch: UpdateGatePatch) => Promise<boolean>;
+  readonly updateDeliverableFields: (
+    deliverableId: EntityId,
+    patch: UpdateDeliverablePatch,
+  ) => Promise<boolean>;
+  readonly updateTaskFields: (taskId: EntityId, patch: UpdateTaskPatch) => Promise<boolean>;
+  readonly updateBundleFields: (bundleId: EntityId, patch: UpdateBundlePatch) => Promise<boolean>;
+  readonly updateContactFields: (
+    contactId: EntityId,
+    patch: UpdateContactPatch,
+  ) => Promise<boolean>;
+  readonly addDependencyEdge: (fromId: EntityId, toId: EntityId) => Promise<boolean>;
+  readonly removeDependencyEdge: (fromId: EntityId, toId: EntityId) => Promise<boolean>;
+  readonly addFulfillsEdge: (taskId: EntityId, deliverableId: EntityId) => Promise<boolean>;
+  readonly removeFulfillsEdge: (taskId: EntityId, deliverableId: EntityId) => Promise<boolean>;
+  readonly addAdvancesEdge: (taskId: EntityId, gateId: EntityId) => Promise<boolean>;
+  readonly removeAdvancesEdge: (taskId: EntityId, gateId: EntityId) => Promise<boolean>;
+  readonly addInSpaceEdge: (entityId: EntityId, spaceId: EntityId) => Promise<boolean>;
+  readonly removeInSpaceEdge: (entityId: EntityId, spaceId: EntityId) => Promise<boolean>;
+  readonly addInBundleEdge: (entityId: EntityId, bundleId: EntityId) => Promise<boolean>;
+  readonly removeInBundleEdge: (entityId: EntityId, bundleId: EntityId) => Promise<boolean>;
+  readonly addSpaceSpec: (
+    spaceId: EntityId,
+    input: {
+      readonly kind: "note" | "link";
+      readonly label: string;
+      readonly value: string;
+    },
+  ) => Promise<boolean>;
+  readonly updateSpaceSpec: (specId: EntityId, patch: UpdateReferenceSpecPatch) => Promise<boolean>;
+  readonly removeSpaceSpec: (specId: EntityId) => Promise<boolean>;
+  readonly commitBulkWireGateToBundle: (
+    gateId: EntityId,
+    bundleId: EntityId,
+    targetIds: readonly EntityId[],
+  ) => Promise<
+    | { readonly ok: true; readonly output: BulkWireGateToBundleOutput }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly deleteEntityWithPolicy: (
+    entityId: EntityId,
+    policy: DeleteChildrenPolicy,
+  ) => Promise<
+    | { readonly ok: true; readonly deletedIds: readonly EntityId[] }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly createSpaceEntity: (input: {
+    readonly title: string;
+    readonly description?: string;
+    readonly parentId?: EntityId | null;
+  }) => Promise<
+    | { readonly ok: true; readonly entityId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly createBundleEntity: (input: {
+    readonly title: string;
+    readonly kind: BundleKind;
+    readonly description?: string;
+    readonly notes?: string;
+  }) => Promise<
+    | { readonly ok: true; readonly entityId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly createContactEntity: (input: {
+    readonly name: string;
+    readonly roleOrTrade?: string;
+    readonly phone?: string;
+    readonly email?: string;
+    readonly notes?: string;
+    readonly autoLink?: {
+      readonly entityId: EntityId;
+      readonly role?: BundleContactRole | null;
+    };
+  }) => Promise<
+    | { readonly ok: true; readonly entityId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
   readonly createFallbackEntity: (input: {
     readonly entityType: "task" | "deliverable" | "gate";
     readonly title: string;
@@ -196,8 +357,12 @@ export interface CasaOpsAppContextValue {
     readonly unlockDate?: IsoDate | null;
     readonly fulfillsDeliverableId?: EntityId | null;
     readonly parentTaskId?: EntityId | null;
+    readonly parentGateId?: EntityId | null;
+    readonly advancesGateId?: EntityId | null;
     readonly spaceId?: EntityId | null;
     readonly bundleId?: EntityId | null;
+    readonly contactId?: EntityId | null;
+    readonly dependsOnDeliverableId?: EntityId | null;
   }) => Promise<
     | { readonly ok: true; readonly entityId: EntityId }
     | { readonly ok: false; readonly message: string }

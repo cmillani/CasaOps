@@ -74,7 +74,12 @@ describe("AppShell", () => {
     const openQuickSearch = vi.fn();
 
     const { unmount } = renderShell({
-      route: { pillar: "explore", focusSegment: "do-now", inspectId: null },
+      route: {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
       navigatePillar,
       openQuickSearch,
     });
@@ -88,13 +93,25 @@ describe("AppShell", () => {
     unmount();
 
     const { unmount: unmountGraph } = renderShell({
-      route: { pillar: "graph", focusSegment: "do-now", inspectId: null },
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
     });
     expect(screen.getByText(/Dependency map — coming next/i)).toBeTruthy();
     unmountGraph();
 
     renderShell(
-      { route: { pillar: "explore", focusSegment: "do-now", inspectId: null } },
+      {
+        route: {
+          pillar: "explore",
+          focusSegment: "do-now",
+          explorePerspective: "spaces",
+          inspectId: null,
+        },
+      },
       { exploreSlot: <div data-testid="custom-explore">Custom Explore</div> },
     );
     expect(screen.getByTestId("custom-explore")).toBeTruthy();
@@ -309,7 +326,12 @@ describe("AppShell", () => {
 
     // Graph placeholder buttons & custom graphSlot
     const { unmount: unmountPlaceholder } = renderShell({
-      route: { pillar: "graph", focusSegment: "do-now", inspectId: null },
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
       navigatePillar,
       openQuickSearch,
     });
@@ -320,7 +342,14 @@ describe("AppShell", () => {
     unmountPlaceholder();
 
     renderShell(
-      { route: { pillar: "graph", focusSegment: "do-now", inspectId: null } },
+      {
+        route: {
+          pillar: "graph",
+          focusSegment: "do-now",
+          explorePerspective: "spaces",
+          inspectId: null,
+        },
+      },
       { graphSlot: <div data-testid="custom-graph">Custom Graph</div> },
     );
     expect(screen.getByTestId("custom-graph")).toBeTruthy();

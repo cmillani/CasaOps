@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addDependency,
   addFulfills,
+  addHasContact,
+  addInBundle,
   addInSpace,
   type BackupMetadata,
   type CasaOpsGraph,
+  createBundle,
   createContact,
   createDeliverable,
   createEmptyGraph,
@@ -28,6 +31,7 @@ import {
   type StorageChangeListener,
   type StorageError,
 } from "../../storage";
+import { EXPLORE_SESSION_STORAGE_KEY } from "../explore/sessionState";
 import { FOCUS_SESSION_STORAGE_KEY } from "../focus/filters";
 import { CasaOpsAppProvider } from "./CasaOpsAppProvider";
 import { type CasaOpsRuntimeDependencies, useCasaOpsApp } from "./context";
@@ -1767,6 +1771,515 @@ describe("CasaOpsAppProvider", () => {
       await waitFor(() => expect(result.current.today).toBe("2026-10-25"));
       expect(result.current.freshness.days_since_baseline).toBeGreaterThanOrEqual(10);
       expect(result.current.freshness.should_nudge).toBe(true);
+    });
+  });
+
+  describe("Issue #11 S0: Explore session, modals, entity/edge/spec CRUD, AC-6, AC-9, AC-11, AC-12", () => {
+    it("AC-6: emits reject_other_candidates only on first vendor selection and re-anchors Undo to post-selection graph", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createBundle(
+          g,
+          { id: "bn_glass", title: "Glazing Combo", kind: "vendor_quote" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(createContact(g, { id: "c_1", name: "Acme Glass" }, { now: FIXED_NOW })).graph;
+      g = unwrap(createContact(g, { id: "c_2", name: "Beacon Glass" }, { now: FIXED_NOW })).graph;
+      g = unwrap(createContact(g, { id: "c_3", name: "Crest Glass" }, { now: FIXED_NOW })).graph;
+      g = unwrap(addHasContact(g, "bn_glass", "c_1", "candidate")).graph;
+      g = unwrap(addHasContact(g, "bn_glass", "c_2", "candidate")).graph;
+      g = unwrap(addHasContact(g, "bn_glass", "c_3", null)).graph;
+      await seedStorage(storage, g);
+
+      const saveSpy = vi.spyOn(storage, "save");
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+      saveSpy.mockClear();
+
+      // First selection (0 selected before, 2 other candidates with candidate/null) -> emits promotion
+      const selected = await act(async () =>
+        result.current.updateBundleVendorRole("bn_glass", "c_1", "selected"),
+      );
+      expect(selected).toBe(true);
+      expect(result.current.refinement?.summary).toBe("Marked Acme Glass as Selected");
+      expect(result.current.refinement?.promotions).toEqual([
+        {
+          label: "Mark other 2 candidate(s) as Rejected",
+          kind: "reject_other_candidates",
+          bundleId: "bn_glass",
+          candidateContactIds: ["c_2", "c_3"],
+        },
+      ]);
+
+      // Clicking batch reject saves atomically in ONE storage.save() and re-anchors Undo to post-selection
+      saveSpy.mockClear();
+      const rejected = await act(async () =>
+        result.current.rejectOtherBundleCandidates("bn_glass", ["c_2", "c_3"]),
+      );
+      expect(rejected).toBe(true);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_1")?.role).toBe(
+        "selected",
+      );
+      expect(result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_2")?.role).toBe(
+        "rejected",
+      );
+      expect(result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_3")?.role).toBe(
+        "rejected",
+      );
+
+      // Undo reverts ONLY the batch rejection while preserving c_1 as selected!
+      const undone = await act(async () => result.current.undoLastAction());
+      expect(undone).toBe(true);
+      expect(result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_1")?.role).toBe(
+        "selected",
+      );
+      expect(result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_2")?.role).toBe(
+        "candidate",
+      );
+      expect(
+        result.current.graph.edges.has_contact.find((e) => e.contact_id === "c_3")?.role,
+      ).toBeNull();
+
+      // Selecting a second vendor when c_1 is already selected does NOT emit reject_other_candidates
+      const secondSelected = await act(async () =>
+        result.current.updateBundleVendorRole("bn_glass", "c_2", "selected"),
+      );
+      expect(secondSelected).toBe(true);
+      expect(result.current.refinement?.promotions).toEqual([]);
+    });
+
+    it("AC-9: updateGateFields never overrides ball_in_court when setting unlock_date, and supports all field/parent/edge/spec/bulk-wire mutations", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(createSpace(g, { id: "sp_root", title: "House" }, { now: FIXED_NOW })).graph;
+      g = unwrap(createSpace(g, { id: "sp_room", title: "Kitchen" }, { now: FIXED_NOW })).graph;
+      g = unwrap(
+        createGate(
+          g,
+          { id: "gt_permit", title: "City Permit", ball_in_court: "external", unlock_date: null },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createDeliverable(g, { id: "dl_cabinets", title: "Install Cabinets" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(
+        createTask(
+          g,
+          { id: "tk_mount", title: "Mount Uppers", execution_type: "vendor" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createTask(g, { id: "tk_push", title: "Follow up permit" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(
+        createBundle(
+          g,
+          { id: "bn_kitchen", title: "Kitchen Millwork", kind: "work_window" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createContact(g, { id: "ct_vendor", name: "Dana Craft" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(addInBundle(g, "dl_cabinets", "bn_kitchen")).graph;
+      await seedStorage(storage, g);
+
+      const copyTextSpy = vi.fn(async () => true);
+      const onExpandDiscoverySpy = vi.fn();
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          copyText: copyTextSpy,
+          onExpandDiscovery: onExpandDiscoverySpy,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Changing unlock_date from null -> ISO date does NOT override ball_in_court ("external")
+      expect(
+        await act(async () =>
+          result.current.updateGateFields("gt_permit", {
+            unlock_date: "2026-12-01",
+            description: "Waiting on inspector sign-off",
+          }),
+        ),
+      ).toBe(true);
+      expect(result.current.graph.gates.gt_permit?.unlock_date).toBe("2026-12-01");
+      expect(result.current.graph.gates.gt_permit?.ball_in_court).toBe("external");
+
+      // Other field updates & setEntityBallInCourt & setEntityParent
+      expect(
+        await act(async () =>
+          result.current.updateSpaceFields("sp_room", { description: "North wing" }),
+        ),
+      ).toBe(true);
+      expect(
+        await act(async () =>
+          result.current.updateDeliverableFields("dl_cabinets", { priority: "P0" }),
+        ),
+      ).toBe(true);
+      expect(
+        await act(async () =>
+          result.current.updateTaskFields("tk_mount", { execution_type: "diy", priority: "P1" }),
+        ),
+      ).toBe(true);
+      expect(
+        await act(async () =>
+          result.current.updateBundleFields("bn_kitchen", {
+            kind: "purchase_batch",
+            notes: "Deliver Friday",
+          }),
+        ),
+      ).toBe(true);
+      expect(
+        await act(async () =>
+          result.current.updateContactFields("ct_vendor", { role_or_trade: "Cabinetmaker" }),
+        ),
+      ).toBe(true);
+      expect(await act(async () => result.current.setEntityBallInCourt("gt_permit", "none"))).toBe(
+        true,
+      );
+      expect(result.current.graph.gates.gt_permit?.ball_in_court).toBe("none");
+
+      expect(await act(async () => result.current.setEntityParent("sp_room", "sp_root"))).toBe(
+        true,
+      );
+      expect(result.current.graph.spaces.sp_room?.parent_id).toBe("sp_root");
+
+      // Edge CRUD: dependency, fulfills, advances, in_space, in_bundle, contact with role
+      expect(await act(async () => result.current.addDependencyEdge("tk_mount", "gt_permit"))).toBe(
+        true,
+      );
+      expect(
+        await act(async () => result.current.removeDependencyEdge("tk_mount", "gt_permit")),
+      ).toBe(true);
+      expect(await act(async () => result.current.addFulfillsEdge("tk_mount", "dl_cabinets"))).toBe(
+        true,
+      );
+      expect(
+        await act(async () => result.current.removeFulfillsEdge("tk_mount", "dl_cabinets")),
+      ).toBe(true);
+      expect(await act(async () => result.current.addAdvancesEdge("tk_push", "gt_permit"))).toBe(
+        true,
+      );
+      expect(await act(async () => result.current.removeAdvancesEdge("tk_push", "gt_permit"))).toBe(
+        true,
+      );
+      expect(await act(async () => result.current.addInSpaceEdge("tk_mount", "sp_room"))).toBe(
+        true,
+      );
+      expect(await act(async () => result.current.removeInSpaceEdge("tk_mount", "sp_room"))).toBe(
+        true,
+      );
+      expect(await act(async () => result.current.addInBundleEdge("tk_mount", "bn_kitchen"))).toBe(
+        true,
+      );
+      expect(
+        await act(async () => result.current.removeInBundleEdge("tk_mount", "bn_kitchen")),
+      ).toBe(true);
+      expect(
+        await act(async () =>
+          result.current.linkContactToEntity("bn_kitchen", "ct_vendor", "candidate"),
+        ),
+      ).toBe(true);
+      expect(
+        result.current.graph.edges.has_contact.find(
+          (e) => e.entity_id === "bn_kitchen" && e.contact_id === "ct_vendor",
+        )?.role,
+      ).toBe("candidate");
+
+      // Space reference spec CRUD
+      expect(
+        await act(async () =>
+          result.current.addSpaceSpec("sp_room", {
+            kind: "note",
+            label: "Wall width",
+            value: "320 cm",
+          }),
+        ),
+      ).toBe(true);
+      const specId = result.current.graph.reference_specs[0]?.id;
+      expect(specId).toBeDefined();
+      if (specId !== undefined) {
+        expect(
+          await act(async () => result.current.updateSpaceSpec(specId, { value: "325 cm" })),
+        ).toBe(true);
+        expect(result.current.graph.reference_specs[0]?.value).toBe("325 cm");
+        expect(await act(async () => result.current.removeSpaceSpec(specId))).toBe(true);
+        expect(result.current.graph.reference_specs).toHaveLength(0);
+      }
+
+      // Bulk-wire gate to bundle
+      const bulkRes = await act(async () =>
+        result.current.commitBulkWireGateToBundle("gt_permit", "bn_kitchen", ["dl_cabinets"]),
+      );
+      expect(bulkRes.ok).toBe(true);
+      if (bulkRes.ok) {
+        expect(bulkRes.output.wired_ids).toEqual(["dl_cabinets"]);
+      }
+
+      // Runtime capabilities + modal toggles
+      expect(await result.current.copyText("hello")).toBe(true);
+      expect(copyTextSpy).toHaveBeenCalledWith("hello");
+      result.current.onExpandDiscovery?.("tk_mount");
+      expect(onExpandDiscoverySpy).toHaveBeenCalledWith("tk_mount");
+
+      act(() => {
+        result.current.openBulkWireModal({ bundleId: "bn_kitchen" });
+        result.current.openDeleteEntityModal("tk_mount");
+        result.current.openCreateModal({ kind: "bundle" });
+        result.current.openSpecsPreview({ entityType: "task", entityId: "tk_mount" });
+      });
+      expect(result.current.bulkWireModal).toEqual({ bundleId: "bn_kitchen" });
+      expect(result.current.deleteEntityModalId).toBe("tk_mount");
+      expect(result.current.createModal).toEqual({ kind: "bundle" });
+      expect(result.current.specsPreviewTarget).toEqual({
+        entityType: "task",
+        entityId: "tk_mount",
+      });
+
+      act(() => {
+        result.current.closeBulkWireModal();
+        result.current.closeDeleteEntityModal();
+        result.current.closeCreateModal();
+        result.current.closeSpecsPreview();
+      });
+      expect(result.current.bulkWireModal).toBeNull();
+      expect(result.current.deleteEntityModalId).toBeNull();
+      expect(result.current.createModal).toBeNull();
+      expect(result.current.specsPreviewTarget).toBeNull();
+    });
+
+    it("AC-11: creates Space, Bundle, atomic auto-linked Contact, and extended fallback entities (parentGateId, advancesGateId, contactId, dependsOnDeliverableId)", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createGate(g, { id: "gt_parent", title: "Parent Gate" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(
+        createDeliverable(g, { id: "dl_counter", title: "Countertop" }, { now: FIXED_NOW }),
+      ).graph;
+      await seedStorage(storage, g);
+
+      const saveSpy = vi.spyOn(storage, "save");
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // createSpaceEntity + nested sub-space
+      const rootSpace = await act(async () =>
+        result.current.createSpaceEntity({ title: "Main Floor", description: "Ground level" }),
+      );
+      expect(rootSpace.ok).toBe(true);
+      const rootSpaceId = rootSpace.ok ? rootSpace.entityId : "";
+
+      const subSpace = await act(async () =>
+        result.current.createSpaceEntity({ title: "Pantry", parentId: rootSpaceId }),
+      );
+      expect(subSpace.ok).toBe(true);
+      if (subSpace.ok) {
+        expect(result.current.graph.spaces[subSpace.entityId]?.parent_id).toBe(rootSpaceId);
+      }
+
+      // createBundleEntity
+      const bundleRes = await act(async () =>
+        result.current.createBundleEntity({
+          title: "Stone Quotes",
+          kind: "vendor_quote",
+          notes: "Compare 3 bids",
+        }),
+      );
+      expect(bundleRes.ok).toBe(true);
+      const bundleId = bundleRes.ok ? bundleRes.entityId : "";
+
+      // createContactEntity with atomic autoLink on Bundle (defaults role = "candidate") in ONE save()
+      saveSpy.mockClear();
+      const contactRes = await act(async () =>
+        result.current.createContactEntity({
+          name: "Metro Stone",
+          roleOrTrade: "Fabricator",
+          phone: "+15550199",
+          autoLink: { entityId: bundleId },
+        }),
+      );
+      expect(contactRes.ok).toBe(true);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      const contactId = contactRes.ok ? contactRes.entityId : "";
+      expect(
+        result.current.graph.edges.has_contact.some(
+          (e) => e.entity_id === bundleId && e.contact_id === contactId && e.role === "candidate",
+        ),
+      ).toBe(true);
+
+      // Extended createFallbackEntity: parentGateId
+      const subGate = await act(async () =>
+        result.current.createFallbackEntity({
+          entityType: "gate",
+          title: "Structural Sign-Off",
+          priority: "P1",
+          parentGateId: "gt_parent",
+          contactId,
+        }),
+      );
+      expect(subGate.ok).toBe(true);
+      if (subGate.ok) {
+        expect(result.current.graph.gates[subGate.entityId]?.parent_id).toBe("gt_parent");
+        expect(
+          result.current.graph.edges.has_contact.some(
+            (e) =>
+              e.entity_id === subGate.entityId && e.contact_id === contactId && e.role === null,
+          ),
+        ).toBe(true);
+      }
+
+      // Extended createFallbackEntity: advancesGateId + dependsOnDeliverableId + contactId
+      const advTask = await act(async () =>
+        result.current.createFallbackEntity({
+          entityType: "task",
+          title: "Scope stone slabs",
+          priority: "P1",
+          executionType: "discovery",
+          advancesGateId: "gt_parent",
+          dependsOnDeliverableId: "dl_counter",
+          contactId,
+        }),
+      );
+      expect(advTask.ok).toBe(true);
+      if (advTask.ok) {
+        expect(
+          result.current.graph.edges.advances.some(
+            (e) => e.task_id === advTask.entityId && e.gate_id === "gt_parent",
+          ),
+        ).toBe(true);
+        expect(
+          result.current.graph.edges.depends_on.some(
+            (e) => e.from_id === "dl_counter" && e.to_id === advTask.entityId,
+          ),
+        ).toBe(true);
+        expect(
+          result.current.graph.edges.has_contact.some(
+            (e) =>
+              e.entity_id === advTask.entityId && e.contact_id === contactId && e.role === null,
+          ),
+        ).toBe(true);
+      }
+    });
+
+    it("AC-12: deleteEntityWithPolicy prunes deleted_ids from drawer, focusSession, and exploreSession, and reopens entity on Undo if deletion closed the drawer", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(createSpace(g, { id: "sp_main", title: "Main Floor" }, { now: FIXED_NOW })).graph;
+      g = unwrap(
+        createSpace(g, { id: "sp_sub", title: "Closet", parent_id: "sp_main" }, { now: FIXED_NOW }),
+      ).graph;
+      g = unwrap(createSpace(g, { id: "sp_other", title: "Garage" }, { now: FIXED_NOW })).graph;
+      await seedStorage(storage, g);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Populate focusSession, exploreSession, and open drawer on sp_main -> sp_sub
+      act(() => {
+        result.current.updateFocusSession((prev) => ({
+          ...prev,
+          doNow: { ...prev.doNow, spaceIds: ["sp_main", "sp_other"] },
+        }));
+        result.current.updateExploreSession((prev) => ({
+          ...prev,
+          collapsedSpaceIds: ["sp_main", "sp_other"],
+          deliverables: { ...prev.deliverables, spaceIds: ["sp_sub", "sp_other"] },
+        }));
+        result.current.inspectEntity("sp_main");
+        result.current.pushInspectEntity("sp_sub");
+      });
+
+      expect(result.current.drawerStack).toEqual(["sp_main", "sp_sub"]);
+      expect(
+        JSON.parse(window.sessionStorage.getItem(EXPLORE_SESSION_STORAGE_KEY) ?? "{}"),
+      ).toMatchObject({
+        collapsedSpaceIds: ["sp_main", "sp_other"],
+      });
+
+      // Cascade delete sp_main -> removes both sp_main and sp_sub, closing the drawer completely
+      const delRes = await act(async () =>
+        result.current.deleteEntityWithPolicy("sp_main", "cascade"),
+      );
+      expect(delRes.ok).toBe(true);
+      if (delRes.ok) {
+        expect(delRes.deletedIds).toEqual(expect.arrayContaining(["sp_main", "sp_sub"]));
+      }
+      expect(result.current.graph.spaces.sp_main).toBeUndefined();
+      expect(result.current.graph.spaces.sp_sub).toBeUndefined();
+      expect(result.current.drawerStack).toEqual([]);
+      expect(result.current.route.inspectId).toBeNull();
+      expect(result.current.focusSession.doNow.spaceIds).toEqual(["sp_other"]);
+      expect(result.current.exploreSession.collapsedSpaceIds).toEqual(["sp_other"]);
+      expect(result.current.exploreSession.deliverables.spaceIds).toEqual(["sp_other"]);
+      expect(result.current.refinement?.summary).toBe("Deleted Main Floor and 1 nested item");
+
+      // Post-delete Undo restores previousGraph AND reopens sp_main in the drawer!
+      const undone = await act(async () => result.current.undoLastAction());
+      expect(undone).toBe(true);
+      expect(result.current.graph.spaces.sp_main?.title).toBe("Main Floor");
+      expect(result.current.graph.spaces.sp_sub?.title).toBe("Closet");
+      expect(result.current.route.inspectId).toBe("sp_main");
+      expect(result.current.drawerStack).toEqual(["sp_main"]);
+
+      // Now inspect [sp_other, sp_sub] and delete sp_sub -> drawer stays open on sp_other
+      act(() => {
+        result.current.inspectEntity("sp_other");
+        result.current.pushInspectEntity("sp_sub");
+      });
+      const delSubRes = await act(async () =>
+        result.current.deleteEntityWithPolicy("sp_sub", "reject"),
+      );
+      expect(delSubRes.ok).toBe(true);
+      expect(result.current.route.inspectId).toBe("sp_other");
+      expect(result.current.drawerStack).toEqual(["sp_other"]);
+
+      // Undo restores sp_sub without clobbering the open drawer on sp_other
+      await act(async () => result.current.undoLastAction());
+      expect(result.current.graph.spaces.sp_sub).toBeDefined();
+      expect(result.current.route.inspectId).toBe("sp_other");
     });
   });
 });

@@ -298,7 +298,29 @@ describe("RefinementBar", () => {
     expect(ctx.requestRestorePreImportBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("yields Escape to higher-layer modals and open drawers unless bar inline controls are active", () => {
+  it("dispatches reject_other_candidates promotion with bundleId and candidateContactIds (AC-6)", async () => {
+    const user = userEvent.setup();
+    const { ctx } = renderBar({
+      refinement: makeRefinement({
+        showDatePresets: false,
+        showNoteAction: false,
+        summary: "Marked Acme Glass as Selected",
+        promotions: [
+          {
+            label: "Mark other 2 candidate(s) as Rejected",
+            kind: "reject_other_candidates",
+            bundleId: "bundle_1",
+            candidateContactIds: ["c_2", "c_3"],
+          },
+        ],
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Mark other 2 candidate(s) as Rejected" }));
+    expect(ctx.rejectOtherBundleCandidates).toHaveBeenCalledWith("bundle_1", ["c_2", "c_3"]);
+  });
+
+  it("yields Escape to higher-layer modals (including Explore modals) and open drawers unless bar inline controls are active", () => {
     const { ctx: modalCtx, unmount: unmountModal } = renderBar({
       refinement: makeRefinement(),
       pendingDialog: { kind: "discard_unsaved" },
@@ -306,6 +328,22 @@ describe("RefinementBar", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(modalCtx.dismissRefinement).not.toHaveBeenCalled();
     unmountModal();
+
+    const exploreModalCases: readonly Partial<CasaOpsAppContextValue>[] = [
+      { bulkWireModal: { bundleId: "bn_1" } },
+      { deleteEntityModalId: "task_1" },
+      { createModal: { kind: "space" } },
+      { specsPreviewTarget: { entityType: "task", entityId: "task_1" } },
+    ];
+    for (const modalOverride of exploreModalCases) {
+      const { ctx: exploreModalCtx, unmount } = renderBar({
+        refinement: makeRefinement(),
+        ...modalOverride,
+      });
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(exploreModalCtx.dismissRefinement).not.toHaveBeenCalled();
+      unmount();
+    }
 
     const { ctx: drawerCtx } = renderBar({
       refinement: makeRefinement(),

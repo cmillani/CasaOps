@@ -19,6 +19,10 @@ export function RefinementBar(): React.JSX.Element | null {
     captureContext,
     quickSearchOpen,
     importModalOpen,
+    bulkWireModal,
+    deleteEntityModalId,
+    createModal,
+    specsPreviewTarget,
     drawerStack,
     today,
     graph,
@@ -30,6 +34,7 @@ export function RefinementBar(): React.JSX.Element | null {
     requestCancelEntity,
     inspectEntity,
     requestRestorePreImportBackup,
+    rejectOtherBundleCandidates,
   } = useCasaOpsApp();
 
   const [isHovered, setIsHovered] = useState(false);
@@ -114,7 +119,14 @@ export function RefinementBar(): React.JSX.Element | null {
   }, [setRefinementNoteFocused]);
 
   const hasHigherModalOpen =
-    pendingDialog !== null || captureContext !== null || quickSearchOpen || importModalOpen;
+    pendingDialog !== null ||
+    captureContext !== null ||
+    quickSearchOpen ||
+    importModalOpen ||
+    bulkWireModal !== null ||
+    deleteEntityModalId !== null ||
+    createModal !== null ||
+    specsPreviewTarget !== null;
   const hasDrawerOpen = drawerStack.length > 0;
 
   // Escape closes inline note first, then date picker, then dismisses the bar,
@@ -274,6 +286,15 @@ export function RefinementBar(): React.JSX.Element | null {
           break;
         case "restore_pre_import":
           await requestRestorePreImportBackup();
+          break;
+        case "reject_other_candidates":
+          if (
+            promo.bundleId !== undefined &&
+            promo.candidateContactIds !== undefined &&
+            promo.candidateContactIds.length > 0
+          ) {
+            await rejectOtherBundleCandidates(promo.bundleId, promo.candidateContactIds);
+          }
           break;
       }
     } finally {
@@ -456,7 +477,7 @@ export function RefinementBar(): React.JSX.Element | null {
 
               {refinement.promotions.map((promo, index) => (
                 <button
-                  key={`${promo.kind}-${promo.entityId ?? "global"}-${index}`}
+                  key={`${promo.kind}-${promo.entityId ?? promo.bundleId ?? "global"}-${index}`}
                   type="button"
                   className={styles.promotionButton}
                   disabled={isBusy}
