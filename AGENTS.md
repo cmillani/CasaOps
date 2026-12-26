@@ -60,6 +60,17 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
 3. **Approve then build**: Align on the spec before writing production code, and keep specs updated whenever behavior intentionally changes.
 4. **Parallel slice delivery (`spec-delivery`)**: For non-trivial specs that benefit from smaller reviewable sub-PRs and parallel TDD execution, follow `.agents/skills/spec-delivery/SKILL.md`—decomposing the spec into a wave-ordered slice DAG on `"pro"` tier (`casaops-planner` or flagship coordinator), then implementing disjoint slices in parallel inside isolated git worktrees on `"flash"` tier (`casaops-implementer`).
 
+### Spec-First Bug Remediation ("Rebuild-From-Zero")
+Every reported bug must be diagnosed and fixed with the **Rebuild-From-Zero** mindset—follow `.agents/skills/spec-first-bugfix/SKILL.md` whenever a bug is reported:
+
+1. **Ask the Rebuild-From-Zero question before editing production code**: *"If we deleted `src/` today and rebuilt CasaOps strictly from `docs/`, `AGENTS.md`, and automated gates, would this bug happen again?"*
+2. **Two-Layer Remediation for systemic gaps**: Whenever the answer is *yes* (the bug exposes a missing/ambiguous spec rule, missing static boundary check, missing real-browser/behavioral invariant, or duplicated ad-hoc pattern instead of a shared primitive):
+   - **Layer 1 — Close the Spec & Guardrail Gap First**: Update the authoritative spec (`docs/domain-model.md`, `docs/ux-views.md`, `docs/design-system.md`, or `docs/specs/<feature>.md`), add a generalized static boundary check (`src/test/`) or real-browser E2E invariant (`e2e/`) targeting the *entire class* of failure, and prove it fails (**Red**) on the unfixed codebase.
+   - **Layer 2 — Remediate & Sweep Siblings**: Fix the reported instance **and** audit the repository for sibling occurrences of the same bug class, preferring a single canonical token/primitive over copy-pasted component patches, and verify **Green** without introducing untracked legacy exemptions.
+3. **Explicit local-bug exception**: Only skip Layer 1 when existing specs and gates *already* unambiguously forbid the failure and the bug is strictly an isolated implementation typo/edge case—still starting with a failing regression test and checking for sibling occurrences.
+4. **Match the test environment to the failure mode**: Bugs occurring in real browser rendering, CSS layout, dark-mode contrast, mobile chrome occlusion, third-party canvas pointer capture, or Service Worker/PWA lifecycles **must** include a real-browser Playwright test in `e2e/`—mocked `jsdom` unit tests alone are insufficient.
+5. **PR traceability**: Every `fix:` Pull Request body **must** include a concise `## Rebuild-From-Zero Analysis` section documenting (a) the bug class & root cause, (b) the spec/guardrail added (or why existing specs already covered it), and (c) the sibling-sweep result.
+
 ### Multi-Agent Feature Validation Loop
 - Every major delivery—foundational specs (`docs/domain-model.md`, `docs/ux-views.md`, `docs/design-system.md`), major feature specs (`docs/specs/<feature>.md`), and significant UI/workflow deliveries—**must** run the `feature-validation-loop` workspace skill (`.agents/skills/feature-validation-loop/SKILL.md`) before merging.
 - The loop pairs **3–6 independent, blind User agents** (hard floor of **3**, Iteration 1 cap of **6**, sized to scope with distinct user archetypes and coverage lenses, plus **at most 1 fresh blind User** on re-test for cold-eyes validation—zero coaching or bias) with **1 PM** (optional on focused 3–4 User runs), **1 Designer** (covering UX flows and mandatory real-browser screenshot inspection across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + active overlays on UI deliveries), and **1 Engineer**, iterating until **100% of active User agents give a green light**.
@@ -71,7 +82,7 @@ Keep architecture boundaries strict so the core logic remains fast and trivial t
   1. Write failing tests derived directly from the spec's acceptance criteria and invariants.
   2. Implement the minimal code required to pass the tests.
   3. Refactor for clarity and modularity while keeping all checks green.
-- Every bug fix must start with a regression test reproducing the issue before applying the fix.
+- Every bug fix must follow **Spec-First Bug Remediation ("Rebuild-From-Zero")** above and start with a failing regression or invariant test reproducing the issue in the appropriate environment before applying the fix.
 - Every new UI view, primary segment/tab, or fixed overlay must register its populated state in `e2e/ui-audit-scenarios.ts` so `npm run test:e2e` audits its contrast, geometry, and non-occlusion across `light`/`dark` and `mobile`/`desktop`.
 
 ### Code Coverage Targets (Blocking CI Gate)
