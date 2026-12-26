@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import { deriveGraphState, validateGraph } from "../../domain";
+import {
+  buildSampleHouseholdGraph,
+  DEMO_FLAG_STORAGE_KEY,
+  readDemoFlag,
+  writeDemoFlag,
+} from "./sampleHousehold";
+
+function createMemoryWebStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
+
+describe("buildSampleHouseholdGraph", () => {
+  const today = "2026-10-15";
+  const now = "2026-10-15T12:00:00.000Z";
+
+  it("produces a valid CasaOpsGraph passing validateGraph with all required operational scenarios", () => {
+    const graph = buildSampleHouseholdGraph(today, now);
+    const validation = validateGraph(graph);
+    expect(validation.ok).toBe(true);
+
+    // Nested spaces
+    const spaces = Object.values(graph.spaces);
+    expect(spaces.length).toBeGreaterThanOrEqual(2);
+    expect(spaces.some((space) => space.parent_id !== null)).toBe(true);
+
+    // Bundle with both selected and candidate contacts
+    const bundles = Object.values(graph.bundles);
+    expect(bundles.length).toBeGreaterThanOrEqual(1);
+    const hasBundleWithSelectedAndCandidate = bundles.some((bundle) => {
+      const roles = graph.edges.has_contact
+        .filter((edge) => edge.entity_id === bundle.id)
+        .map((edge) => edge.role);
+      return roles.includes("selected") && roles.includes("candidate");
+    });
+    expect(hasBundleWithSelectedAndCandidate).toBe(true);
+
+    const derivedRes = deriveGraphState(graph, today);
+    expect(derivedRes.ok).toBe(true);
+    if (!derivedRes.ok) {
+      throw new Error(derivedRes.error.message);
+    }
+    const derived = derivedRes.value;
+
+    // Future Gate (Upcoming)
+    expect(derived.queues.upcoming_dates.length).toBeGreaterThanOrEqual(1);
+    expect(
+      derived.queues.upcoming_dates.some((entry) => {
+        const gate = graph.gates[entry.gate_id];
+        return gate !== undefined && gate.unlock_date !== null && gate.unlock_date > today;
+      }),
+    ).toBe(true);
+
+    // Ready to Unlock gate
+    expect(
+      derived.queues.ready_to_complete_or_unlock.some((id) => graph.gates[id] !== undefined),
+    ).toBe(true);
+
+    // Overdue Waiting task
+    expect(derived.queues.waiting_on_third_parties.length).toBeGreaterThanOrEqual(1);
+    const hasOverdueWaitingTask = derived.queues.waiting_on_third_parties.some((id) => {
+      const task = graph.tasks[id];
+      return task !== undefined && task.follow_up_date !== null && task.follow_up_date <= today;
+    });
+    expect(hasOverdueWaitingTask).toBe(true);
+
+    // Needs Next Action deliverable
+    expect(
+      derived.queues.needs_next_action.some((entry) => entry.entity_type === "deliverable"),
+    ).toBe(true);
+
+    // Prerequisite Canceled — Review item
+    expect(derived.queues.prerequisite_canceled_review.length).toBeGreaterThanOrEqual(1);
+
+    // Blocked task
+    expect(derived.queues.blocked.some((id) => graph.tasks[id] !== undefined)).toBe(true);
+
+    // Deferred conflict blocking active work
+    expect(
+      derived.queues.deferred.some((entry) => entry.active_blocked_dependent_ids.length > 0),
+    ).toBe(true);
+
+    // Actionable Now tasks present for immediate interaction
+    expect(derived.queues.actionable_now.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("computes valid date-relative unlock and follow-up dates across year boundaries", () => {
+    const graph = buildSampleHouseholdGraph("2026-12-31", "2026-12-31T18:00:00.000Z");
+    const validation = validateGraph(graph);
+    expect(validation.ok).toBe(true);
+
+    const derivedRes = deriveGraphState(graph, "2026-12-31");
+    expect(derivedRes.ok).toBe(true);
+    if (!derivedRes.ok) {
+      throw new Error(derivedRes.error.message);
+    }
+    const derived = derivedRes.value;
+    expect(derived.queues.upcoming_dates.length).toBeGreaterThanOrEqual(1);
+    expect(derived.queues.ready_to_complete_or_unlock.length).toBeGreaterThanOrEqual(1);
+    expect(derived.queues.waiting_on_third_parties.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("demo flag storage helpers", () => {
+  it("writes, reads, and clears the demo flag cleanly under casaops.ui.demoActive.v1", () => {
+    const storage = createMemoryWebStorage();
+
+    expect(readDemoFlag(storage)).toBeNull();
+
+    writeDemoFlag({ revision: 4 }, storage);
+    expect(storage.getItem(DEMO_FLAG_STORAGE_KEY)).toBe(JSON.stringify({ revision: 4 }));
+    expect(readDemoFlag(storage)).toEqual({ revision: 4 });
+
+    writeDemoFlag(null, storage);
+    expect(storage.getItem(DEMO_FLAG_STORAGE_KEY)).toBeNull();
+    expect(readDemoFlag(storage)).toBeNull();
+  });
+
+  it("returns null on malformed or invalid stored values", () => {
+    const storage = createMemoryWebStorage();
+
+    for (const raw of [
+      "not-json",
+      "null",
+      "[]",
+      "{}",
+      JSON.stringify({ revision: "1" }),
+      JSON.stringify({ revision: -1 }),
+      JSON.stringify({ revision: 1.5 }),
+    ]) {
+      storage.setItem(DEMO_FLAG_STORAGE_KEY, raw);
+      expect(readDemoFlag(storage)).toBeNull();
+    }
+  });
+
+  it("silently handles null or throwing storage objects without crashing", () => {
+    expect(readDemoFlag(null)).toBeNull();
+    expect(() => writeDemoFlag({ revision: 1 }, null)).not.toThrow();
+
+    const throwingStorage: Storage = {
+      length: 0,
+      clear: vi.fn(() => {
+        throw new Error("denied");
+      }),
+      getItem: vi.fn(() => {
+        throw new Error("denied");
+      }),
+      key: vi.fn(() => null),
+      removeItem: vi.fn(() => {
+        throw new Error("denied");
+      }),
+      setItem: vi.fn(() => {
+        throw new Error("quota");
+      }),
+    };
+
+    expect(readDemoFlag(throwingStorage)).toBeNull();
+    expect(() => writeDemoFlag({ revision: 2 }, throwingStorage)).not.toThrow();
+    expect(() => writeDemoFlag(null, throwingStorage)).not.toThrow();
+  });
+});
