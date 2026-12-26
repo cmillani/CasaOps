@@ -4,19 +4,16 @@ import { useMemo, useState } from "react";
 import {
   type CandidateEdgeCheck,
   type CasaOpsGraph,
+  type CycleDiagnostic,
   checkCandidateEdge,
   type EntityId,
   type EntityType,
   getEntity,
   getEntityTitle,
 } from "../../domain";
-import {
-  BUNDLE_KIND_LABELS,
-  CYCLE_DIRECTION_HINT_LABELS,
-  CYCLE_HINT_CODE_GUIDANCE,
-  ENTITY_TYPE_LABELS,
-  EXECUTION_TYPE_LABELS,
-} from "../format/labels";
+import { BUNDLE_KIND_LABELS, ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS } from "../format/labels";
+import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
+import { getCandidateDimReason } from "../precedence/cycleFormatting";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./RelationshipPicker.module.css";
 
@@ -50,6 +47,7 @@ interface PickerCandidateItem {
   readonly badgeLabel: string | null;
   readonly explanationMessage: string | null;
   readonly explanationHint: string | null;
+  readonly cycle: CycleDiagnostic | null;
   readonly requiresFulfillsAdvisory: boolean;
 }
 
@@ -130,58 +128,54 @@ function mapCheckToCandidateState(
   readonly badgeLabel: string | null;
   readonly explanationMessage: string | null;
   readonly explanationHint: string | null;
+  readonly cycle: CycleDiagnostic | null;
 } {
-  if (check.allowed) {
+  const dimReason = getCandidateDimReason(check, {
+    candidateId,
+    parentOfRole: isParentMode ? "parent" : undefined,
+    isParentPicker: isParentMode,
+  });
+
+  if (dimReason === null) {
     return {
       hidden: false,
       statusKind: "allowed",
       badgeLabel: null,
       explanationMessage: null,
       explanationHint: null,
+      cycle: null,
     };
   }
 
-  if (check.direction_hint === "self_reference") {
+  if (dimReason.hidden) {
     return {
       hidden: true,
       statusKind: "disallowed",
       badgeLabel: null,
       explanationMessage: null,
       explanationHint: null,
+      cycle: null,
     };
   }
 
-  if (check.direction_hint === "duplicate" || check.code === "DUPLICATE_EDGE") {
+  if (dimReason.isDuplicate) {
     return {
       hidden: false,
       statusKind: isParentMode ? "current_parent" : "linked",
-      badgeLabel: isParentMode ? "Current parent" : "Linked",
+      badgeLabel: dimReason.subtitle,
       explanationMessage: null,
       explanationHint: null,
+      cycle: null,
     };
   }
-
-  const rawHint = check.direction_hint;
-  const orientedHint =
-    check.precedence_pair !== undefined &&
-    (rawHint === "already_blocks_target" || rawHint === "waits_on_target")
-      ? check.precedence_pair.earlier_id === candidateId
-        ? "already_blocks_target"
-        : "waits_on_target"
-      : rawHint;
-
-  const hintLabel =
-    orientedHint !== undefined ? CYCLE_DIRECTION_HINT_LABELS[orientedHint] : "Cannot link";
-  const explanationMessage = check.cycle?.message ?? check.message ?? hintLabel;
-  const hintCode = check.cycle?.hint_code ?? null;
-  const explanationHint = hintCode !== null ? CYCLE_HINT_CODE_GUIDANCE[hintCode] : null;
 
   return {
     hidden: false,
     statusKind: "disallowed",
-    badgeLabel: hintLabel,
-    explanationMessage,
-    explanationHint,
+    badgeLabel: dimReason.subtitle,
+    explanationMessage: dimReason.explanationMessage,
+    explanationHint: null,
+    cycle: !check.allowed ? (check.cycle ?? null) : null,
   };
 }
 
@@ -261,6 +255,7 @@ export function RelationshipPicker({
           badgeLabel: mapped.badgeLabel,
           explanationMessage: mapped.explanationMessage,
           explanationHint: mapped.explanationHint,
+          cycle: mapped.cycle,
           requiresFulfillsAdvisory: false,
         });
       }
@@ -289,6 +284,7 @@ export function RelationshipPicker({
           badgeLabel: mapped.badgeLabel,
           explanationMessage: mapped.explanationMessage,
           explanationHint: mapped.explanationHint,
+          cycle: mapped.cycle,
           requiresFulfillsAdvisory: mapped.statusKind === "allowed" && isDiscoveryOrOutreach,
         });
       }
@@ -321,6 +317,7 @@ export function RelationshipPicker({
           badgeLabel: mapped.badgeLabel,
           explanationMessage: mapped.explanationMessage,
           explanationHint: mapped.explanationHint,
+          cycle: mapped.cycle,
           requiresFulfillsAdvisory: mapped.statusKind === "allowed" && sourceIsDiscoveryOrOutreach,
         });
       }
@@ -347,6 +344,7 @@ export function RelationshipPicker({
           badgeLabel: mapped.badgeLabel,
           explanationMessage: mapped.explanationMessage,
           explanationHint: mapped.explanationHint,
+          cycle: mapped.cycle,
           requiresFulfillsAdvisory: false,
         });
       }
@@ -379,6 +377,7 @@ export function RelationshipPicker({
           badgeLabel: mapped.badgeLabel,
           explanationMessage: mapped.explanationMessage,
           explanationHint: mapped.explanationHint,
+          cycle: mapped.cycle,
           requiresFulfillsAdvisory: false,
         });
       }
@@ -406,6 +405,7 @@ export function RelationshipPicker({
             badgeLabel: mapped.badgeLabel,
             explanationMessage: mapped.explanationMessage,
             explanationHint: mapped.explanationHint,
+            cycle: mapped.cycle,
             requiresFulfillsAdvisory: false,
           });
         }
@@ -432,6 +432,7 @@ export function RelationshipPicker({
             badgeLabel: mapped.badgeLabel,
             explanationMessage: mapped.explanationMessage,
             explanationHint: mapped.explanationHint,
+            cycle: mapped.cycle,
             requiresFulfillsAdvisory: false,
           });
         }
@@ -461,6 +462,7 @@ export function RelationshipPicker({
               badgeLabel: "Research task",
               explanationMessage: DISCOVERY_PARENT_EXPLANATION,
               explanationHint: "Link follow-up work via Blocks / Unlocks instead of subtasks.",
+              cycle: null,
               requiresFulfillsAdvisory: false,
             });
             continue;
@@ -476,6 +478,7 @@ export function RelationshipPicker({
             badgeLabel: mapped.badgeLabel,
             explanationMessage: mapped.explanationMessage,
             explanationHint: mapped.explanationHint,
+            cycle: mapped.cycle,
             requiresFulfillsAdvisory: false,
           });
         }
@@ -504,6 +507,7 @@ export function RelationshipPicker({
           badgeLabel: isLinked ? "Linked" : null,
           explanationMessage: null,
           explanationHint: null,
+          cycle: null,
           requiresFulfillsAdvisory: false,
         });
       }
@@ -529,6 +533,7 @@ export function RelationshipPicker({
           badgeLabel: isLinked ? "Linked" : null,
           explanationMessage: null,
           explanationHint: null,
+          cycle: null,
           requiresFulfillsAdvisory: false,
         });
       }
@@ -565,6 +570,7 @@ export function RelationshipPicker({
         badgeLabel: isLinked ? "Linked" : null,
         explanationMessage: null,
         explanationHint: null,
+        cycle: null,
         requiresFulfillsAdvisory: false,
       });
     }
@@ -682,19 +688,20 @@ export function RelationshipPicker({
   };
 
   const sourceTitle = getEntityTitle(graph, entityId) ?? entityId;
-  const advisoryBlockedByReason =
-    pendingBlockedByCheck !== null && !pendingBlockedByCheck.allowed
-      ? (pendingBlockedByCheck.cycle?.message ??
-        pendingBlockedByCheck.message ??
-        (pendingBlockedByCheck.direction_hint !== undefined
-          ? CYCLE_DIRECTION_HINT_LABELS[pendingBlockedByCheck.direction_hint]
-          : "Cannot link as Blocked By."))
-      : null;
-  const advisoryBlockedByHint =
+  const advisoryBlockedByCycle =
     pendingBlockedByCheck !== null &&
     !pendingBlockedByCheck.allowed &&
-    pendingBlockedByCheck.cycle?.hint_code != null
-      ? CYCLE_HINT_CODE_GUIDANCE[pendingBlockedByCheck.cycle.hint_code]
+    pendingBlockedByCheck.cycle !== undefined
+      ? pendingBlockedByCheck.cycle
+      : null;
+  const advisoryBlockedByReason =
+    pendingAdvisory !== null &&
+    pendingBlockedByCheck !== null &&
+    !pendingBlockedByCheck.allowed &&
+    advisoryBlockedByCycle === null
+      ? (getCandidateDimReason(pendingBlockedByCheck, {
+          candidateId: pendingAdvisory.taskId,
+        })?.explanationMessage ?? "Cannot link as Blocked By.")
       : null;
 
   return (
@@ -743,11 +750,11 @@ export function RelationshipPicker({
           <p className={styles.advisoryText}>
             Research and quote outreach usually run before a deliverable rather than completing it.
           </p>
+          {advisoryBlockedByCycle !== null && (
+            <CycleErrorBanner cycle={advisoryBlockedByCycle} graph={graph} compact />
+          )}
           {advisoryBlockedByReason !== null && (
-            <p className={styles.advisoryText}>
-              {advisoryBlockedByReason}
-              {advisoryBlockedByHint !== null ? ` ${advisoryBlockedByHint}` : ""}
-            </p>
+            <p className={styles.advisoryText}>{advisoryBlockedByReason}</p>
           )}
           <div className={styles.advisoryActions}>
             <button
@@ -831,14 +838,19 @@ export function RelationshipPicker({
                       ))}
                   </span>
                 </button>
-                {isExpanded && item.explanationMessage !== null && (
-                  <div className={styles.diagnosticCard} role="note">
-                    <p className={styles.diagnosticMessage}>{item.explanationMessage}</p>
-                    {item.explanationHint !== null && (
-                      <p className={styles.diagnosticHint}>{item.explanationHint}</p>
-                    )}
-                  </div>
-                )}
+                {isExpanded &&
+                  (item.cycle !== null ? (
+                    <CycleErrorBanner cycle={item.cycle} graph={graph} compact />
+                  ) : (
+                    item.explanationMessage !== null && (
+                      <div className={styles.diagnosticCard} role="note">
+                        <p className={styles.diagnosticMessage}>{item.explanationMessage}</p>
+                        {item.explanationHint !== null && (
+                          <p className={styles.diagnosticHint}>{item.explanationHint}</p>
+                        )}
+                      </div>
+                    )
+                  ))}
               </li>
             );
           })}
