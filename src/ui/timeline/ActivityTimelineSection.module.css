@@ -71,7 +71,9 @@
 }
 
 .postButton:hover:not(:disabled) {
-  background-color: var(--color-accent);
+  background-color: var(--color-accent-strong);
+  filter: brightness(0.92);
+  box-shadow: var(--shadow-sm);
 }
 
 .composerAccessory {

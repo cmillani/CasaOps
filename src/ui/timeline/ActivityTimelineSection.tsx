@@ -93,6 +93,7 @@ export function ActivityTimelineSection({
     () => new Set<EntityId>(),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -112,6 +113,7 @@ export function ActivityTimelineSection({
       setEntryFilter("all");
       setVisibleCount(PAGE_SIZE);
       setExpandedEntryIds(new Set());
+      setSubmitFailed(false);
       setSubmitError(null);
     }
   }, [entityId]);
@@ -141,6 +143,7 @@ export function ActivityTimelineSection({
         ...prev,
         [entityId]: restoredTimelineDraft.text,
       }));
+      setSubmitFailed(false);
       setSubmitError(null);
       textareaRef.current?.focus();
       clearRestoredTimelineDraft();
@@ -246,6 +249,9 @@ export function ActivityTimelineSection({
       ...prev,
       [entityId]: nextValue,
     }));
+    if (submitFailed) {
+      setSubmitFailed(false);
+    }
     if (submitError !== null) {
       setSubmitError(null);
     }
@@ -258,6 +264,7 @@ export function ActivityTimelineSection({
     }
 
     setIsSubmitting(true);
+    setSubmitFailed(false);
     setSubmitError(null);
     try {
       const ok = await addNoteToEntity(entityId, trimmed, { source: "timeline" });
@@ -267,7 +274,7 @@ export function ActivityTimelineSection({
           [entityId]: "",
         }));
       } else {
-        setSubmitError(errorNotice ?? "Could not save note. Please try again.");
+        setSubmitFailed(true);
       }
     } catch (error) {
       const message =
@@ -325,7 +332,10 @@ export function ActivityTimelineSection({
     });
   };
 
-  const describedBy = submitError !== null ? `${helperId} ${errorId}` : helperId;
+  const displayedError =
+    submitError ??
+    (submitFailed ? (errorNotice ?? "Could not save note. Please try again.") : null);
+  const describedBy = displayedError !== null ? `${helperId} ${errorId}` : helperId;
 
   return (
     <section className={styles.section} aria-label="Activity Timeline">
@@ -345,7 +355,7 @@ export function ActivityTimelineSection({
                 : `Add activity note for ${entityTitle}`
             }
             aria-describedby={describedBy}
-            aria-invalid={submitError !== null ? true : undefined}
+            aria-invalid={displayedError !== null ? true : undefined}
           />
           <button
             type="submit"
@@ -364,9 +374,9 @@ export function ActivityTimelineSection({
           {getPermanenceCue(entityType, entityTitle)}
         </p>
 
-        {submitError !== null ? (
+        {displayedError !== null ? (
           <p id={errorId} role="alert" className={styles.errorAlert}>
-            {submitError}
+            {displayedError}
           </p>
         ) : null}
       </form>
@@ -475,7 +485,7 @@ export function ActivityTimelineSection({
         <>
           <ol className={styles.entryList}>
             {visibleRows.map((row) => {
-              const { entry } = row;
+              const { entry, sourceEntityId, sourceEntityType, sourceEntityTitle } = row;
               const display = formatTimelineDisplay(entry, graph);
               const isDiscoveryExpanded =
                 entry.kind === "system" && entry.event.type === "discovery_expanded";
@@ -496,15 +506,15 @@ export function ActivityTimelineSection({
                     {entityType === "contact" ? (
                       row.isDirect ? (
                         <span className={styles.directTag}>Direct note</span>
-                      ) : row.sourceEntityId !== null &&
-                        row.sourceEntityType !== null &&
-                        row.sourceEntityTitle !== null ? (
+                      ) : sourceEntityId !== null &&
+                        sourceEntityType !== null &&
+                        sourceEntityTitle !== null ? (
                         <button
                           type="button"
                           className={styles.sourceChip}
-                          onClick={() => pushInspectEntity(row.sourceEntityId as EntityId)}
+                          onClick={() => pushInspectEntity(sourceEntityId)}
                         >
-                          {ENTITY_TYPE_LABELS[row.sourceEntityType]} · {row.sourceEntityTitle}
+                          {ENTITY_TYPE_LABELS[sourceEntityType]} · {sourceEntityTitle}
                         </button>
                       ) : null
                     ) : null}

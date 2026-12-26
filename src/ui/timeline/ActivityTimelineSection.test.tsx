@@ -403,6 +403,99 @@ describe("ActivityTimelineSection — composer, shortcuts, undo restore, drafts 
     expect(textarea.value).toBe("Keep this text");
   });
 
+  it("reads asynchronous DomainError errorNotice updates after addNoteToEntity returns false and clears on edit or entity switch", async () => {
+    mockMatchMedia(true);
+    const { graph, ids } = buildAllSixEntitiesGraph();
+
+    let resolveSubmit: ((ok: boolean) => void) | undefined;
+    const addNoteToEntity = vi.fn().mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSubmit = resolve;
+        }),
+    );
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext(graph, { addNoteToEntity, errorNotice: null })}
+      >
+        <ActivityTimelineSection
+          entityId={ids.task.id}
+          entityType="task"
+          entityTitle={ids.task.title}
+        />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Pending async failure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+
+    // Simulate CasaOpsAppProvider updating errorNotice asynchronously while commit fails
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext(graph, {
+          addNoteToEntity,
+          errorNotice: "Entity was deleted before saving note.",
+        })}
+      >
+        <ActivityTimelineSection
+          entityId={ids.task.id}
+          entityType="task"
+          entityTitle={ids.task.title}
+        />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    resolveSubmit?.(false);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Entity was deleted before saving note.");
+    });
+    expect(textarea.value).toBe("Pending async failure");
+
+    // Subsequent draft edit clears the inline error
+    fireEvent.change(textarea, { target: { value: "Edited after failure" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Trigger failure again, then switch entity to verify error clears on entity switch
+    const failingAgain = vi.fn().mockResolvedValue(false);
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext(graph, {
+          addNoteToEntity: failingAgain,
+          errorNotice: "Entity was deleted before saving note.",
+        })}
+      >
+        <ActivityTimelineSection
+          entityId={ids.task.id}
+          entityType="task"
+          entityTitle={ids.task.title}
+        />
+      </CasaOpsAppContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Entity was deleted before saving note.");
+    });
+
+    rerender(
+      <CasaOpsAppContext.Provider
+        value={createMockAppContext(graph, {
+          addNoteToEntity: failingAgain,
+          errorNotice: "Entity was deleted before saving note.",
+        })}
+      >
+        <ActivityTimelineSection
+          entityId={ids.gate.id}
+          entityType="gate"
+          entityTitle={ids.gate.title}
+        />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("renders zero edit/delete buttons, paginates beyond 20 entries, and supports All / Notes only filter", () => {
     mockMatchMedia(true);
     const { graph: baseGraph, ids } = buildAllSixEntitiesGraph();
