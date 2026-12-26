@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   Check,
@@ -397,6 +398,8 @@ export function EntityInspectionDrawer({
     hasLayer4ModalOpen,
     quickSearchOpen,
     importModalOpen,
+    errorNotice,
+    dismissErrorNotice,
   } = useCasaOpsApp();
 
   const isDesktop = useIsDesktop();
@@ -811,6 +814,22 @@ export function EntityInspectionDrawer({
           <div
             className={`${styles.body} ${hasRefinementClearance ? styles.bodyWithRefinement : ""}`}
           >
+            {errorNotice !== null && (
+              <div className={styles.errorNoticeBanner} role="alert">
+                <div className={styles.errorNoticeText}>
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>{errorNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.errorNoticeDismiss}
+                  aria-label="Dismiss error notice"
+                  onClick={dismissErrorNotice}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             {hasOpenDraft ? (
               <div className={styles.staleBanner} role="alert">
                 <p className={styles.staleBannerText}>
@@ -1664,6 +1683,23 @@ export function EntityInspectionDrawer({
         <div
           className={`${styles.body} ${hasRefinementClearance ? styles.bodyWithRefinement : ""}`}
         >
+          {errorNotice !== null && (
+            <div className={styles.errorNoticeBanner} role="alert">
+              <div className={styles.errorNoticeText}>
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>{errorNotice}</span>
+              </div>
+              <button
+                type="button"
+                className={styles.errorNoticeDismiss}
+                aria-label="Dismiss error notice"
+                onClick={dismissErrorNotice}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           {/* Header, Inline Title Edit & Computed Status Bar */}
           <div className={styles.headerSection}>
             <div className={styles.badgeRow}>
@@ -2318,6 +2354,7 @@ export function EntityInspectionDrawer({
                         onSelectCandidate={async (candId) => {
                           const ok = await setEntityParent(entityId, candId);
                           if (ok) setActivePicker(null);
+                          return ok;
                         }}
                         onClose={() => setActivePicker(null)}
                       />
@@ -2402,9 +2439,10 @@ export function EntityInspectionDrawer({
                     entityId={entityId}
                     mode="blocked_by"
                     onSelectCandidate={async (candId) => {
-                      if (candId === null) return;
+                      if (candId === null) return false;
                       const ok = await addDependencyEdge(entityId, candId);
                       if (ok) setActivePicker(null);
+                      return ok;
                     }}
                     onClose={() => setActivePicker(null)}
                   />
@@ -2446,9 +2484,10 @@ export function EntityInspectionDrawer({
                     entityId={entityId}
                     mode="blocks_unlocks"
                     onSelectCandidate={async (candId) => {
-                      if (candId === null) return;
+                      if (candId === null) return false;
                       const ok = await addDependencyEdge(candId, entityId);
                       if (ok) setActivePicker(null);
+                      return ok;
                     }}
                     onClose={() => setActivePicker(null)}
                   />
@@ -2503,13 +2542,15 @@ export function EntityInspectionDrawer({
                           entityId={entityId}
                           mode="work_to_deliver"
                           onSelectCandidate={async (candId) => {
-                            if (candId === null) return;
+                            if (candId === null) return false;
                             const ok = await addFulfillsEdge(candId, entityId);
                             if (ok) setActivePicker(null);
+                            return ok;
                           }}
                           onLinkAsBlockedByInstead={async (delivId, taskId) => {
                             const ok = await addDependencyEdge(delivId, taskId);
                             if (ok) setActivePicker(null);
+                            return ok;
                           }}
                           onClose={() => setActivePicker(null)}
                         />
@@ -2562,13 +2603,15 @@ export function EntityInspectionDrawer({
                             entityId={entityId}
                             mode="delivers"
                             onSelectCandidate={async (candId) => {
-                              if (candId === null) return;
+                              if (candId === null) return false;
                               const ok = await addFulfillsEdge(entityId, candId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onLinkAsBlockedByInstead={async (delivId, taskId) => {
                               const ok = await addDependencyEdge(delivId, taskId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onClose={() => setActivePicker(null)}
                           />
@@ -2609,9 +2652,10 @@ export function EntityInspectionDrawer({
                             entityId={entityId}
                             mode="pushes"
                             onSelectCandidate={async (candId) => {
-                              if (candId === null) return;
+                              if (candId === null) return false;
                               const ok = await addAdvancesEdge(entityId, candId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onClose={() => setActivePicker(null)}
                           />
@@ -2643,6 +2687,7 @@ export function EntityInspectionDrawer({
                             onSelectCandidate={async (candId) => {
                               const ok = await setEntityParent(entityId, candId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onClose={() => setActivePicker(null)}
                           />
@@ -2852,9 +2897,10 @@ export function EntityInspectionDrawer({
                             entityId={entityId}
                             mode="actions_pushing_gate"
                             onSelectCandidate={async (candId) => {
-                              if (candId === null) return;
+                              if (candId === null) return false;
                               const ok = await addAdvancesEdge(candId, entityId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onClose={() => setActivePicker(null)}
                           />
@@ -2886,6 +2932,7 @@ export function EntityInspectionDrawer({
                             onSelectCandidate={async (candId) => {
                               const ok = await setEntityParent(entityId, candId);
                               if (ok) setActivePicker(null);
+                              return ok;
                             }}
                             onClose={() => setActivePicker(null)}
                           />
@@ -2953,9 +3000,10 @@ export function EntityInspectionDrawer({
                         entityId={entityId}
                         mode="in_space"
                         onSelectCandidate={async (candId) => {
-                          if (candId === null) return;
+                          if (candId === null) return false;
                           const ok = await addInSpaceEdge(entityId, candId);
                           if (ok) setActivePicker(null);
+                          return ok;
                         }}
                         onClose={() => setActivePicker(null)}
                       />
@@ -2992,9 +3040,10 @@ export function EntityInspectionDrawer({
                         entityId={entityId}
                         mode="in_bundle"
                         onSelectCandidate={async (candId) => {
-                          if (candId === null) return;
+                          if (candId === null) return false;
                           const ok = await addInBundleEdge(entityId, candId);
                           if (ok) setActivePicker(null);
+                          return ok;
                         }}
                         onClose={() => setActivePicker(null)}
                       />
@@ -3209,9 +3258,10 @@ export function EntityInspectionDrawer({
                         entityId={entityId}
                         mode="bundle_members"
                         onSelectCandidate={async (candId) => {
-                          if (candId === null) return;
+                          if (candId === null) return false;
                           const ok = await addInBundleEdge(candId, entityId);
                           if (ok) setActivePicker(null);
+                          return ok;
                         }}
                         onClose={() => setActivePicker(null)}
                       />

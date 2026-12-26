@@ -540,4 +540,99 @@ describe("PrecedenceCandidatePicker", () => {
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
   });
+
+  it("intercepts onPointerDown with preventDefault on candidate buttons to prevent mobile soft-keyboard blur", () => {
+    const graph = buildPickerTestGraph();
+    const options: readonly PrecedenceCandidateOption[] = [
+      {
+        id: "g_permit",
+        entityType: "gate",
+        title: "City Permit",
+        statusLabel: "Gate · Locked",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+    ];
+
+    render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={options}
+        onToggleOption={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const candidateBtn = screen.getByRole("button", { name: /city permit/i });
+    const pointerDownEvent = new MouseEvent("pointerdown", { cancelable: true, bubbles: true });
+    candidateBtn.dispatchEvent(pointerDownEvent);
+
+    expect(pointerDownEvent.defaultPrevented).toBe(true);
+  });
+
+  it("activates the first allowed candidate when Enter is pressed in the search input", () => {
+    const graph = buildPickerTestGraph();
+    const onToggleOption = vi.fn();
+    const options: readonly PrecedenceCandidateOption[] = [
+      {
+        id: "g_permit",
+        entityType: "gate",
+        title: "City Permit",
+        statusLabel: "Gate · Locked",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+    ];
+
+    render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={options}
+        onToggleOption={onToggleOption}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.change(searchInput, { target: { value: "City" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+
+    expect(onToggleOption).toHaveBeenCalledWith("g_permit");
+  });
+
+  it("does not activate candidate on Enter when IME is actively composing", () => {
+    const graph = buildPickerTestGraph();
+    const onToggleOption = vi.fn();
+    const options: readonly PrecedenceCandidateOption[] = [
+      {
+        id: "g_permit",
+        entityType: "gate",
+        title: "City Permit",
+        statusLabel: "Gate · Locked",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+    ];
+
+    render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={options}
+        onToggleOption={onToggleOption}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.change(searchInput, { target: { value: "City" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
+
+    expect(onToggleOption).not.toHaveBeenCalled();
+  });
 });
