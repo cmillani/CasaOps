@@ -1870,4 +1870,438 @@ describe("SyncCoordinator", () => {
       coordinator.dispose();
     });
   });
+
+  describe("PR review concurrency & data-safety regressions", () => {
+    it("Finding 1: refuses silent overwrite in resolveWithLocal when Cloud advanced after the reviewed conflict revision", async () => {
+      const storagePhone = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const initialGraph = makeGraphWithTasks([makeTask("t_base", "Base")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Cedar Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", initialGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+      const pushSpy = vi.spyOn(adapter, "pushRemoteState");
+
+      const phone = new SyncCoordinator({
+        storage: storagePhone,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      phone.start();
+      await waitUntilSettled(phone);
+
+      // Diverge -> Phone reviews conflict with Cloud rev 2
+      await storagePhone.save(
+        makeEnvelope(
+          makeGraphWithTasks([makeTask("t_base", "Base"), makeTask("t_phone", "Phone")]),
+        ),
+      );
+      adapter.setRemoteDocument(
+        "hh_1",
+        makeRemoteDoc(
+          "hh_1",
+          makeGraphWithTasks([makeTask("t_base", "Base"), makeTask("t_pc_2", "PC rev 2")]),
+          { remote_revision: 2 },
+        ),
+      );
+      await waitFor(() => phone.getSnapshot().status === "conflict");
+      expect(phone.getSnapshot().conflict?.remote?.revision).toBe(2);
+
+      // While modal is open/deferred, PC pushes unseen rev 3 to Cloud
+      phone.decideLater();
+      adapter.setRemoteDocument(
+        "hh_1",
+        makeRemoteDoc(
+          "hh_1",
+          makeGraphWithTasks([makeTask("t_base", "Base"), makeTask("t_pc_3", "Unseen PC rev 3")]),
+          { remote_revision: 3 },
+        ),
+      );
+
+      // Calling resolveWithLocal directly MUST NOT push over unseen rev 3!
+      const blocked = await phone.resolveWithLocal();
+      expect(blocked.ok).toBe(false);
+      if (!blocked.ok) {
+        expect(blocked.error.code).toBe("REMOTE_CONFLICT");
+      }
+      expect(pushSpy).not.toHaveBeenCalled();
+      expect(adapter.getRemoteDocument("hh_1")?.remote_revision).toBe(3);
+      expect(phone.getSnapshot().status).toBe("conflict");
+      expect(phone.getSnapshot().conflict_dismissed).toBe(false);
+      expect(phone.getSnapshot().conflict?.remote?.revision).toBe(3);
+      expect(
+        phone.getSnapshot().conflict?.diff?.only_in_remote.items.map((i) => i.label),
+      ).toContain("Unseen PC rev 3");
+
+      // After reviewing rev 3, a second resolveWithLocal succeeds and pushes rev 4
+      const confirmed = await phone.resolveWithLocal();
+      expect(confirmed.ok).toBe(true);
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+      expect(adapter.getRemoteDocument("hh_1")?.remote_revision).toBe(4);
+      expect(phone.getSnapshot().status).toBe("synced");
+
+      phone.dispose();
+    });
+
+    it("Finding 2: aborts stale in-flight pull after signOut({ eraseLocal: true }) and household switch without corrupting storage or state", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const hh1Graph = makeGraphWithTasks([makeTask("t_hh1", "Household 1 data")]);
+      const hh2Graph = makeGraphWithTasks([makeTask("t_hh2", "Household 2 data")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Home 1",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", hh1Graph, { remote_revision: 1 }),
+          },
+          {
+            household_id: "hh_2",
+            name: "Home 2",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_2", hh2Graph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("household_select");
+
+      // Hold hh_1 pull in flight while switching to hh_2
+      let releaseHh1Pull: (() => void) | null = null;
+      const origPull = adapter.pullRemoteState.bind(adapter);
+      const pullSpy = vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (hhId) => {
+        if (hhId === "hh_1" && releaseHh1Pull === null) {
+          await new Promise<void>((resolve) => {
+            releaseHh1Pull = resolve;
+          });
+        }
+        return origPull(hhId);
+      });
+
+      const select1Promise = coordinator.selectHousehold("hh_1");
+      await waitFor(() => releaseHh1Pull !== null);
+
+      // User switches to hh_2 before hh_1 pull returns
+      const select2Promise = coordinator.selectHousehold("hh_2");
+      const release1 = releaseHh1Pull as (() => void) | null;
+      release1?.();
+      await Promise.all([select1Promise, select2Promise]);
+
+      expect(coordinator.getSnapshot().active_household?.household_id).toBe("hh_2");
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      const loadedHh2 = await storage.load();
+      expect(loadedHh2.ok).toBe(true);
+      if (loadedHh2.ok) {
+        expect(loadedHh2.value.snapshot?.payload.tasks.t_hh2?.title).toBe("Household 2 data");
+        expect(loadedHh2.value.snapshot?.payload.tasks.t_hh1).toBeUndefined();
+      }
+
+      // Now hold a pull in flight while user signs out with eraseLocal: true
+      let releaseSlowPull: (() => void) | null = null;
+      pullSpy.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          releaseSlowPull = resolve;
+        });
+        return ok(makeRemoteDoc("hh_2", hh2Graph, { remote_revision: 2 }));
+      });
+
+      const syncPromise = coordinator.syncNow();
+      await waitFor(() => releaseSlowPull !== null);
+
+      const signOutRes = await coordinator.signOut({ eraseLocal: true });
+      expect(signOutRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+
+      // Late pull resolves -> MUST NOT write back to local storage or mutate status!
+      const release2 = releaseSlowPull as (() => void) | null;
+      release2?.();
+      await syncPromise;
+
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().watermark).toBeNull();
+      const loadedAfterErase = await storage.load();
+      expect(loadedAfterErase.ok).toBe(true);
+      if (loadedAfterErase.ok) {
+        expect(loadedAfterErase.value.snapshot).toBeNull();
+      }
+
+      coordinator.dispose();
+    });
+
+    it("Finding 3: handles REMOTE_CONFLICT re-entry exhaustively for already_resolved, initial_link, and remote_schema_too_new", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const localGraph = makeGraphWithTasks([makeTask("t_1", "Converged title")]);
+      await storage.save(makeEnvelope(localGraph));
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [{ household_id: "hh_1", name: "Reentry Home", member_uids: [MEMBER_A.uid] }],
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("initial_link");
+      expect(coordinator.getSnapshot().conflict?.kind).toBe("initial_link_upload");
+
+      // Case 3b: pushRemoteState hits REMOTE_CONFLICT because Cloud gained different rev 1 -> status MUST stay "initial_link" (initial_link_both)
+      const origPush = adapter.pushRemoteState.bind(adapter);
+      vi.spyOn(adapter, "pushRemoteState").mockImplementationOnce(async (input) => {
+        adapter.setRemoteDocument(
+          "hh_1",
+          makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_other", "Other device")]), {
+            remote_revision: 1,
+          }),
+        );
+        return origPush(input);
+      });
+
+      const resInitialLink = await coordinator.resolveWithLocal();
+      expect(resInitialLink.ok).toBe(false);
+      expect(coordinator.getSnapshot().status).toBe("initial_link");
+      expect(coordinator.getSnapshot().conflict?.kind).toBe("initial_link_both");
+
+      // Case 3a: pushRemoteState hits REMOTE_CONFLICT, and Cloud now matches local identically -> already_resolved ("synced", conflict: null, ok)
+      vi.spyOn(adapter, "pushRemoteState").mockImplementationOnce(async (input) => {
+        adapter.setRemoteDocument(
+          "hh_1",
+          makeRemoteDoc("hh_1", localGraph, { remote_revision: 2 }),
+        );
+        return origPush(input);
+      });
+
+      const resConverged = await coordinator.resolveWithLocal();
+      expect(resConverged.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().conflict).toBeNull();
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // Case 3c: push_local hits REMOTE_CONFLICT because Cloud upgraded to newer schema -> status: "error", UNSUPPORTED_REMOTE_SCHEMA
+      await storage.save(
+        makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Local edit after sync")])),
+      );
+      vi.spyOn(adapter, "pushRemoteState").mockImplementationOnce(async (input) => {
+        adapter.setRemoteDocument(
+          "hh_1",
+          makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_1", "Future schema")]), {
+            remote_revision: 3,
+            schema_version: SCHEMA_VERSION + 1,
+          }),
+        );
+        return origPush(input);
+      });
+
+      const resTooNew = await coordinator.syncNow();
+      expect(resTooNew.ok).toBe(false);
+      if (!resTooNew.ok) {
+        expect(resTooNew.error.code).toBe("UNSUPPORTED_REMOTE_SCHEMA");
+      }
+      expect(coordinator.getSnapshot().status).toBe("error");
+      expect(coordinator.getSnapshot().last_error?.code).toBe("UNSUPPORTED_REMOTE_SCHEMA");
+
+      coordinator.dispose();
+    });
+
+    it("Finding 4: explicit conflict actions fail cleanly when custom lock is busy and wait when using navigator.locks", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      await storage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Local")])));
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Lock Busy Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_2", "Remote")]), {
+              remote_revision: 1,
+            }),
+          },
+        ],
+      });
+
+      let lockBusy = false;
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        lockProvider: async (_name, fn) => {
+          if (lockBusy) {
+            return { acquired: false };
+          }
+          return { acquired: true, result: await fn() };
+        },
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("initial_link");
+
+      // Custom lock busy -> explicit actions return retryable NETWORK_ERROR instead of silent ok(undefined)
+      lockBusy = true;
+      const reopenBusy = await coordinator.reopenConflict();
+      expect(reopenBusy.ok).toBe(false);
+      if (!reopenBusy.ok) {
+        expect(reopenBusy.error.code).toBe("NETWORK_ERROR");
+      }
+      const cloudBusy = await coordinator.resolveWithCloud();
+      expect(cloudBusy.ok).toBe(false);
+      const localBusy = await coordinator.resolveWithLocal();
+      expect(localBusy.ok).toBe(false);
+      coordinator.dispose();
+
+      // Default Web Locks: background sync passes ifAvailable: true, explicit reopenConflict passes ifAvailable: false
+      const seenIfAvailable: boolean[] = [];
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+      Object.defineProperty(navigator, "locks", {
+        value: {
+          request: async (
+            _name: string,
+            opts: { ifAvailable?: boolean },
+            cb: (lock: unknown) => Promise<unknown>,
+          ) => {
+            seenIfAvailable.push(Boolean(opts.ifAvailable));
+            return cb({ name: _name });
+          },
+        },
+        configurable: true,
+      });
+
+      try {
+        const webLockCoord = new SyncCoordinator({
+          storage,
+          syncAdapter: adapter,
+          clock: () => BASE_TIME,
+        });
+        webLockCoord.start();
+        await waitUntilSettled(webLockCoord);
+        await webLockCoord.reopenConflict();
+        expect(seenIfAvailable[0]).toBe(true);
+        expect(seenIfAvailable[seenIfAvailable.length - 1]).toBe(false);
+        webLockCoord.dispose();
+      } finally {
+        if (originalLocks !== undefined) {
+          Object.defineProperty(navigator, "locks", originalLocks);
+        } else {
+          // @ts-expect-error cleanup test property
+          delete navigator.locks;
+        }
+      }
+    });
+
+    it("Finding 5: unrelated sibling tab save does not falsely close a Step B0 remote_reset_upload conflict modal", async () => {
+      const backing = createSharedBackingStore();
+      const tab1Storage = createTabMemoryStorage(backing, () => BASE_TIME);
+      const tab2Storage = createTabMemoryStorage(backing, () => BASE_TIME);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Reset Guard Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_1", "Synced v2")]), {
+              remote_revision: 2,
+            }),
+          },
+        ],
+      });
+
+      const tab1 = new SyncCoordinator({
+        storage: tab1Storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      const tab2 = new SyncCoordinator({
+        storage: tab2Storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      tab1.start();
+      tab2.start();
+      await waitUntilSettled(tab1);
+      await waitUntilSettled(tab2);
+      expect(tab1.getSnapshot().watermark?.base_sync_revision).toBe(2);
+
+      // Cloud document is deleted externally -> both tabs enter Step B0 remote_reset_upload
+      adapter.deleteRemoteDocument("hh_1");
+      await waitFor(
+        () =>
+          tab1.getSnapshot().status === "initial_link" &&
+          tab2.getSnapshot().status === "initial_link",
+      );
+      expect(tab2.getSnapshot().conflict?.kind).toBe("remote_reset_upload");
+
+      // Tab 1 makes an unrelated local save (no watermark update!) -> Tab 2 conflict MUST stay open!
+      await tab1Storage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Edited locally")])));
+      await flushAsync();
+      expect(tab2.getSnapshot().status).toBe("initial_link");
+      expect(tab2.getSnapshot().conflict).not.toBeNull();
+
+      // Now Tab 1 actually resolves the remote_reset_upload -> Tab 2 closes conflict cleanly!
+      const resolved = await tab1.resolveWithLocal();
+      expect(resolved.ok).toBe(true);
+      await waitFor(() => tab2.getSnapshot().conflict === null);
+      expect(tab2.getSnapshot().status).toBe("synced");
+
+      tab1.dispose();
+      tab2.dispose();
+    });
+
+    it("Finding 6: resolveWithLocal transitions to offline_pending and schedules follow-up sync on post-push REVISION_CONFLICT", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      await storage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Local v1")])));
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [{ household_id: "hh_1", name: "PostPush Home", member_uids: [MEMBER_A.uid] }],
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        debounceMs: 1000,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("initial_link");
+
+      // Inject a concurrent local edit right as resolveWithLocal's push completes
+      const origPush = adapter.pushRemoteState.bind(adapter);
+      vi.spyOn(adapter, "pushRemoteState").mockImplementationOnce(async (input) => {
+        const res = await origPush(input);
+        await storage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Edited mid-push")])));
+        return res;
+      });
+
+      const resolveRes = await coordinator.resolveWithLocal();
+      expect(resolveRes.ok).toBe(true);
+      // MUST NOT falsely claim "synced" while "Edited mid-push" is unpushed!
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().conflict).toBeNull();
+      expect(adapter.getRemoteDocument("hh_1")?.remote_revision).toBe(1);
+
+      // Advancing debounceMs triggers the scheduled follow-up sync and pushes rev 2 cleanly
+      await vi.advanceTimersByTimeAsync(1000);
+      await waitFor(() => coordinator.getSnapshot().status === "synced");
+      expect(adapter.getRemoteDocument("hh_1")?.remote_revision).toBe(2);
+
+      coordinator.dispose();
+    });
+  });
 });
