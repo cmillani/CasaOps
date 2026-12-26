@@ -597,9 +597,8 @@
 
 /* Semantic Status Pills (WCAG AA >= 4.5:1 in light & dark modes + distinct border patterns) */
 .statusPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: inline-block;
+  vertical-align: middle;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.75rem;
@@ -607,11 +606,6 @@
   line-height: 1.3;
   white-space: nowrap;
   max-width: 100%;
-  overflow: hidden;
-}
-
-.statusPill > span {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

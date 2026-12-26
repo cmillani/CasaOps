@@ -120,4 +120,64 @@ describe("usePwaUpdate", () => {
     expect(mockSetNeedRefresh).toHaveBeenCalledWith(false);
     expect(reloadSpy).not.toHaveBeenCalled();
   });
+
+  it("ignores concurrent applyUpdate calls while an update reload is already in flight", async () => {
+    vi.useFakeTimers();
+    mockOfflineReady = false;
+    mockNeedRefresh = true;
+    let resolveUpdate: (() => void) | undefined;
+    mockUpdateServiceWorker.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    const reloadSpy = vi.fn();
+
+    const { result } = renderHook(() =>
+      usePwaUpdate({ reloadPage: reloadSpy, reloadFallbackMs: 500 }),
+    );
+
+    const first = result.current.applyUpdate();
+    const second = result.current.applyUpdate();
+    expect(mockUpdateServiceWorker).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveUpdate?.();
+      await Promise.all([first, second]);
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("disarms a pending fallback reload when dismiss is called before reload fires", async () => {
+    vi.useFakeTimers();
+    mockOfflineReady = false;
+    mockNeedRefresh = true;
+    mockUpdateServiceWorker.mockResolvedValueOnce(undefined);
+    const reloadSpy = vi.fn();
+
+    const { result } = renderHook(() =>
+      usePwaUpdate({ reloadPage: reloadSpy, reloadFallbackMs: 500 }),
+    );
+
+    await act(async () => {
+      await result.current.applyUpdate();
+    });
+
+    act(() => {
+      result.current.dismiss();
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(mockSetOfflineReady).toHaveBeenCalledWith(false);
+    expect(mockSetNeedRefresh).toHaveBeenCalledWith(false);
+  });
 });

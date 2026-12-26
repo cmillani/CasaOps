@@ -40,19 +40,22 @@ export function usePwaUpdate(options?: UsePwaUpdateOptions): PwaUpdateState {
   } = useRegisterSW();
 
   const reloadTriggeredRef = useRef(false);
+  const isApplyingRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       cleanupRef.current?.();
       cleanupRef.current = null;
+      isApplyingRef.current = false;
     };
   }, []);
 
   const applyUpdate = useCallback(async () => {
-    if (reloadTriggeredRef.current) {
+    if (reloadTriggeredRef.current || isApplyingRef.current) {
       return;
     }
+    isApplyingRef.current = true;
 
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const swContainer =
@@ -65,6 +68,7 @@ export function usePwaUpdate(options?: UsePwaUpdateOptions): PwaUpdateState {
         return;
       }
       reloadTriggeredRef.current = true;
+      isApplyingRef.current = false;
       cleanupRef.current?.();
       cleanupRef.current = null;
       reloadPage();
@@ -92,18 +96,26 @@ export function usePwaUpdate(options?: UsePwaUpdateOptions): PwaUpdateState {
 
     try {
       await updateServiceWorker(true);
+      if (!isApplyingRef.current) {
+        return;
+      }
       if (swContainer !== undefined && typeof swContainer.getRegistration === "function") {
         const registration = await swContainer.getRegistration();
-        if (registration?.waiting) {
+        if (isApplyingRef.current && registration?.waiting) {
           registration.waiting.postMessage({ type: "SKIP_WAITING" });
         }
       }
     } catch {
-      triggerReloadOnce();
+      if (isApplyingRef.current) {
+        triggerReloadOnce();
+      }
     }
   }, [reloadFallbackMs, reloadPage, updateServiceWorker]);
 
   const dismiss = useCallback(() => {
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    isApplyingRef.current = false;
     setOfflineReady(false);
     setNeedRefresh(false);
   }, [setNeedRefresh, setOfflineReady]);

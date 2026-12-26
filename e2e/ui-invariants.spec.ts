@@ -577,6 +577,10 @@ test.describe("UI Invariants: Real PWA Update Lifecycle (Reload & Later)", () =>
         () => (window as unknown as Record<string, unknown>).__casaopsSessionMarker,
       );
       expect(markerAfterReload).toBeUndefined();
+      const hasWaitingAfterReload = await page.evaluate(
+        async () => (await navigator.serviceWorker.getRegistration())?.waiting != null,
+      );
+      expect(hasWaitingAfterReload).toBe(false);
       await expect(updateBanner).toBeHidden();
     } finally {
       await server.close();
