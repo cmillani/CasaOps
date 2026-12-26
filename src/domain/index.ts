@@ -1,4 +1,23 @@
 export {
+  type BackupFreshnessState,
+  type BackupFreshnessStatus,
+  type BackupMetadata,
+  type BackupNudgeReason,
+  type BackupNudgeThresholds,
+  canonicalStringify,
+  DEFAULT_BACKUP_NUDGE_THRESHOLDS,
+  type EvaluateBackupFreshnessOptions,
+  evaluateBackupFreshness,
+  type FormattedSnapshotExport,
+  formatBackupFilename,
+  formatRawRecoveryFilename,
+  formatSnapshotForExport,
+  type PersistenceMode,
+  resolveBackupMetadata,
+  utf8ByteLength,
+  validateBackupMetadata,
+} from "./backupFreshness";
+export {
   computeAllTaskContactFallbacks,
   computeTaskContactFallback,
   deriveGraphState,
@@ -84,6 +103,7 @@ export {
   updateTask,
 } from "./mutations";
 export { err, isErr, isOk, ok, type Result } from "./result";
+export { normalizeCasaOpsSeedPayload } from "./seedNormalization";
 export {
   checkCandidateEdge,
   type DeleteEntityOptions,
@@ -93,17 +113,35 @@ export {
   simulateDeleteImpact,
 } from "./simulators";
 export {
+  adaptStringPayloadValidator,
   createSnapshotEnvelope,
   type EntityId,
   type EntityIdValidationError,
+  type NormalizationContext,
+  type NormalizedPayloadResult,
+  type PayloadNormalizer,
   type PayloadValidator,
+  prefixPayloadIssues,
   SCHEMA_VERSION,
   type SnapshotEnvelope,
   type SnapshotValidationError,
+  type SnapshotValidationIssue,
+  type StructuredPayloadValidator,
   validateEntityId,
   validateSnapshotEnvelope,
+  validateStructuredSnapshotEnvelope,
   validateTypedSnapshotEnvelope,
 } from "./snapshot";
+export {
+  CASAOPS_SNAPSHOT_MIGRATIONS,
+  type MigratedSnapshotEnvelope,
+  type MigrationContext,
+  migrateSnapshotEnvelope,
+  type SnapshotMigrationError,
+  type SnapshotMigrationRegistry,
+  type SnapshotMigrationStep,
+  type SnapshotMigrationStepError,
+} from "./snapshotMigration";
 export { validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
 export type * from "./types";
 export {
