@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CasaOpsGraph } from "../domain";
 import { err, ok } from "../domain";
@@ -257,5 +258,101 @@ describe("App root assembly", () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
 
     storage.close();
+  });
+
+  it("survives React.StrictMode double-mount with an open persistent default storage adapter", async () => {
+    const createdAdapters: {
+      readonly adapter: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
+      isClosed: () => boolean;
+    }[] = [];
+
+    mockIndexedDbFactory.mockImplementation(() => {
+      const base = createCasaOpsMemoryStorage();
+      let closed = false;
+      const originalLoad = base.load.bind(base);
+      const originalClose = base.close.bind(base);
+
+      Object.defineProperty(base, "persistence_mode", {
+        value: "persistent",
+        configurable: true,
+      });
+
+      vi.spyOn(base, "load").mockImplementation(async () => {
+        if (closed) {
+          return err({
+            code: "STORAGE_UNAVAILABLE",
+            message: "Storage adapter has been closed.",
+          });
+        }
+        return originalLoad();
+      });
+
+      vi.spyOn(base, "close").mockImplementation(() => {
+        closed = true;
+        originalClose();
+      });
+
+      createdAdapters.push({ adapter: base, isClosed: () => closed });
+      return base;
+    });
+
+    const { unmount } = render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /load sample household/i })).toBeInTheDocument();
+    });
+
+    // Must remain on the open persistent adapter — NOT fall back to volatile session
+    expect(screen.queryByText(/temporary browser session/i)).not.toBeInTheDocument();
+    expect(createdAdapters.length).toBeGreaterThanOrEqual(2);
+
+    const activeEntry = createdAdapters[createdAdapters.length - 1];
+    expect(activeEntry?.isClosed()).toBe(false);
+
+    for (const previous of createdAdapters.slice(0, -1)) {
+      expect(previous.isClosed()).toBe(true);
+    }
+
+    unmount();
+
+    expect(activeEntry?.isClosed()).toBe(true);
+  });
+
+  it("displays and dismisses errorNotice alert banner during recovery mode", async () => {
+    const user = userEvent.setup();
+    const brokenStorage = createFailingLoadAdapter({
+      code: "CORRUPT_STORED_DATA",
+      message: "Corrupt snapshot record",
+    });
+    vi.spyOn(brokenStorage, "exportRawStoredJson").mockResolvedValue(
+      err({
+        code: "STORAGE_UNAVAILABLE",
+        message: "Raw recovery export failed.",
+      }),
+    );
+
+    render(
+      <App
+        dependencies={{
+          storage: brokenStorage,
+          clock: () => "2026-04-09T10:00:00.000Z",
+          localDateClock: () => "2026-04-09",
+        }}
+      />,
+    );
+
+    await screen.findByRole("main", { name: /storage recovery/i });
+
+    await user.click(screen.getByRole("button", { name: /download raw recovery file/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Raw recovery export failed.");
+
+    await user.click(screen.getByRole("button", { name: /dismiss error/i }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

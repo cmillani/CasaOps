@@ -4,3 +4,42 @@
   background-color: var(--color-bg, var(--color-surface-subtle));
   color: var(--color-ink);
 }
+
+.recoveryErrorWrap {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.recoveryErrorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-danger, var(--color-border));
+  background-color: var(--color-danger-bg, var(--color-surface));
+  color: var(--color-danger-text, var(--color-ink));
+}
+
+.recoveryErrorMessage {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.recoveryErrorDismiss {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: var(--space-1);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
