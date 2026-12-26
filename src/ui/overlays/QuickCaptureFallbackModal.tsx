@@ -69,9 +69,15 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
   const [ballInCourt, setBallInCourt] = useState<GateBallInCourt>("me");
   const [unlockDate, setUnlockDate] = useState("");
   const [fulfillsDeliverableId, setFulfillsDeliverableId] = useState<EntityId | null>(null);
+  const [deliverableLinkMode, setDeliverableLinkMode] = useState<"fulfills" | "depends_on">(
+    "fulfills",
+  );
   const [parentTaskId, setParentTaskId] = useState<EntityId | null>(null);
+  const [parentGateId, setParentGateId] = useState<EntityId | null>(null);
+  const [advancesGateId, setAdvancesGateId] = useState<EntityId | null>(null);
   const [spaceId, setSpaceId] = useState<EntityId | null>(null);
   const [bundleId, setBundleId] = useState<EntityId | null>(null);
+  const [contactId, setContactId] = useState<EntityId | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -107,9 +113,13 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
     setBallInCourt(resolveInitialTurn(initialType, captureContext.defaultBallInCourt));
     setUnlockDate("");
     setFulfillsDeliverableId(captureContext.fulfillsDeliverableId ?? null);
+    setDeliverableLinkMode("fulfills");
     setParentTaskId(captureContext.parentTaskId ?? null);
+    setParentGateId(captureContext.parentGateId ?? null);
+    setAdvancesGateId(captureContext.advancesGateId ?? null);
     setSpaceId(captureContext.spaceId ?? null);
     setBundleId(captureContext.bundleId ?? null);
+    setContactId(captureContext.contactId ?? null);
     setErrorMessage(null);
     setIsSubmitting(false);
   }, [captureContext]);
@@ -169,6 +179,13 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
     }
   };
 
+  const handleExecutionTypeChange = (nextValue: ExecutionType | "") => {
+    setExecutionType(nextValue);
+    if (nextValue !== "discovery" && nextValue !== "outreach") {
+      setDeliverableLinkMode("fulfills");
+    }
+  };
+
   const handleUnlockDateChange = (nextDate: string) => {
     setUnlockDate(nextDate);
     if (entityType === "gate" && nextDate.trim() !== "") {
@@ -201,6 +218,14 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
     }
   };
 
+  const showDiscoveryOutreachAdvisory =
+    entityType === "task" &&
+    fulfillsDeliverableId !== null &&
+    (executionType === "discovery" || executionType === "outreach");
+
+  const useBlockedByDeliverable =
+    showDiscoveryOutreachAdvisory && deliverableLinkMode === "depends_on";
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedTitle = title.trim();
@@ -225,10 +250,17 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
               ? "me"
               : ballInCourt,
         unlockDate: entityType === "gate" ? (unlockDate.trim() === "" ? null : unlockDate) : null,
-        fulfillsDeliverableId: entityType === "task" ? fulfillsDeliverableId : null,
+        fulfillsDeliverableId:
+          entityType === "task" ? (useBlockedByDeliverable ? null : fulfillsDeliverableId) : null,
         parentTaskId: entityType === "task" ? parentTaskId : null,
         spaceId: entityType !== "gate" ? spaceId : null,
         bundleId: entityType !== "gate" ? bundleId : null,
+        ...(entityType === "task" && useBlockedByDeliverable && fulfillsDeliverableId !== null
+          ? { dependsOnDeliverableId: fulfillsDeliverableId }
+          : {}),
+        ...(entityType === "gate" && parentGateId !== null ? { parentGateId } : {}),
+        ...(entityType === "task" && advancesGateId !== null ? { advancesGateId } : {}),
+        ...(entityType !== "deliverable" && contactId !== null ? { contactId } : {}),
       });
 
       if (result.ok) {
@@ -250,16 +282,25 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
       : null;
   const parentTaskTitle =
     entityType === "task" && parentTaskId !== null ? getEntityTitle(graph, parentTaskId) : null;
+  const parentGateTitle =
+    entityType === "gate" && parentGateId !== null ? getEntityTitle(graph, parentGateId) : null;
+  const advancesGateTitle =
+    entityType === "task" && advancesGateId !== null ? getEntityTitle(graph, advancesGateId) : null;
   const spaceTitle =
     entityType !== "gate" && spaceId !== null ? getEntityTitle(graph, spaceId) : null;
   const bundleTitle =
     entityType !== "gate" && bundleId !== null ? getEntityTitle(graph, bundleId) : null;
+  const contactTitle =
+    entityType !== "deliverable" && contactId !== null ? getEntityTitle(graph, contactId) : null;
 
   const hasContextChips =
     fulfillsTitle !== null ||
     parentTaskTitle !== null ||
+    parentGateTitle !== null ||
+    advancesGateTitle !== null ||
     spaceTitle !== null ||
-    bundleTitle !== null;
+    bundleTitle !== null ||
+    contactTitle !== null;
 
   const turnHint =
     ballInCourt === "me"
@@ -321,12 +362,19 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
           <section className={styles.contextChips} aria-label="Inherited links">
             {fulfillsTitle !== null && (
               <span className={styles.contextChip}>
-                <span>Delivers: {fulfillsTitle}</span>
+                <span>
+                  {useBlockedByDeliverable
+                    ? `Blocks: ${fulfillsTitle}`
+                    : `Delivers: ${fulfillsTitle}`}
+                </span>
                 <button
                   type="button"
                   className={styles.chipRemoveButton}
                   aria-label={`Remove Delivers ${fulfillsTitle}`}
-                  onClick={() => setFulfillsDeliverableId(null)}
+                  onClick={() => {
+                    setFulfillsDeliverableId(null);
+                    setDeliverableLinkMode("fulfills");
+                  }}
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -340,6 +388,32 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
                   className={styles.chipRemoveButton}
                   aria-label={`Remove Part of ${parentTaskTitle}`}
                   onClick={() => setParentTaskId(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+            {parentGateTitle !== null && (
+              <span className={styles.contextChip}>
+                <span>Part of: {parentGateTitle}</span>
+                <button
+                  type="button"
+                  className={styles.chipRemoveButton}
+                  aria-label={`Remove Part of ${parentGateTitle}`}
+                  onClick={() => setParentGateId(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+            {advancesGateTitle !== null && (
+              <span className={styles.contextChip}>
+                <span>Pushes: {advancesGateTitle}</span>
+                <button
+                  type="button"
+                  className={styles.chipRemoveButton}
+                  aria-label={`Remove Pushes ${advancesGateTitle}`}
+                  onClick={() => setAdvancesGateId(null)}
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -366,6 +440,19 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
                   className={styles.chipRemoveButton}
                   aria-label={`Remove Bundle ${bundleTitle}`}
                   onClick={() => setBundleId(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+            {contactTitle !== null && (
+              <span className={styles.contextChip}>
+                <span>Contact: {contactTitle}</span>
+                <button
+                  type="button"
+                  className={styles.chipRemoveButton}
+                  aria-label={`Remove Contact ${contactTitle}`}
+                  onClick={() => setContactId(null)}
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -431,7 +518,7 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
                   className={styles.select}
                   value={executionType}
                   onChange={(event) =>
-                    setExecutionType(
+                    handleExecutionTypeChange(
                       event.target.value === "" ? "" : (event.target.value as ExecutionType),
                     )
                   }
@@ -446,6 +533,55 @@ export function QuickCaptureFallbackModal(): React.JSX.Element | null {
                 <p className={styles.fieldHint}>
                   How this step gets done (leave TBD if not decided yet)
                 </p>
+
+                {showDiscoveryOutreachAdvisory && (
+                  <div
+                    role="note"
+                    style={{
+                      marginTop: "var(--space-2)",
+                      padding: "var(--space-3)",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--color-status-nudge-border)",
+                      background: "var(--color-status-nudge-bg)",
+                      color: "var(--color-status-nudge-ink)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "var(--space-2)",
+                      fontSize: "0.8125rem",
+                    }}
+                  >
+                    <p style={{ margin: 0, lineHeight: 1.45 }}>
+                      Research and quote outreach usually run before a deliverable rather than
+                      completing it.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+                      <button
+                        type="button"
+                        aria-pressed={deliverableLinkMode === "depends_on"}
+                        className={
+                          deliverableLinkMode === "depends_on"
+                            ? styles.primaryButton
+                            : styles.secondaryButton
+                        }
+                        onClick={() => setDeliverableLinkMode("depends_on")}
+                      >
+                        Link as Blocked By instead
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={deliverableLinkMode === "fulfills"}
+                        className={
+                          deliverableLinkMode === "fulfills"
+                            ? styles.primaryButton
+                            : styles.secondaryButton
+                        }
+                        onClick={() => setDeliverableLinkMode("fulfills")}
+                      >
+                        Keep as delivery step
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className={styles.field}>

@@ -35,6 +35,7 @@ import {
   rankPriority,
   type Space,
 } from "../../domain";
+import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./DeliverableExplorerView.module.css";
 import { ExploreFilterSheet } from "./ExploreFilterSheet";
@@ -1127,9 +1128,7 @@ export function DeliverableExplorerView(): React.JSX.Element {
             <h2 id="deliverables-heading" className={styles.title}>
               Deliverables
             </h2>
-            <p className={styles.hint}>
-              Home outcomes, installations, and room goals grouped by space, status, or bundle.
-            </p>
+            <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.deliverables.hint}</p>
           </div>
           <button
             type="button"
@@ -1179,9 +1178,7 @@ export function DeliverableExplorerView(): React.JSX.Element {
           <h2 id="deliverables-heading" className={styles.title}>
             Deliverables
           </h2>
-          <p className={styles.hint}>
-            Concrete outcomes and room installations tracked across spaces, status, and bundles.
-          </p>
+          <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.deliverables.hint}</p>
           <p className={styles.countText}>{countSummary}</p>
         </div>
 

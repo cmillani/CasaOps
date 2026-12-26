@@ -354,4 +354,81 @@ describe("AppShell", () => {
     );
     expect(screen.getByTestId("custom-graph")).toBeTruthy();
   });
+
+  it("renders 6 indented Explore entity sub-links on desktop left rail with live counts and aria-current='page' (AC-1)", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const navigateExplorePerspective = vi.fn();
+
+    const graph = {
+      ...createEmptyGraph(),
+      spaces: {
+        s1: {
+          id: "s1",
+          title: "Kitchen",
+          description: "",
+          parent_id: null,
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+        s2: {
+          id: "s2",
+          title: "Bath",
+          description: "",
+          parent_id: null,
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+    };
+
+    renderShell({
+      graph,
+      navigateExplorePerspective,
+      route: {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+      },
+    });
+
+    const spacesLink = screen.getByRole("link", { name: /Spaces/i });
+    expect(spacesLink).toHaveAttribute("aria-current", "page");
+    expect(spacesLink).toHaveTextContent("2");
+
+    const gatesLink = screen.getByRole("link", { name: /Gates/i });
+    expect(gatesLink).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: /Deliverables/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Tasks/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Bundles/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Contacts/i })).toBeInTheDocument();
+
+    await user.click(gatesLink);
+    expect(navigateExplorePerspective).toHaveBeenCalledWith("gates");
+  });
+
+  it.each<{
+    readonly label: string;
+    readonly override: Partial<CasaOpsAppContextValue>;
+  }>([
+    { label: "bulkWireModal", override: { bulkWireModal: { bundleId: "b1" } } },
+    { label: "deleteEntityModalId", override: { deleteEntityModalId: "t1" } },
+    { label: "createModal", override: { createModal: { kind: "bundle" } } },
+    {
+      label: "specsPreviewTarget",
+      override: { specsPreviewTarget: { entityType: "task", entityId: "t1" } },
+    },
+  ])("suppresses global shortcuts when $label is active (AC-1)", async ({ override }) => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const openQuickSearch = vi.fn();
+    const openCapture = vi.fn();
+
+    renderShell({ openQuickSearch, openCapture, ...override });
+
+    await user.keyboard("{Control>}k{/Control}/c");
+    expect(openQuickSearch).not.toHaveBeenCalled();
+    expect(openCapture).not.toHaveBeenCalled();
+  });
 });

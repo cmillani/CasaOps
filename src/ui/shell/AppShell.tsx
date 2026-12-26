@@ -1,7 +1,8 @@
 import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
 import type React from "react";
 import { useEffect } from "react";
-import type { PrimaryPillar } from "../routing/hashRouter";
+import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
+import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./AppShell.module.css";
 import { DataBackupMenu } from "./DataBackupMenu";
@@ -20,6 +21,15 @@ const NAV_ITEMS: readonly {
   { pillar: "focus", label: "Focus", icon: CheckSquare },
   { pillar: "explore", label: "Explore", icon: Compass },
   { pillar: "graph", label: "Graph", icon: GitBranch },
+];
+
+const EXPLORE_SUB_PERSPECTIVES: readonly ExplorePerspective[] = [
+  "spaces",
+  "gates",
+  "deliverables",
+  "tasks",
+  "bundles",
+  "contacts",
 ];
 
 function isEditableElement(node: EventTarget | null): boolean {
@@ -50,13 +60,19 @@ function hasOpenModalInDom(): boolean {
 export function AppShell(props: AppShellProps): React.JSX.Element {
   const {
     bootStatus,
+    graph,
     route,
     navigatePillar,
+    navigateExplorePerspective,
     openQuickSearch,
     openCapture,
     quickSearchOpen,
     importModalOpen,
     captureContext,
+    bulkWireModal,
+    deleteEntityModalId,
+    createModal,
+    specsPreviewTarget,
     pendingDialog,
     refinement,
     isRefinementNoteFocused,
@@ -74,7 +90,23 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
   const isDesktop = useIsDesktop();
   const isModalActive =
-    quickSearchOpen || importModalOpen || captureContext !== null || pendingDialog !== null;
+    quickSearchOpen ||
+    importModalOpen ||
+    captureContext !== null ||
+    pendingDialog !== null ||
+    bulkWireModal !== null ||
+    deleteEntityModalId !== null ||
+    createModal !== null ||
+    specsPreviewTarget !== null;
+
+  const exploreCounts: Record<ExplorePerspective, number> = {
+    spaces: Object.keys(graph.spaces).length,
+    gates: Object.keys(graph.gates).length,
+    deliverables: Object.keys(graph.deliverables).length,
+    tasks: Object.keys(graph.tasks).length,
+    bundles: Object.keys(graph.bundles).length,
+    contacts: Object.keys(graph.contacts).length,
+  };
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -221,18 +253,48 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
             {NAV_ITEMS.map(({ pillar, label, icon: Icon }) => {
               const isActive = route.pillar === pillar;
               return (
-                <button
-                  key={pillar}
-                  type="button"
-                  aria-current={isActive ? "page" : undefined}
-                  className={`${styles.railNavButton} ${
-                    isActive ? styles.railNavButtonActive : ""
-                  }`}
-                  onClick={() => navigatePillar(pillar)}
-                >
-                  <Icon size={18} aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
+                <div key={pillar} className={styles.railNavGroup}>
+                  <button
+                    type="button"
+                    aria-current={isActive && pillar !== "explore" ? "page" : undefined}
+                    className={`${styles.railNavButton} ${
+                      isActive ? styles.railNavButtonActive : ""
+                    }`}
+                    onClick={() => navigatePillar(pillar)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                  {pillar === "explore" && (
+                    <ul className={styles.railSubNav} aria-label="Explore quick links">
+                      {EXPLORE_SUB_PERSPECTIVES.map((perspective) => {
+                        const subMeta = EXPLORE_PERSPECTIVE_META[perspective];
+                        const isSubActive =
+                          route.pillar === "explore" && route.explorePerspective === perspective;
+                        return (
+                          <li key={perspective}>
+                            <a
+                              href={`#/explore/${perspective}`}
+                              aria-current={isSubActive ? "page" : undefined}
+                              className={`${styles.railSubLink} ${
+                                isSubActive ? styles.railSubLinkActive : ""
+                              }`}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                navigateExplorePerspective(perspective);
+                              }}
+                            >
+                              <span>{subMeta.label}</span>
+                              <span className={styles.railSubCount}>
+                                {exploreCounts[perspective]}
+                              </span>
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               );
             })}
           </nav>

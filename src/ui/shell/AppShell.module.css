@@ -11,6 +11,7 @@
   position: sticky;
   top: 0;
   height: 100dvh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -77,6 +78,12 @@
   gap: var(--space-1);
 }
 
+.railNavGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .railNavButton {
   display: flex;
   align-items: center;
@@ -102,6 +109,46 @@
 .railNavButtonActive {
   background: var(--color-surface-subtle);
   color: var(--color-accent-strong);
+}
+
+.railSubNav {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 var(--space-1) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.railSubLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.railSubLink:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.railSubLinkActive {
+  background: var(--color-surface-subtle);
+  color: var(--color-accent-strong);
+  font-weight: 700;
+}
+
+.railSubCount {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
 }
 
 .contentColumn {

@@ -355,4 +355,112 @@ describe("App root assembly", () => {
     await user.click(screen.getByRole("button", { name: /dismiss error/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("supports Explore perspective switching, Space specs CRUD, Link Gate to Bundle, and safe delete with Undo reopen end-to-end", async () => {
+    const user = userEvent.setup();
+    const storage = createCasaOpsMemoryStorage();
+
+    render(
+      <App
+        dependencies={{
+          storage,
+          clock: () => "2026-04-09T10:00:00.000Z",
+          localDateClock: () => "2026-04-09",
+        }}
+      />,
+    );
+
+    // Load sample household so Explore has rich synthetic spaces, gates, deliverables, tasks, bundles, contacts
+    const loadSampleBtn = await screen.findByRole("button", { name: /load sample household/i });
+    await user.click(loadSampleBtn);
+
+    // Navigate to Explore -> defaults to #/explore/spaces
+    await user.click(screen.getByRole("button", { name: /^Explore$/i }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/explore/spaces");
+    });
+
+    // Switch to Bundles perspective via mobile/desktop nav and open Link Gate to Bundle modal
+    const bundlesTabOrLink =
+      screen.queryByRole("tab", { name: /Bundles/i }) ??
+      screen.getByRole("link", { name: /Bundles/i });
+    await user.click(bundlesTabOrLink);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/explore/bundles");
+    });
+
+    // Trigger Link Gate modal from a Bundle card
+    const [firstLinkGateButton] = await screen.findAllByRole("button", { name: /Link Gate/i });
+    if (firstLinkGateButton === undefined) {
+      throw new Error("Expected Link Gate button");
+    }
+    await user.click(firstLinkGateButton);
+    const bulkWireDialog = await screen.findByRole("dialog", { name: /Link Gate to Bundle/i });
+    expect(bulkWireDialog).toBeInTheDocument();
+
+    // Close BulkWireGateModal via close button
+    await user.click(screen.getByRole("button", { name: /Close/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /Link Gate to Bundle/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Switch back to Spaces, create a new Space via CreateSpaceModal, add a pinned spec, then delete + Undo reopen
+    const spacesTabOrLink =
+      screen.queryByRole("tab", { name: /Spaces/i }) ??
+      screen.getByRole("link", { name: /Spaces/i });
+    await user.click(spacesTabOrLink);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/explore/spaces");
+    });
+
+    await user.click(screen.getByRole("button", { name: /\+ New Space/i }));
+    const createDialog = await screen.findByRole("dialog", { name: /New Space/i });
+    expect(createDialog).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/^Title$/i), "Sunroom Alcove");
+    await user.click(screen.getByRole("button", { name: /Create Space/i }));
+
+    // New Space opens in EntityInspectionDrawer
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /New Space/i })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("heading", { name: /Sunroom Alcove/i })).toBeInTheDocument();
+
+    // Add a pinned reference spec on Sunroom Alcove
+    const [firstAddSpecButton] = screen.getAllByRole("button", { name: /\+ Add Spec/i });
+    if (firstAddSpecButton === undefined) {
+      throw new Error("Expected + Add Spec button");
+    }
+    await user.click(firstAddSpecButton);
+    await user.type(screen.getByLabelText(/Label/i), "Window width");
+    await user.type(screen.getByLabelText(/Value/i), "180 cm");
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    expect(await screen.findByText("180 cm")).toBeInTheDocument();
+
+    // Safe delete from drawer overflow menu -> confirm in DeleteEntityDialog
+    await user.click(screen.getByRole("button", { name: /^More actions$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Delete Space/i }));
+
+    const deleteDialog = await screen.findByRole("dialog", { name: /Delete "Sunroom Alcove"\?/i });
+    expect(deleteDialog).toBeInTheDocument();
+    expect(deleteDialog).toHaveTextContent(/1 pinned spec/i);
+
+    await user.click(screen.getByRole("button", { name: /^Delete Space$/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /Delete "Sunroom Alcove"\?/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Refinement bar shows Undo; clicking Undo restores Sunroom Alcove and reopens it in the drawer
+    const undoBtn = await screen.findByRole("button", { name: /^Undo/i });
+    await user.click(undoBtn);
+
+    expect(await screen.findByRole("heading", { name: /Sunroom Alcove/i })).toBeInTheDocument();
+
+    storage.close();
+  });
 });

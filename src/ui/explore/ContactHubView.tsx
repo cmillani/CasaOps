@@ -22,6 +22,7 @@ import {
   isResolvedTask,
 } from "../../domain";
 import { buildContactChannels, hasReachableContactChannel } from "../format/contacts";
+import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./ContactHubView.module.css";
 
@@ -247,9 +248,7 @@ export function ContactHubView(): React.JSX.Element {
             <h2 id="contacts-heading" className={styles.title}>
               Contacts
             </h2>
-            <p className={styles.hint}>
-              Vendors, contractors, and household partners with live follow-ups and 1-tap outreach.
-            </p>
+            <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.contacts.hint}</p>
           </div>
           <button
             type="button"
@@ -299,9 +298,7 @@ export function ContactHubView(): React.JSX.Element {
           <h2 id="contacts-heading" className={styles.title}>
             Contacts
           </h2>
-          <p className={styles.hint}>
-            Vendors, contractors, and partners ordered by overdue follow-ups and active items.
-          </p>
+          <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.contacts.hint}</p>
           <p className={styles.countText}>
             {hasActiveFilters
               ? `Showing ${filteredMetrics.length} of ${allContacts.length} contacts`

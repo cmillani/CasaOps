@@ -10,11 +10,16 @@ import {
 } from "../storage";
 import styles from "./App.module.css";
 import { PwaUpdateBanner } from "./components/PwaUpdateBanner";
+import { ExploreHub } from "./explore/ExploreHub";
 import { FocusView } from "./focus/FocusView";
+import { BulkWireGateModal } from "./overlays/BulkWireGateModal";
+import { DeleteEntityDialog } from "./overlays/DeleteEntityDialog";
+import { EntityCreateModals } from "./overlays/EntityCreateModals";
 import { EntityInspectionDrawer } from "./overlays/EntityInspectionDrawer";
 import { ImpactConfirmDialogs } from "./overlays/ImpactConfirmDialogs";
 import { QuickCaptureFallbackModal } from "./overlays/QuickCaptureFallbackModal";
 import { RefinementBar } from "./overlays/RefinementBar";
+import { RoomSpecsPreviewSheet } from "./overlays/RoomSpecsPreviewSheet";
 import { usePwaUpdate } from "./pwa/usePwaUpdate";
 import { AppShell } from "./shell/AppShell";
 import { ImportBackupModal } from "./shell/ImportBackupModal";
@@ -109,12 +114,16 @@ function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): R
 
   return (
     <div className={styles.root}>
-      <AppShell exploreSlot={exploreSlot} graphSlot={graphSlot}>
+      <AppShell exploreSlot={exploreSlot ?? <ExploreHub />} graphSlot={graphSlot}>
         <FocusView />
       </AppShell>
       <QuickSearchModal />
       <ImportBackupModal />
       <EntityInspectionDrawer />
+      <RoomSpecsPreviewSheet />
+      <BulkWireGateModal />
+      <DeleteEntityDialog />
+      <EntityCreateModals />
       <RefinementBar />
       <ImpactConfirmDialogs />
       {captureSlot ?? <QuickCaptureFallbackModal />}

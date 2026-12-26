@@ -37,6 +37,7 @@ import {
   type TaskBallInCourt,
 } from "../../domain";
 import type { ExecutionTypeFilterValue } from "../focus/filters";
+import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ExploreFilterSheet } from "./ExploreFilterSheet";
 import { collectSpaceSubtreeIds, type TaskStatusFilter, toggleCollapsedId } from "./sessionState";
@@ -1371,10 +1372,7 @@ export function TaskExplorerView(): React.JSX.Element {
             <h2 id="tasks-heading" className={styles.title}>
               Tasks
             </h2>
-            <p className={styles.hint}>
-              Actionable steps, vendor outreach, purchases, and subtask hierarchies across the
-              house.
-            </p>
+            <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.tasks.hint}</p>
           </div>
           <button
             type="button"
@@ -1423,9 +1421,7 @@ export function TaskExplorerView(): React.JSX.Element {
           <h2 id="tasks-heading" className={styles.title}>
             Tasks
           </h2>
-          <p className={styles.hint}>
-            Every DIY step, vendor visit, purchase, and subtask rollup across your household.
-          </p>
+          <p className={styles.hint}>{EXPLORE_PERSPECTIVE_META.tasks.hint}</p>
           <p className={styles.countText}>{countSummary}</p>
         </div>
 
