@@ -129,6 +129,22 @@ function createSubscribableAdapterWrapper(
       overrides?.clearPreImportBackup
         ? overrides.clearPreImportBackup(...args)
         : inner.clearPreImportBackup(...args),
+    getSyncWatermark: (...args) =>
+      overrides?.getSyncWatermark
+        ? overrides.getSyncWatermark(...args)
+        : inner.getSyncWatermark(...args),
+    applyRemoteSnapshot: (...args) =>
+      overrides?.applyRemoteSnapshot
+        ? overrides.applyRemoteSnapshot(...args)
+        : inner.applyRemoteSnapshot(...args),
+    updateSyncWatermark: (...args) =>
+      overrides?.updateSyncWatermark
+        ? overrides.updateSyncWatermark(...args)
+        : inner.updateSyncWatermark(...args),
+    savePreImportBackup: (...args) =>
+      overrides?.savePreImportBackup
+        ? overrides.savePreImportBackup(...args)
+        : inner.savePreImportBackup(...args),
     subscribe(listener) {
       listeners.add(listener);
       const unsubInner = inner.subscribe(listener);

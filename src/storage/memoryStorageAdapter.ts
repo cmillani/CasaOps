@@ -16,11 +16,17 @@ import {
   type StructuredPayloadValidator,
   validateSnapshotEnvelope,
 } from "../domain/snapshot";
-import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
+import {
+  migrateSnapshotEnvelope,
+  type SnapshotMigrationRegistry,
+} from "../domain/snapshotMigration";
+import { type SyncWatermark, validateSyncWatermark } from "../domain/syncState";
 import { validateIsoTimestamp } from "../domain/temporal";
 import type { IsoDate, IsoTimestamp } from "../domain/types";
 import { sha256Hex } from "./checksum";
 import type {
+  ApplyRemoteSnapshotOptions,
+  ApplyRemoteSnapshotResult,
   ClearOptions,
   CommitImportOptions,
   CommitImportResult,
@@ -35,11 +41,13 @@ import type {
   RawRecoveryExport,
   RestoreBackupResult,
   SaveOptions,
+  SavePreImportBackupOptions,
   SaveResult,
   StorageAdapter,
   StorageAdapterConfig,
   StorageChangeListener,
   StorageError,
+  UpdateSyncWatermarkOptions,
 } from "./storageAdapter";
 import {
   isIncomingOlderThanCurrent,
@@ -66,6 +74,7 @@ const SNAPSHOT_KEY_CURRENT = "current";
 const SNAPSHOT_KEY_PRE_IMPORT_BACKUP = "pre_import_backup";
 const SNAPSHOT_KEY_PRE_MIGRATION_BACKUP = "pre_migration_backup";
 const META_KEY_STATE = "state";
+const META_KEY_SYNC_WATERMARK = "sync_watermark";
 
 /**
  * Shared in-memory object-store maps mirroring IndexedDB's `snapshots` and `meta` stores.
@@ -134,6 +143,49 @@ function preserveOptionalSyncFields(
       : {}),
     ...(meta.last_synced_at !== undefined ? { last_synced_at: meta.last_synced_at } : {}),
   };
+}
+
+function cloneSyncWatermark(watermark: SyncWatermark): SyncWatermark {
+  return {
+    household_id: watermark.household_id,
+    household_name: watermark.household_name,
+    base_sync_revision: watermark.base_sync_revision,
+    synced_local_revision: watermark.synced_local_revision,
+    synced_payload_checksum: watermark.synced_payload_checksum,
+    last_synced_at: watermark.last_synced_at,
+    last_synced_by_uid: watermark.last_synced_by_uid,
+    last_synced_by_label: watermark.last_synced_by_label,
+  };
+}
+
+function validatePartialSyncWatermark(
+  raw: unknown,
+): Result<Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">, StorageError> {
+  if (!isPlainObject(raw)) {
+    return err({
+      code: "INVALID_INPUT",
+      message: "SyncWatermark must be a non-null plain object.",
+    });
+  }
+  const validated = validateSyncWatermark({
+    ...raw,
+    synced_local_revision: 0,
+    synced_payload_checksum: null,
+  });
+  if (!validated.ok) {
+    return err({
+      code: "INVALID_INPUT",
+      message: validated.error,
+    });
+  }
+  return ok({
+    household_id: validated.value.household_id,
+    household_name: validated.value.household_name,
+    base_sync_revision: validated.value.base_sync_revision,
+    last_synced_at: validated.value.last_synced_at,
+    last_synced_by_uid: validated.value.last_synced_by_uid,
+    last_synced_by_label: validated.value.last_synced_by_label,
+  });
 }
 
 function extractFallbackTimestamp(record: unknown): IsoTimestamp | null {
@@ -868,6 +920,7 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
       this.snapshots.delete(SNAPSHOT_KEY_CURRENT);
       this.snapshots.delete(SNAPSHOT_KEY_PRE_IMPORT_BACKUP);
       this.snapshots.delete(SNAPSHOT_KEY_PRE_MIGRATION_BACKUP);
+      this.metaStore.delete(META_KEY_SYNC_WATERMARK);
 
       const clearedMeta: BackupMetadata = {
         revision: resolved.meta.revision + 1,
@@ -1647,6 +1700,392 @@ export class InMemoryStorageAdapter<TPayload, TSummary = unknown>
   async clearPreImportBackup(): Promise<Result<void, StorageError>> {
     return this.runSafe(async () => {
       this.snapshots.delete(SNAPSHOT_KEY_PRE_IMPORT_BACKUP);
+      return ok(undefined);
+    });
+  }
+
+  private validateIncomingSnapshot(
+    snapshot: SnapshotEnvelope<TPayload>,
+  ): Result<SnapshotEnvelope<TPayload>, StorageError> {
+    const envelopeResult = validateSnapshotEnvelope(snapshot, this.schemaVersion);
+    if (!envelopeResult.ok) {
+      if (envelopeResult.error.code === "UNSUPPORTED_SCHEMA_VERSION") {
+        return err({
+          code: "UNSUPPORTED_SCHEMA_VERSION",
+          message: envelopeResult.error.message,
+          issues: envelopeResult.error.issues,
+          ...(envelopeResult.error.found_version !== undefined
+            ? { found_version: envelopeResult.error.found_version }
+            : {}),
+          ...(envelopeResult.error.supported_version !== undefined
+            ? { supported_version: envelopeResult.error.supported_version }
+            : {}),
+        });
+      }
+      return err({
+        code: "INVALID_SNAPSHOT",
+        message: envelopeResult.error.message,
+        issues: envelopeResult.error.issues,
+      });
+    }
+
+    const migrationResult = migrateSnapshotEnvelope(
+      envelopeResult.value,
+      this.migrations,
+      this.schemaVersion,
+    );
+    if (!migrationResult.ok) {
+      if (migrationResult.error.code === "UNSUPPORTED_SCHEMA_VERSION") {
+        return err({
+          code: "UNSUPPORTED_SCHEMA_VERSION",
+          message: migrationResult.error.message,
+          issues: migrationResult.error.issues,
+          ...(migrationResult.error.found_version !== undefined
+            ? { found_version: migrationResult.error.found_version }
+            : {}),
+          ...(migrationResult.error.supported_version !== undefined
+            ? { supported_version: migrationResult.error.supported_version }
+            : {}),
+        });
+      }
+      return err({
+        code: "MIGRATION_FAILED",
+        message: migrationResult.error.message,
+        issues: prefixPayloadIssues(migrationResult.error.issues),
+      });
+    }
+
+    const payloadResult = this.validatePayloadFn(migrationResult.value.envelope.payload);
+    if (!payloadResult.ok) {
+      const prefixed = prefixPayloadIssues(payloadResult.error);
+      return err({
+        code: "INVALID_SNAPSHOT",
+        message: prefixed[0]?.message ?? "Snapshot payload failed validation.",
+        issues: prefixed,
+      });
+    }
+
+    const cleanEnvelope: SnapshotEnvelope<TPayload> = {
+      schema_version: migrationResult.value.envelope.schema_version,
+      exported_at: migrationResult.value.envelope.exported_at,
+      payload: payloadResult.value,
+    };
+
+    const serialized = JSON.stringify(cleanEnvelope);
+    const byteSize = utf8ByteLength(serialized);
+    if (byteSize > this.maxJsonBytes) {
+      return err({
+        code: "PAYLOAD_TOO_LARGE",
+        message: `Snapshot payload size (${byteSize} bytes) exceeds maximum allowed size (${this.maxJsonBytes} bytes).`,
+        byte_size: byteSize,
+        max_bytes: this.maxJsonBytes,
+      });
+    }
+
+    return ok(cleanEnvelope);
+  }
+
+  async getSyncWatermark(): Promise<Result<SyncWatermark | null, StorageError>> {
+    return this.runSafe<SyncWatermark | null>(async () => {
+      const rawWatermark = this.metaStore.get(META_KEY_SYNC_WATERMARK);
+      if (rawWatermark === undefined || rawWatermark === null) {
+        return ok(null);
+      }
+
+      const validated = validateSyncWatermark(rawWatermark);
+      if (!validated.ok) {
+        // Self-heal corrupt or malformed watermark records to null without harming household data
+        return ok(null);
+      }
+
+      return ok(cloneSyncWatermark(validated.value));
+    });
+  }
+
+  async applyRemoteSnapshot(
+    snapshot: SnapshotEnvelope<TPayload>,
+    watermark: Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">,
+    options?: ApplyRemoteSnapshotOptions,
+  ): Promise<Result<ApplyRemoteSnapshotResult<TPayload>, StorageError>> {
+    return this.runSafe<ApplyRemoteSnapshotResult<TPayload>>(async () => {
+      if (!isOptionsObjectOrUndefined(options)) {
+        return err({
+          code: "INVALID_INPUT",
+          message: "ApplyRemoteSnapshotOptions must be a plain object when provided.",
+        });
+      }
+
+      if (
+        options?.save_pre_import_backup !== undefined &&
+        typeof options.save_pre_import_backup !== "boolean"
+      ) {
+        return err({
+          code: "INVALID_INPUT",
+          message:
+            "ApplyRemoteSnapshotOptions.save_pre_import_backup must be a boolean when provided.",
+        });
+      }
+
+      const expectedRevisionResult = validateExpectedRevision(options?.expected_local_revision);
+      if (!expectedRevisionResult.ok) {
+        return err(expectedRevisionResult.error);
+      }
+      const expectedLocalRevision = expectedRevisionResult.value;
+
+      const nowResult = this.resolveTimestamp(options?.now);
+      if (!nowResult.ok) {
+        return nowResult;
+      }
+      const now = nowResult.value;
+
+      const partialWatermarkResult = validatePartialSyncWatermark(watermark);
+      if (!partialWatermarkResult.ok) {
+        return partialWatermarkResult;
+      }
+      const partialWatermark = partialWatermarkResult.value;
+
+      const validatedSnapshotResult = this.validateIncomingSnapshot(snapshot);
+      if (!validatedSnapshotResult.ok) {
+        return validatedSnapshotResult;
+      }
+      const cleanEnvelope = validatedSnapshotResult.value;
+
+      const payloadChecksum = await sha256Hex(canonicalStringify(cleanEnvelope.payload));
+
+      if (this.closed) {
+        return err({
+          code: "STORAGE_UNAVAILABLE",
+          message: "Storage adapter has been closed.",
+        });
+      }
+
+      // Atomic synchronous state transition
+      const existing = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      const rawMeta = this.metaStore.get(META_KEY_STATE);
+      const existingValidated = validateStoredRecordSync(existing, this.getValidationOptions());
+
+      const currentMeta = resolveBackupMetadata({
+        rawMeta,
+        hasCurrentSnapshot: existingValidated.state !== "empty",
+        fallbackTimestamp:
+          existingValidated.state === "valid"
+            ? existingValidated.saved_at
+            : extractFallbackTimestamp(existing),
+        computedChecksum: null,
+      }).meta;
+
+      if (expectedLocalRevision !== undefined && currentMeta.revision !== expectedLocalRevision) {
+        return err({
+          code: "REVISION_CONFLICT",
+          message: `Expected local revision ${expectedLocalRevision}, but current revision is ${currentMeta.revision}.`,
+          expected_revision: expectedLocalRevision,
+          actual_revision: currentMeta.revision,
+        });
+      }
+
+      if (existingValidated.state === "unsupported_version") {
+        return err({
+          code: "UNSUPPORTED_SCHEMA_VERSION",
+          message: existingValidated.message,
+          issues: existingValidated.issues,
+          found_version: existingValidated.found_version,
+          supported_version: existingValidated.supported_version,
+        });
+      }
+
+      let preImportBackupSaved = false;
+      if (options?.save_pre_import_backup === true && existingValidated.state === "valid") {
+        const existingEnvelope = isPlainObject(existing)
+          ? existing.envelope
+          : existingValidated.snapshot;
+        const backupRecord: StoredPreImportBackupRecord = {
+          envelope: structuredClone(existingEnvelope),
+          saved_at: now,
+          kind: "pre_import_backup",
+          original_revision: currentMeta.revision,
+          original_first_modified_at: currentMeta.first_modified_at,
+          original_last_modified_at: currentMeta.last_modified_at,
+          original_last_exported_at: currentMeta.last_exported_at,
+          original_unexported_change_count: currentMeta.unexported_change_count,
+          original_nudge_dismissed_at: currentMeta.nudge_dismissed_at,
+          original_nudge_dismissed_change_count: currentMeta.nudge_dismissed_change_count,
+        };
+        this.snapshots.set(SNAPSHOT_KEY_PRE_IMPORT_BACKUP, backupRecord);
+        preImportBackupSaved = true;
+      }
+
+      const nextRecord: StoredSnapshotRecord = {
+        envelope: structuredClone(cleanEnvelope),
+        saved_at: now,
+      };
+      this.snapshots.set(SNAPSHOT_KEY_CURRENT, nextRecord);
+
+      const nextRevision = currentMeta.revision + 1;
+      const updatedMeta: BackupMetadata = {
+        revision: nextRevision,
+        first_modified_at:
+          currentMeta.unexported_change_count === 0 ? now : (currentMeta.first_modified_at ?? now),
+        last_modified_at: now,
+        last_exported_at: currentMeta.last_exported_at,
+        unexported_change_count: currentMeta.unexported_change_count + 1,
+        nudge_dismissed_at: currentMeta.nudge_dismissed_at,
+        nudge_dismissed_change_count: currentMeta.nudge_dismissed_change_count,
+        payload_checksum: payloadChecksum,
+        base_sync_revision: partialWatermark.base_sync_revision,
+        last_synced_at: partialWatermark.last_synced_at,
+      };
+      this.metaStore.set(META_KEY_STATE, updatedMeta);
+
+      const nextWatermark: SyncWatermark = {
+        household_id: partialWatermark.household_id,
+        household_name: partialWatermark.household_name,
+        base_sync_revision: partialWatermark.base_sync_revision,
+        synced_local_revision: nextRevision,
+        synced_payload_checksum: payloadChecksum,
+        last_synced_at: partialWatermark.last_synced_at,
+        last_synced_by_uid: partialWatermark.last_synced_by_uid,
+        last_synced_by_label: partialWatermark.last_synced_by_label,
+      };
+      this.metaStore.set(META_KEY_SYNC_WATERMARK, cloneSyncWatermark(nextWatermark));
+
+      return ok({
+        snapshot: structuredClone(cleanEnvelope),
+        meta: cloneMeta(updatedMeta),
+        watermark: cloneSyncWatermark(nextWatermark),
+        pre_import_backup_saved: preImportBackupSaved,
+      });
+    });
+  }
+
+  async updateSyncWatermark(
+    watermark: SyncWatermark | null,
+    options?: UpdateSyncWatermarkOptions,
+  ): Promise<Result<BackupMetadata, StorageError>> {
+    return this.runSafe<BackupMetadata>(async () => {
+      if (!isOptionsObjectOrUndefined(options)) {
+        return err({
+          code: "INVALID_INPUT",
+          message: "UpdateSyncWatermarkOptions must be a plain object when provided.",
+        });
+      }
+
+      const expectedRevisionResult = validateExpectedRevision(options?.expected_local_revision);
+      if (!expectedRevisionResult.ok) {
+        return err(expectedRevisionResult.error);
+      }
+      const expectedLocalRevision = expectedRevisionResult.value;
+
+      let validatedWatermark: SyncWatermark | null = null;
+      if (watermark !== null) {
+        const validated = validateSyncWatermark(watermark);
+        if (!validated.ok) {
+          return err({
+            code: "INVALID_INPUT",
+            message: validated.error,
+          });
+        }
+        validatedWatermark = cloneSyncWatermark(validated.value);
+      }
+
+      const initialCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      const resolved = await this.resolveCurrentMetaWithHealing();
+
+      if (this.closed) {
+        return err({
+          code: "STORAGE_UNAVAILABLE",
+          message: "Storage adapter has been closed.",
+        });
+      }
+
+      const liveCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      const liveRawMeta = this.metaStore.get(META_KEY_STATE);
+      const liveMeta = resolveBackupMetadata({
+        rawMeta: liveRawMeta,
+        hasCurrentSnapshot: liveCurrent !== undefined,
+        fallbackTimestamp: liveCurrent !== undefined ? extractFallbackTimestamp(liveCurrent) : null,
+        computedChecksum:
+          liveCurrent !== undefined && liveCurrent === initialCurrent
+            ? resolved.meta.payload_checksum
+            : null,
+      }).meta;
+
+      if (expectedLocalRevision !== undefined && liveMeta.revision !== expectedLocalRevision) {
+        return err({
+          code: "REVISION_CONFLICT",
+          message: `Expected local revision ${expectedLocalRevision}, but current revision is ${liveMeta.revision}.`,
+          expected_revision: expectedLocalRevision,
+          actual_revision: liveMeta.revision,
+        });
+      }
+
+      let updatedMeta: BackupMetadata;
+      if (validatedWatermark !== null) {
+        this.metaStore.set(META_KEY_SYNC_WATERMARK, cloneSyncWatermark(validatedWatermark));
+        updatedMeta = {
+          ...liveMeta,
+          base_sync_revision: validatedWatermark.base_sync_revision,
+          last_synced_at: validatedWatermark.last_synced_at,
+        };
+      } else {
+        this.metaStore.delete(META_KEY_SYNC_WATERMARK);
+        updatedMeta = {
+          ...liveMeta,
+          base_sync_revision: null,
+        };
+      }
+      this.metaStore.set(META_KEY_STATE, updatedMeta);
+
+      return ok(cloneMeta(updatedMeta));
+    });
+  }
+
+  async savePreImportBackup(
+    snapshot: SnapshotEnvelope<TPayload>,
+    options?: SavePreImportBackupOptions,
+  ): Promise<Result<void, StorageError>> {
+    return this.runSafe<void>(async () => {
+      if (!isOptionsObjectOrUndefined(options)) {
+        return err({
+          code: "INVALID_INPUT",
+          message: "SavePreImportBackupOptions must be a plain object when provided.",
+        });
+      }
+
+      const nowResult = this.resolveTimestamp(options?.now);
+      if (!nowResult.ok) {
+        return nowResult;
+      }
+      const now = nowResult.value;
+
+      const validatedSnapshotResult = this.validateIncomingSnapshot(snapshot);
+      if (!validatedSnapshotResult.ok) {
+        return validatedSnapshotResult;
+      }
+      const cleanEnvelope = validatedSnapshotResult.value;
+
+      const rawCurrent = this.snapshots.get(SNAPSHOT_KEY_CURRENT);
+      const rawMeta = this.metaStore.get(META_KEY_STATE);
+      const currentMeta = resolveBackupMetadata({
+        rawMeta,
+        hasCurrentSnapshot: rawCurrent !== undefined,
+        fallbackTimestamp: extractFallbackTimestamp(rawCurrent),
+        computedChecksum: null,
+      }).meta;
+
+      const backupRecord: StoredPreImportBackupRecord = {
+        envelope: structuredClone(cleanEnvelope),
+        saved_at: now,
+        kind: "pre_import_backup",
+        original_revision: currentMeta.revision,
+        original_first_modified_at: null,
+        original_last_modified_at: cleanEnvelope.exported_at,
+        original_last_exported_at: null,
+        original_unexported_change_count: 0,
+        original_nudge_dismissed_at: null,
+        original_nudge_dismissed_change_count: null,
+      };
+      this.snapshots.set(SNAPSHOT_KEY_PRE_IMPORT_BACKUP, backupRecord);
+
       return ok(undefined);
     });
   }

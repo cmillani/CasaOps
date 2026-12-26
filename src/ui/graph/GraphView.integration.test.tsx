@@ -173,6 +173,11 @@ async function seedStorage(graph: CasaOpsGraph): Promise<SyncableTestStorage> {
     getPreImportBackupSummary: () => base.getPreImportBackupSummary(),
     restorePreImportBackup: (options) => base.restorePreImportBackup(options),
     clearPreImportBackup: () => base.clearPreImportBackup(),
+    getSyncWatermark: () => base.getSyncWatermark(),
+    applyRemoteSnapshot: (snapshot, watermark, options) =>
+      base.applyRemoteSnapshot(snapshot, watermark, options),
+    updateSyncWatermark: (watermark, options) => base.updateSyncWatermark(watermark, options),
+    savePreImportBackup: (snapshot, options) => base.savePreImportBackup(snapshot, options),
     subscribe: (listener) => {
       externalListeners.add(listener);
       const unsubBase = base.subscribe(listener);

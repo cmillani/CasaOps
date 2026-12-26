@@ -1,5 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
+import { canonicalStringify } from "../domain/backupFreshness";
 import { err, ok, type Result } from "../domain/result";
 import type {
   PayloadNormalizer,
@@ -7,6 +8,8 @@ import type {
   SnapshotValidationIssue,
 } from "../domain/snapshot";
 import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
+import type { SyncWatermark } from "../domain/syncState";
+import { sha256Hex } from "./checksum";
 import { IndexedDbStorageAdapter } from "./indexedDbStorageAdapter";
 import type { StorageChangeEvent, StorageError } from "./storageAdapter";
 
@@ -1979,6 +1982,772 @@ describe("IndexedDbStorageAdapter", () => {
       }
 
       adapter.close();
+    });
+  });
+
+  describe("Client-Side Sync Storage Hooks (AC-3, AC-5, AC-6)", () => {
+    function makePartialWatermark(
+      overrides?: Partial<Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">>,
+    ): Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum"> {
+      return {
+        household_id: overrides?.household_id ?? "hh-demo-01",
+        household_name: overrides?.household_name ?? "Demo Household",
+        base_sync_revision: overrides?.base_sync_revision ?? 3,
+        last_synced_at: overrides?.last_synced_at ?? "2026-06-01T12:00:00.000Z",
+        last_synced_by_uid:
+          overrides?.last_synced_by_uid !== undefined
+            ? overrides.last_synced_by_uid
+            : "uid-member-a",
+        last_synced_by_label:
+          overrides?.last_synced_by_label !== undefined
+            ? overrides.last_synced_by_label
+            : "Member A",
+      };
+    }
+
+    async function putRawMetaValue(
+      idb: IDBFactory,
+      dbName: string,
+      key: string,
+      value: unknown,
+    ): Promise<void> {
+      await new Promise<void>((resolve, reject) => {
+        const openReq = idb.open(dbName, 1);
+        openReq.onerror = () => reject(openReq.error ?? new Error("Failed to open IDB"));
+        openReq.onsuccess = () => {
+          const db = openReq.result;
+          const tx = db.transaction(["meta"], "readwrite");
+          tx.objectStore("meta").put(value, key);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            db.close();
+            reject(tx.error ?? new Error("Failed to write meta key"));
+          };
+        };
+      });
+    }
+
+    async function getDbVersion(idb: IDBFactory, dbName: string): Promise<number> {
+      return new Promise<number>((resolve, reject) => {
+        const openReq = idb.open(dbName);
+        openReq.onerror = () => reject(openReq.error ?? new Error("Failed to open IDB"));
+        openReq.onsuccess = () => {
+          const db = openReq.result;
+          const version = db.version;
+          db.close();
+          resolve(version);
+        };
+      });
+    }
+
+    it("AC-3: keeps IndexedDB schema version at 1 and self-heals corrupt sync_watermark to null without harming local data", async () => {
+      const idb = new IDBFactory();
+      const dbName = "casaops-test-sync-selfheal";
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName,
+        validatePayload: validateSyntheticPayload,
+        clock: () => "2026-06-01T10:00:00.000Z",
+      });
+
+      const emptyWm = await adapter.getSyncWatermark();
+      expect(emptyWm).toEqual(ok(null));
+
+      const saved = await adapter.save(makeSnapshot({ label: "Local Plan" }));
+      expect(saved.ok).toBe(true);
+      adapter.close();
+
+      expect(await getDbVersion(idb, dbName)).toBe(1);
+
+      const corruptValues: unknown[] = [
+        "corrupt-string",
+        42,
+        { household_id: "", household_name: "Demo", base_sync_revision: 1 },
+        {
+          household_id: "hh-demo-01",
+          household_name: "Demo",
+          base_sync_revision: -1,
+          synced_local_revision: 1,
+          synced_payload_checksum: null,
+          last_synced_at: "2026-06-01T10:00:00.000Z",
+          last_synced_by_uid: null,
+          last_synced_by_label: null,
+        },
+        {
+          household_id: "hh-demo-01",
+          household_name: "Demo",
+          base_sync_revision: 1,
+          synced_local_revision: 1,
+          synced_payload_checksum: "not-a-sha256",
+          last_synced_at: "2026-06-01T10:00:00.000Z",
+          last_synced_by_uid: null,
+          last_synced_by_label: null,
+        },
+      ];
+
+      for (const corrupt of corruptValues) {
+        await putRawMetaValue(idb, dbName, "sync_watermark", corrupt);
+        const reopened = new IndexedDbStorageAdapter<SyntheticPayload>({
+          indexedDB: idb,
+          dbName,
+          validatePayload: validateSyntheticPayload,
+        });
+        const wm = await reopened.getSyncWatermark();
+        expect(wm).toEqual(ok(null));
+
+        // Local household snapshot remains intact
+        const loaded = await reopened.load();
+        expect(loaded.ok).toBe(true);
+        if (loaded.ok) {
+          expect(loaded.value.snapshot?.payload.label).toBe("Local Plan");
+        }
+        reopened.close();
+      }
+    });
+
+    it("AC-3: applyRemoteSnapshot atomically writes remote snapshot, bumps revision, mirrors meta, computes checksum pre-tx, and broadcasts remote_sync", async () => {
+      const idb = new IDBFactory();
+      const bus = new MockBroadcastBus();
+      const eventsLog: string[] = [];
+
+      const wrappedIdb = wrapIdbFactory(idb, (_tx, _stores, mode) => {
+        if (mode === "readwrite") {
+          eventsLog.push("tx:readwrite:open");
+        }
+      });
+
+      const tabA = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
+        indexedDB: wrappedIdb,
+        dbName: "casaops-test-sync-apply-clean",
+        validatePayload: validateSyntheticPayload,
+        summarizePayload: summarizeSyntheticPayload,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-a",
+        clock: () => "2026-06-01T12:05:00.000Z",
+      });
+      const tabB = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-apply-clean",
+        validatePayload: validateSyntheticPayload,
+        summarizePayload: summarizeSyntheticPayload,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-b",
+      });
+
+      const eventsA: StorageChangeEvent[] = [];
+      const eventsB: StorageChangeEvent[] = [];
+      tabA.subscribe((e) => eventsA.push(e));
+      tabB.subscribe((e) => eventsB.push(e));
+
+      const remoteSnap = makeSnapshot({
+        label: "Cloud Household Snapshot",
+        exported_at: "2026-06-01T11:55:00.000Z",
+        items: [{ id: "t-cloud", title: "Order tile samples", status: "open" }],
+      });
+      const expectedChecksum = await sha256Hex(canonicalStringify(remoteSnap.payload));
+
+      // Spy on crypto.subtle.digest if available to prove checksum completes BEFORE readwrite tx opens
+      const subtle = globalThis.crypto?.subtle;
+      const digestSpy =
+        subtle !== undefined
+          ? vi.spyOn(subtle, "digest").mockImplementation(async (algo, data) => {
+              eventsLog.push("crypto:digest:start");
+              const res = await SubtleCrypto.prototype.digest.call(subtle, algo, data);
+              eventsLog.push("crypto:digest:end");
+              return res;
+            })
+          : null;
+
+      const applied = await tabA.applyRemoteSnapshot(
+        remoteSnap,
+        makePartialWatermark({ base_sync_revision: 7, last_synced_at: "2026-06-01T12:00:00.000Z" }),
+        {
+          expected_local_revision: 0,
+          save_pre_import_backup: true,
+          now: "2026-06-01T12:05:00.000Z",
+        },
+      );
+
+      digestSpy?.mockRestore();
+
+      expect(applied.ok).toBe(true);
+      if (!applied.ok) return;
+
+      if (digestSpy !== null) {
+        const digestEndIdx = eventsLog.indexOf("crypto:digest:end");
+        const txOpenIdx = eventsLog.indexOf("tx:readwrite:open");
+        expect(digestEndIdx).toBeGreaterThanOrEqual(0);
+        expect(txOpenIdx).toBeGreaterThan(digestEndIdx);
+      }
+
+      // Empty store had no displaced local data, so pre_import_backup_saved is false
+      expect(applied.value.pre_import_backup_saved).toBe(false);
+      expect(applied.value.meta.revision).toBe(1);
+      expect(applied.value.meta.unexported_change_count).toBe(1);
+      expect(applied.value.meta.first_modified_at).toBe("2026-06-01T12:05:00.000Z");
+      expect(applied.value.meta.last_modified_at).toBe("2026-06-01T12:05:00.000Z");
+      expect(applied.value.meta.nudge_dismissed_at).toBeNull();
+      expect(applied.value.meta.nudge_dismissed_change_count).toBeNull();
+      expect(applied.value.meta.base_sync_revision).toBe(7);
+      expect(applied.value.meta.last_synced_at).toBe("2026-06-01T12:00:00.000Z");
+      expect(applied.value.meta.payload_checksum).toBe(expectedChecksum);
+      expect(applied.value.watermark).toEqual({
+        household_id: "hh-demo-01",
+        household_name: "Demo Household",
+        base_sync_revision: 7,
+        synced_local_revision: 1,
+        synced_payload_checksum: expectedChecksum,
+        last_synced_at: "2026-06-01T12:00:00.000Z",
+        last_synced_by_uid: "uid-member-a",
+        last_synced_by_label: "Member A",
+      });
+
+      const persistedWm = await tabB.getSyncWatermark();
+      expect(persistedWm).toEqual(ok(applied.value.watermark));
+
+      const loadedB = await tabB.load();
+      expect(loadedB.ok).toBe(true);
+      if (loadedB.ok) {
+        expect(loadedB.value.snapshot?.payload.label).toBe("Cloud Household Snapshot");
+        expect(loadedB.value.meta.revision).toBe(1);
+        expect(loadedB.value.meta.base_sync_revision).toBe(7);
+      }
+
+      // Broadcast reaches sibling tabB only (no self-echo on tabA)
+      expect(eventsA).toHaveLength(0);
+      expect(eventsB).toEqual([
+        {
+          type: "SNAPSHOT_UPDATED",
+          source_tab_id: "tab-a",
+          revision: 1,
+          cause: "remote_sync",
+        },
+      ]);
+
+      tabA.close();
+      tabB.close();
+    });
+
+    it("AC-3, AC-5 & AC-10: applyRemoteSnapshot saves displaced local snapshot to pre_import_backup iff save_pre_import_backup is true, preserves backup freshness/nudge metadata, and honors expected_local_revision", async () => {
+      const idb = new IDBFactory();
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-apply-backup",
+        validatePayload: validateSyntheticPayload,
+        summarizePayload: summarizeSyntheticPayload,
+      });
+
+      const localSnap = makeSnapshot({ label: "Local Displaced Work" });
+      const saved = await adapter.save(localSnap, { now: "2026-06-01T09:00:00.000Z" });
+      expect(saved.ok).toBe(true);
+      if (!saved.ok) return;
+      expect(saved.value.revision).toBe(1);
+
+      // Dismiss nudge after local edit so we can verify remote pulls preserve dismissal metadata
+      const dismissed = await adapter.dismissBackupNudge("2026-06-01T09:30:00.000Z");
+      expect(dismissed.ok).toBe(true);
+
+      // Optimistic conflict: wrong expected_local_revision aborts cleanly without side effects
+      const conflictRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ label: "Conflicting Cloud" }),
+        makePartialWatermark({ base_sync_revision: 4 }),
+        { expected_local_revision: 0, save_pre_import_backup: true },
+      );
+      expect(conflictRes.ok).toBe(false);
+      if (!conflictRes.ok) {
+        expect(conflictRes.error.code).toBe("REVISION_CONFLICT");
+        expect(conflictRes.error.expected_revision).toBe(0);
+        expect(conflictRes.error.actual_revision).toBe(1);
+      }
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+      expect(await adapter.getPreImportBackupSummary()).toEqual(ok(null));
+
+      // Apply remote WITH save_pre_import_backup: true
+      const cloudSnap1 = makeSnapshot({ label: "Cloud Overwrite V1" });
+      const appliedWithBackup = await adapter.applyRemoteSnapshot(
+        cloudSnap1,
+        makePartialWatermark({ base_sync_revision: 4 }),
+        {
+          expected_local_revision: 1,
+          save_pre_import_backup: true,
+          now: "2026-06-01T10:00:00.000Z",
+        },
+      );
+      expect(appliedWithBackup.ok).toBe(true);
+      if (!appliedWithBackup.ok) return;
+      expect(appliedWithBackup.value.pre_import_backup_saved).toBe(true);
+      expect(appliedWithBackup.value.meta.revision).toBe(2);
+      expect(appliedWithBackup.value.meta.unexported_change_count).toBe(2);
+      expect(appliedWithBackup.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(appliedWithBackup.value.meta.last_modified_at).toBe("2026-06-01T10:00:00.000Z");
+      expect(appliedWithBackup.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(appliedWithBackup.value.meta.nudge_dismissed_change_count).toBe(1);
+
+      const backupSummary = await adapter.getPreImportBackupSummary();
+      expect(backupSummary.ok).toBe(true);
+      if (backupSummary.ok) {
+        expect(backupSummary.value?.kind).toBe("pre_import_backup");
+        expect(backupSummary.value?.original_revision).toBe(1);
+        expect(backupSummary.value?.summary?.label).toBe("Local Displaced Work");
+      }
+
+      // Clean background pull with save_pre_import_backup: false leaves existing pre_import_backup intact
+      // and continues incrementing unexported_change_count while preserving first_modified_at & nudge_dismissed_*
+      const cloudSnap2 = makeSnapshot({ label: "Cloud Background Pull V2" });
+      const appliedNoBackup = await adapter.applyRemoteSnapshot(
+        cloudSnap2,
+        makePartialWatermark({ base_sync_revision: 5 }),
+        {
+          expected_local_revision: 2,
+          save_pre_import_backup: false,
+          now: "2026-06-01T11:00:00.000Z",
+        },
+      );
+      expect(appliedNoBackup.ok).toBe(true);
+      if (!appliedNoBackup.ok) return;
+      expect(appliedNoBackup.value.pre_import_backup_saved).toBe(false);
+      expect(appliedNoBackup.value.meta.revision).toBe(3);
+      expect(appliedNoBackup.value.meta.unexported_change_count).toBe(3);
+      expect(appliedNoBackup.value.meta.first_modified_at).toBe("2026-06-01T09:00:00.000Z");
+      expect(appliedNoBackup.value.meta.last_modified_at).toBe("2026-06-01T11:00:00.000Z");
+      expect(appliedNoBackup.value.meta.nudge_dismissed_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(appliedNoBackup.value.meta.nudge_dismissed_change_count).toBe(1);
+
+      // Restoring pre_import_backup recovers the displaced local work
+      const restored = await adapter.restorePreImportBackup({ now: "2026-06-01T11:30:00.000Z" });
+      expect(restored.ok).toBe(true);
+      if (restored.ok) {
+        expect(restored.value.snapshot.payload.label).toBe("Local Displaced Work");
+        expect(restored.value.restored_from_kind).toBe("pre_import_backup");
+      }
+
+      adapter.close();
+    });
+
+    it("AC-6: applyRemoteSnapshot migrates older remote snapshots and rejects newer/invalid/malformed snapshots or invalid watermarks without mutating local storage", async () => {
+      const idb = new IDBFactory();
+      const v1ToV2: SnapshotMigrationRegistry = [
+        {
+          from_version: 1,
+          to_version: 2,
+          migrate(payload: unknown) {
+            const p = payload as SyntheticPayload;
+            if (p.label === "FAIL_MIGRATION") {
+              return err([
+                {
+                  code: "MIGRATION_STEP_FAILED",
+                  path: "label",
+                  message: "Forced migration failure",
+                },
+              ]);
+            }
+            return ok({ ...p, notes: `migrated:${p.notes ?? "none"}` });
+          },
+        },
+      ];
+
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-migrate",
+        validatePayload: validateSyntheticPayload,
+        migrations: v1ToV2,
+        schemaVersion: 2,
+        maxJsonBytes: 4096,
+      });
+
+      // Seed valid v2 local data
+      const seed = await adapter.save(makeSnapshot({ schema_version: 2, label: "Local V2" }));
+      expect(seed.ok).toBe(true);
+
+      // 1. Reject schema_version > supported (v3)
+      const newerRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 3, label: "Future V3" }),
+        makePartialWatermark(),
+      );
+      expect(newerRes.ok).toBe(false);
+      if (!newerRes.ok) {
+        expect(newerRes.error.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+        expect(newerRes.error.found_version).toBe(3);
+        expect(newerRes.error.supported_version).toBe(2);
+      }
+
+      // 2. Reject invalid payload
+      const invalidPayloadRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 2, label: "" }),
+        makePartialWatermark(),
+      );
+      expect(invalidPayloadRes.ok).toBe(false);
+      if (!invalidPayloadRes.ok) {
+        expect(invalidPayloadRes.error.code).toBe("INVALID_SNAPSHOT");
+      }
+
+      // 3. Reject failed migration
+      const failMigRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 1, label: "FAIL_MIGRATION" }),
+        makePartialWatermark(),
+      );
+      expect(failMigRes.ok).toBe(false);
+      if (!failMigRes.ok) {
+        expect(failMigRes.error.code).toBe("MIGRATION_FAILED");
+      }
+
+      // 4. Reject invalid watermark input (blank id & non-object)
+      const badWmRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 2, label: "Valid V2" }),
+        makePartialWatermark({ household_id: "   " }),
+      );
+      expect(badWmRes.ok).toBe(false);
+      if (!badWmRes.ok) {
+        expect(badWmRes.error.code).toBe("INVALID_INPUT");
+      }
+
+      const nullWmRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 2, label: "Valid V2" }),
+        null as unknown as Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">,
+      );
+      expect(nullWmRes.ok).toBe(false);
+      if (!nullWmRes.ok) {
+        expect(nullWmRes.error.code).toBe("INVALID_INPUT");
+      }
+
+      // 4b. Reject oversized payload
+      const oversizedRes = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ schema_version: 2, label: "Oversized", notes: "x".repeat(5000) }),
+        makePartialWatermark(),
+      );
+      expect(oversizedRes.ok).toBe(false);
+      if (!oversizedRes.ok) {
+        expect(oversizedRes.error.code).toBe("PAYLOAD_TOO_LARGE");
+      }
+
+      // Verify local storage was never mutated by any rejected call
+      const afterRejects = await adapter.load();
+      expect(afterRejects.ok).toBe(true);
+      if (afterRejects.ok) {
+        expect(afterRejects.value.snapshot?.payload.label).toBe("Local V2");
+        expect(afterRejects.value.meta.revision).toBe(1);
+      }
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+
+      // 5. Migrate older v1 remote snapshot cleanly before validation & checksum
+      const olderRemote = makeSnapshot({ schema_version: 1, label: "Remote V1", notes: "v1-note" });
+      const migratedApplied = await adapter.applyRemoteSnapshot(
+        olderRemote,
+        makePartialWatermark({ base_sync_revision: 9 }),
+      );
+      expect(migratedApplied.ok).toBe(true);
+      if (!migratedApplied.ok) return;
+
+      expect(migratedApplied.value.snapshot.schema_version).toBe(2);
+      expect(migratedApplied.value.snapshot.payload.notes).toBe("migrated:v1-note");
+      const migratedChecksum = await sha256Hex(
+        canonicalStringify(migratedApplied.value.snapshot.payload),
+      );
+      expect(migratedApplied.value.watermark.synced_payload_checksum).toBe(migratedChecksum);
+      expect(migratedApplied.value.meta.payload_checksum).toBe(migratedChecksum);
+
+      adapter.close();
+    });
+
+    it("AC-3: updateSyncWatermark updates/clears watermark atomically without bumping revision or unexported_change_count and broadcasts sync_watermark_updated", async () => {
+      const idb = new IDBFactory();
+      const bus = new MockBroadcastBus();
+      const tabA = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-update-wm",
+        validatePayload: validateSyntheticPayload,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-a",
+      });
+      const tabB = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-update-wm",
+        validatePayload: validateSyntheticPayload,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-b",
+      });
+
+      const eventsA: StorageChangeEvent[] = [];
+      const eventsB: StorageChangeEvent[] = [];
+      tabA.subscribe((e) => eventsA.push(e));
+      tabB.subscribe((e) => eventsB.push(e));
+
+      const saved = await tabA.save(makeSnapshot({ label: "Local Edits" }), {
+        now: "2026-06-01T10:00:00.000Z",
+      });
+      expect(saved.ok).toBe(true);
+      if (!saved.ok) return;
+      const checksum = saved.value.meta.payload_checksum;
+      eventsB.length = 0;
+
+      const wm: SyncWatermark = {
+        household_id: "hh-demo-01",
+        household_name: "Demo Household",
+        base_sync_revision: 12,
+        synced_local_revision: 1,
+        synced_payload_checksum: checksum,
+        last_synced_at: "2026-06-01T10:15:00.000Z",
+        last_synced_by_uid: "uid-member-a",
+        last_synced_by_label: "Member A",
+      };
+
+      // Wrong expected_local_revision -> REVISION_CONFLICT
+      const conflict = await tabA.updateSyncWatermark(wm, { expected_local_revision: 99 });
+      expect(conflict.ok).toBe(false);
+      if (!conflict.ok) {
+        expect(conflict.error.code).toBe("REVISION_CONFLICT");
+        expect(conflict.error.expected_revision).toBe(99);
+        expect(conflict.error.actual_revision).toBe(1);
+      }
+
+      // Invalid watermark -> INVALID_INPUT
+      const invalidWm = await tabA.updateSyncWatermark({ ...wm, base_sync_revision: -5 });
+      expect(invalidWm.ok).toBe(false);
+      if (!invalidWm.ok) {
+        expect(invalidWm.error.code).toBe("INVALID_INPUT");
+      }
+
+      // Valid update does NOT bump revision or unexported_change_count
+      const updated = await tabA.updateSyncWatermark(wm, { expected_local_revision: 1 });
+      expect(updated.ok).toBe(true);
+      if (!updated.ok) return;
+      expect(updated.value.revision).toBe(1);
+      expect(updated.value.unexported_change_count).toBe(1);
+      expect(updated.value.base_sync_revision).toBe(12);
+      expect(updated.value.last_synced_at).toBe("2026-06-01T10:15:00.000Z");
+
+      expect(await tabB.getSyncWatermark()).toEqual(ok(wm));
+      const metaAfterSet = await tabB.getMetadata();
+      expect(metaAfterSet.ok).toBe(true);
+      if (metaAfterSet.ok) {
+        expect(metaAfterSet.value.revision).toBe(1);
+        expect(metaAfterSet.value.base_sync_revision).toBe(12);
+        expect(metaAfterSet.value.last_synced_at).toBe("2026-06-01T10:15:00.000Z");
+      }
+      expect(eventsA).toHaveLength(0);
+      expect(eventsB).toEqual([
+        {
+          type: "METADATA_UPDATED",
+          source_tab_id: "tab-a",
+          revision: 1,
+          cause: "sync_watermark_updated",
+        },
+      ]);
+
+      // Clearing watermark with null removes sync_watermark, sets base_sync_revision: null, preserves last_synced_at
+      eventsB.length = 0;
+      const cleared = await tabA.updateSyncWatermark(null, { expected_local_revision: 1 });
+      expect(cleared.ok).toBe(true);
+      if (!cleared.ok) return;
+      expect(cleared.value.revision).toBe(1);
+      expect(cleared.value.unexported_change_count).toBe(1);
+      expect(cleared.value.base_sync_revision).toBeNull();
+      expect(cleared.value.last_synced_at).toBe("2026-06-01T10:15:00.000Z");
+
+      const metaAfterClear = await tabB.getMetadata();
+      expect(metaAfterClear.ok).toBe(true);
+      if (metaAfterClear.ok) {
+        expect(metaAfterClear.value.base_sync_revision).toBeNull();
+        expect(metaAfterClear.value.last_synced_at).toBe("2026-06-01T10:15:00.000Z");
+      }
+
+      expect(await tabB.getSyncWatermark()).toEqual(ok(null));
+      expect(eventsB).toEqual([
+        {
+          type: "METADATA_UPDATED",
+          source_tab_id: "tab-a",
+          revision: 1,
+          cause: "sync_watermark_updated",
+        },
+      ]);
+
+      tabA.close();
+      tabB.close();
+    });
+
+    it("AC-5: savePreImportBackup persists validated/migrated displaced snapshot without mutating current or revision and broadcasts pre_import_backup_saved", async () => {
+      const idb = new IDBFactory();
+      const bus = new MockBroadcastBus();
+      const v1ToV2: SnapshotMigrationRegistry = [
+        {
+          from_version: 1,
+          to_version: 2,
+          migrate(payload: unknown) {
+            const p = payload as SyntheticPayload;
+            return ok({ ...p, notes: `migrated-backup:${p.notes ?? "none"}` });
+          },
+        },
+      ];
+
+      const tabA = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-save-backup",
+        validatePayload: validateSyntheticPayload,
+        summarizePayload: summarizeSyntheticPayload,
+        migrations: v1ToV2,
+        schemaVersion: 2,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-a",
+      });
+      const tabB = new IndexedDbStorageAdapter<SyntheticPayload, SyntheticSummary>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-save-backup",
+        validatePayload: validateSyntheticPayload,
+        summarizePayload: summarizeSyntheticPayload,
+        migrations: v1ToV2,
+        schemaVersion: 2,
+        broadcastChannelFactory: bus.factory,
+        tabId: "tab-b",
+      });
+
+      const eventsB: StorageChangeEvent[] = [];
+      tabB.subscribe((e) => eventsB.push(e));
+
+      const savedLocal = await tabA.save(
+        makeSnapshot({ schema_version: 2, label: "Kept Local Version" }),
+        { now: "2026-06-01T09:00:00.000Z" },
+      );
+      expect(savedLocal.ok).toBe(true);
+      eventsB.length = 0;
+
+      // Rejects invalid & unsupported-version snapshots without mutating backup slot
+      const badBackup = await tabA.savePreImportBackup(
+        makeSnapshot({ schema_version: 2, label: "" }),
+      );
+      expect(badBackup.ok).toBe(false);
+      if (!badBackup.ok) {
+        expect(badBackup.error.code).toBe("INVALID_SNAPSHOT");
+      }
+
+      const futureBackup = await tabA.savePreImportBackup(
+        makeSnapshot({ schema_version: 3, label: "Future Cloud" }),
+      );
+      expect(futureBackup.ok).toBe(false);
+      if (!futureBackup.ok) {
+        expect(futureBackup.error.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+      }
+
+      // Save displaced v1 cloud snapshot -> migrated to v2, stored in pre_import_backup
+      const displacedCloud = makeSnapshot({
+        schema_version: 1,
+        label: "Displaced Cloud Copy",
+        exported_at: "2026-06-01T09:30:00.000Z",
+        notes: "cloud",
+      });
+      const saveBackupRes = await tabA.savePreImportBackup(displacedCloud, {
+        now: "2026-06-01T10:00:00.000Z",
+      });
+      expect(saveBackupRes).toEqual(ok(undefined));
+
+      // Current snapshot & revision remain completely unchanged
+      const loaded = await tabA.load();
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) {
+        expect(loaded.value.snapshot?.payload.label).toBe("Kept Local Version");
+        expect(loaded.value.meta.revision).toBe(1);
+        expect(loaded.value.meta.unexported_change_count).toBe(1);
+      }
+
+      // Broadcasted to sibling tab
+      expect(eventsB).toEqual([
+        {
+          type: "METADATA_UPDATED",
+          source_tab_id: "tab-a",
+          revision: 1,
+          cause: "pre_import_backup_saved",
+        },
+      ]);
+
+      // Summary & Restore Previous Data work symmetrically
+      const summary = await tabB.getPreImportBackupSummary();
+      expect(summary.ok).toBe(true);
+      if (summary.ok) {
+        expect(summary.value?.kind).toBe("pre_import_backup");
+        expect(summary.value?.saved_at).toBe("2026-06-01T10:00:00.000Z");
+        expect(summary.value?.summary?.label).toBe("Displaced Cloud Copy");
+      }
+
+      const restored = await tabB.restorePreImportBackup({ now: "2026-06-01T10:05:00.000Z" });
+      expect(restored.ok).toBe(true);
+      if (restored.ok) {
+        expect(restored.value.snapshot.schema_version).toBe(2);
+        expect(restored.value.snapshot.payload.label).toBe("Displaced Cloud Copy");
+        expect(restored.value.snapshot.payload.notes).toBe("migrated-backup:cloud");
+        expect(restored.value.swapped_backup_kind).toBe("post_restore_redo");
+      }
+
+      tabA.close();
+      tabB.close();
+    });
+
+    it("AC-3: clear() atomically removes sync_watermark inside the same transaction and handles post-close errors", async () => {
+      const idb = new IDBFactory();
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName: "casaops-test-sync-clear",
+        validatePayload: validateSyntheticPayload,
+      });
+
+      const applied = await adapter.applyRemoteSnapshot(
+        makeSnapshot({ label: "Synced State" }),
+        makePartialWatermark({ base_sync_revision: 2 }),
+      );
+      expect(applied.ok).toBe(true);
+      expect((await adapter.getSyncWatermark()).ok).toBe(true);
+
+      // Failed clear (revision conflict) preserves sync_watermark
+      const failedClear = await adapter.clear({ expected_revision: 99 });
+      expect(failedClear.ok).toBe(false);
+      const stillPresent = await adapter.getSyncWatermark();
+      expect(stillPresent.ok && stillPresent.value?.base_sync_revision).toBe(2);
+
+      // Successful clear deletes sync_watermark atomically
+      const cleared = await adapter.clear({ expected_revision: 1 });
+      expect(cleared).toEqual(ok(undefined));
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+
+      // Invalid option args return INVALID_INPUT
+      const badArgs = await Promise.all([
+        adapter.applyRemoteSnapshot(makeSnapshot(), makePartialWatermark(), {
+          save_pre_import_backup: "yes" as unknown as boolean,
+        }),
+        adapter.applyRemoteSnapshot(makeSnapshot(), makePartialWatermark(), {
+          expected_local_revision: -1,
+        }),
+        adapter.applyRemoteSnapshot(
+          makeSnapshot(),
+          makePartialWatermark(),
+          "bad" as unknown as Record<string, unknown>,
+        ),
+        adapter.updateSyncWatermark(null, "bad" as unknown as Record<string, unknown>),
+        adapter.updateSyncWatermark(null, { expected_local_revision: -2 }),
+        adapter.savePreImportBackup(makeSnapshot(), "bad" as unknown as Record<string, unknown>),
+        adapter.savePreImportBackup(makeSnapshot(), { now: "not-iso" }),
+      ]);
+      for (const res of badArgs) {
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("INVALID_INPUT");
+        }
+      }
+
+      // Post-close returns STORAGE_UNAVAILABLE for all 4 sync methods
+      adapter.close();
+      const postClose = await Promise.all([
+        adapter.getSyncWatermark(),
+        adapter.applyRemoteSnapshot(makeSnapshot(), makePartialWatermark()),
+        adapter.updateSyncWatermark(null),
+        adapter.savePreImportBackup(makeSnapshot()),
+      ]);
+      for (const res of postClose) {
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("STORAGE_UNAVAILABLE");
+        }
+      }
     });
   });
 });
