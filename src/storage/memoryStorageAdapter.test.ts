@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { BackupMetadata } from "../domain/backupFreshness";
+import { type BackupMetadata, canonicalStringify } from "../domain/backupFreshness";
 import { err, ok, type Result } from "../domain/result";
 import {
   createSnapshotEnvelope,
@@ -10,6 +10,8 @@ import {
   type StructuredPayloadValidator,
 } from "../domain/snapshot";
 import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
+import type { SyncWatermark } from "../domain/syncState";
+import { sha256Hex } from "./checksum";
 import { InMemoryStorageAdapter, type InMemoryStorageBackingStore } from "./memoryStorageAdapter";
 import type { StorageAdapterConfig } from "./storageAdapter";
 
@@ -1723,6 +1725,410 @@ describe("InMemoryStorageAdapter", () => {
         expect(res.ok).toBe(false);
         if (!res.ok) {
           expect(res.error.code).toBe("INVALID_INPUT");
+        }
+      }
+    });
+  });
+
+  describe("Client-Side Sync Storage Hooks (AC-3, AC-5, AC-6)", () => {
+    function makePartialWatermark(
+      overrides?: Partial<Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">>,
+    ): Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum"> {
+      return {
+        household_id: overrides?.household_id ?? "hh-demo-01",
+        household_name: overrides?.household_name ?? "Demo Household",
+        base_sync_revision: overrides?.base_sync_revision ?? 3,
+        last_synced_at: overrides?.last_synced_at ?? "2026-06-01T12:00:00.000Z",
+        last_synced_by_uid:
+          overrides?.last_synced_by_uid !== undefined
+            ? overrides.last_synced_by_uid
+            : "uid-member-a",
+        last_synced_by_label:
+          overrides?.last_synced_by_label !== undefined
+            ? overrides.last_synced_by_label
+            : "Member A",
+      };
+    }
+
+    it("AC-3: getSyncWatermark returns null when empty and self-heals corrupt watermarks without corrupting local data", async () => {
+      const store = createBackingStore();
+      const adapter = createV1Adapter({}, store);
+
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+      await adapter.save(makeV1Snapshot(["Living Room"], "2026-06-01T08:00:00.000Z"));
+
+      const corruptRecords: unknown[] = [
+        "bad-value",
+        123,
+        { household_id: "   ", household_name: "Demo" },
+        {
+          household_id: "hh-demo-01",
+          household_name: "Demo",
+          base_sync_revision: 1,
+          synced_local_revision: 1,
+          synced_payload_checksum: "INVALID_HEX",
+          last_synced_at: "2026-06-01T08:00:00.000Z",
+          last_synced_by_uid: null,
+          last_synced_by_label: null,
+        },
+      ];
+
+      for (const corrupt of corruptRecords) {
+        store.meta.set("sync_watermark", corrupt);
+        expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+        const loaded = await adapter.load();
+        expect(loaded.ok && loaded.value.snapshot?.payload.spaces).toEqual(["Living Room"]);
+      }
+    });
+
+    it("AC-3 & AC-5: applyRemoteSnapshot applies remote data, bumps revision, mirrors meta, stores watermark, handles pre_import_backup and expected_local_revision", async () => {
+      const adapter = createV1Adapter();
+
+      const localSnap = makeV1Snapshot(["Kitchen"], "2026-06-01T09:00:00.000Z", "local");
+      const saved = await adapter.save(localSnap, { now: "2026-06-01T09:00:00.000Z" });
+      expect(saved.ok).toBe(true);
+
+      // Optimistic conflict
+      const conflict = await adapter.applyRemoteSnapshot(
+        makeV1Snapshot(["Cloud Room"]),
+        makePartialWatermark({ base_sync_revision: 4 }),
+        { expected_local_revision: 0, save_pre_import_backup: true },
+      );
+      expect(conflict.ok).toBe(false);
+      if (!conflict.ok) {
+        expect(conflict.error.code).toBe("REVISION_CONFLICT");
+        expect(conflict.error.expected_revision).toBe(0);
+        expect(conflict.error.actual_revision).toBe(1);
+      }
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+
+      // Apply remote with save_pre_import_backup: true
+      const cloudSnap = makeV1Snapshot(["Garage", "Attic"], "2026-06-01T10:00:00.000Z", "cloud");
+      const expectedChecksum = await sha256Hex(canonicalStringify(cloudSnap.payload));
+      const applied = await adapter.applyRemoteSnapshot(
+        cloudSnap,
+        makePartialWatermark({ base_sync_revision: 4, last_synced_at: "2026-06-01T10:05:00.000Z" }),
+        {
+          expected_local_revision: 1,
+          save_pre_import_backup: true,
+          now: "2026-06-01T10:06:00.000Z",
+        },
+      );
+
+      expect(applied.ok).toBe(true);
+      if (!applied.ok) return;
+
+      expect(applied.value.pre_import_backup_saved).toBe(true);
+      expect(applied.value.meta.revision).toBe(2);
+      expect(applied.value.meta.base_sync_revision).toBe(4);
+      expect(applied.value.meta.last_synced_at).toBe("2026-06-01T10:05:00.000Z");
+      expect(applied.value.meta.payload_checksum).toBe(expectedChecksum);
+      expect(applied.value.watermark).toEqual({
+        household_id: "hh-demo-01",
+        household_name: "Demo Household",
+        base_sync_revision: 4,
+        synced_local_revision: 2,
+        synced_payload_checksum: expectedChecksum,
+        last_synced_at: "2026-06-01T10:05:00.000Z",
+        last_synced_by_uid: "uid-member-a",
+        last_synced_by_label: "Member A",
+      });
+
+      expect(await adapter.getSyncWatermark()).toEqual(ok(applied.value.watermark));
+
+      // Clean pull with save_pre_import_backup: false preserves existing pre_import_backup
+      const cloudSnap2 = makeV1Snapshot(["Patio"], "2026-06-01T11:00:00.000Z", "cloud-2");
+      const applied2 = await adapter.applyRemoteSnapshot(
+        cloudSnap2,
+        makePartialWatermark({ base_sync_revision: 5 }),
+        { expected_local_revision: 2, save_pre_import_backup: false },
+      );
+      expect(applied2.ok).toBe(true);
+      if (!applied2.ok) return;
+      expect(applied2.value.pre_import_backup_saved).toBe(false);
+      expect(applied2.value.meta.revision).toBe(3);
+
+      // Displaced local snapshot is restorable from pre_import_backup
+      const summary = await adapter.getPreImportBackupSummary();
+      expect(summary.ok && summary.value?.kind).toBe("pre_import_backup");
+      expect(summary.ok && summary.value?.summary?.first_space).toBe("Kitchen");
+
+      const restored = await adapter.restorePreImportBackup();
+      expect(restored.ok && restored.value.snapshot.payload.spaces).toEqual(["Kitchen"]);
+    });
+
+    it("AC-6: applyRemoteSnapshot migrates older remote snapshots and rejects invalid/newer/failed-migration inputs without mutation", async () => {
+      const adapter = createV2Adapter({ maxJsonBytes: 4096 });
+      const v2Seed: SnapshotEnvelope<DemoPayloadV2> = {
+        schema_version: 2,
+        exported_at: "2026-06-01T08:00:00.000Z",
+        payload: { spaces: ["Base"], notes: "ok", migrated_tag: "seed" },
+      };
+      expect((await adapter.save(v2Seed)).ok).toBe(true);
+
+      // Newer schema version rejected
+      const futureRes = await adapter.applyRemoteSnapshot(
+        {
+          schema_version: 3,
+          exported_at: "2026-06-01T09:00:00.000Z",
+          payload: { spaces: ["Future"], notes: "ok", migrated_tag: "v3" },
+        },
+        makePartialWatermark(),
+      );
+      expect(futureRes.ok).toBe(false);
+      if (!futureRes.ok) {
+        expect(futureRes.error.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+        expect(futureRes.error.found_version).toBe(3);
+      }
+
+      // Migration failure rejected
+      const failMig = await adapter.applyRemoteSnapshot(
+        makeV1Snapshot(
+          ["Room"],
+          "2026-06-01T09:00:00.000Z",
+          "FAIL_MIGRATION",
+        ) as unknown as SnapshotEnvelope<DemoPayloadV2>,
+        makePartialWatermark(),
+      );
+      expect(failMig.ok).toBe(false);
+      if (!failMig.ok) {
+        expect(failMig.error.code).toBe("MIGRATION_FAILED");
+      }
+
+      // Invalid payload rejected
+      const invalidPayload = await adapter.applyRemoteSnapshot(
+        {
+          schema_version: 2,
+          exported_at: "2026-06-01T09:00:00.000Z",
+          payload: { spaces: [123 as unknown as string], notes: "ok", migrated_tag: "x" },
+        },
+        makePartialWatermark(),
+      );
+      expect(invalidPayload.ok).toBe(false);
+      if (!invalidPayload.ok) {
+        expect(invalidPayload.error.code).toBe("INVALID_SNAPSHOT");
+      }
+
+      // Invalid watermark rejected (blank name & non-object)
+      const invalidWm = await adapter.applyRemoteSnapshot(
+        v2Seed,
+        makePartialWatermark({ household_name: "" }),
+      );
+      expect(invalidWm.ok).toBe(false);
+      if (!invalidWm.ok) {
+        expect(invalidWm.error.code).toBe("INVALID_INPUT");
+      }
+
+      const nullWm = await adapter.applyRemoteSnapshot(
+        v2Seed,
+        null as unknown as Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">,
+      );
+      expect(nullWm.ok).toBe(false);
+      if (!nullWm.ok) {
+        expect(nullWm.error.code).toBe("INVALID_INPUT");
+      }
+
+      // Oversized payload rejected
+      const oversized = await adapter.applyRemoteSnapshot(
+        {
+          schema_version: 2,
+          exported_at: "2026-06-01T09:00:00.000Z",
+          payload: { spaces: ["Huge"], notes: "x".repeat(5000), migrated_tag: "big" },
+        },
+        makePartialWatermark(),
+      );
+      expect(oversized.ok).toBe(false);
+      if (!oversized.ok) {
+        expect(oversized.error.code).toBe("PAYLOAD_TOO_LARGE");
+      }
+
+      // Local state still untouched
+      const loadedBefore = await adapter.load();
+      expect(loadedBefore.ok && loadedBefore.value.meta.revision).toBe(1);
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+
+      // Older v1 remote snapshot migrates cleanly to v2
+      const migrated = await adapter.applyRemoteSnapshot(
+        makeV1Snapshot(
+          ["Migrated Room"],
+          "2026-06-01T09:30:00.000Z",
+          "v1",
+        ) as unknown as SnapshotEnvelope<DemoPayloadV2>,
+        makePartialWatermark({ base_sync_revision: 6 }),
+      );
+      expect(migrated.ok).toBe(true);
+      if (!migrated.ok) return;
+      expect(migrated.value.snapshot.schema_version).toBe(2);
+      expect(migrated.value.snapshot.payload.migrated_tag).toBe("from-v1");
+      const expectedChecksum = await sha256Hex(canonicalStringify(migrated.value.snapshot.payload));
+      expect(migrated.value.watermark.synced_payload_checksum).toBe(expectedChecksum);
+    });
+
+    it("AC-3: updateSyncWatermark updates and clears watermark without bumping revision or unexported_change_count", async () => {
+      const adapter = createV1Adapter();
+      const saved = await adapter.save(makeV1Snapshot(["Hallway"]), {
+        now: "2026-06-01T09:00:00.000Z",
+      });
+      expect(saved.ok).toBe(true);
+      if (!saved.ok) return;
+
+      const wm: SyncWatermark = {
+        household_id: "hh-demo-01",
+        household_name: "Demo Household",
+        base_sync_revision: 8,
+        synced_local_revision: 1,
+        synced_payload_checksum: saved.value.meta.payload_checksum,
+        last_synced_at: "2026-06-01T09:30:00.000Z",
+        last_synced_by_uid: "uid-member-a",
+        last_synced_by_label: "Member A",
+      };
+
+      const conflict = await adapter.updateSyncWatermark(wm, { expected_local_revision: 5 });
+      expect(conflict.ok).toBe(false);
+      if (!conflict.ok) {
+        expect(conflict.error.code).toBe("REVISION_CONFLICT");
+      }
+
+      const badWm = await adapter.updateSyncWatermark({ ...wm, last_synced_at: "invalid" });
+      expect(badWm.ok).toBe(false);
+      if (!badWm.ok) {
+        expect(badWm.error.code).toBe("INVALID_INPUT");
+      }
+
+      const updated = await adapter.updateSyncWatermark(wm, { expected_local_revision: 1 });
+      expect(updated.ok).toBe(true);
+      if (!updated.ok) return;
+      expect(updated.value.revision).toBe(1);
+      expect(updated.value.unexported_change_count).toBe(1);
+      expect(updated.value.base_sync_revision).toBe(8);
+      expect(updated.value.last_synced_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(await adapter.getSyncWatermark()).toEqual(ok(wm));
+      const metaAfterSet = await adapter.getMetadata();
+      expect(metaAfterSet.ok && metaAfterSet.value.base_sync_revision).toBe(8);
+      expect(metaAfterSet.ok && metaAfterSet.value.last_synced_at).toBe("2026-06-01T09:30:00.000Z");
+
+      // Clear watermark with null preserves last_synced_at and sets base_sync_revision: null
+      const cleared = await adapter.updateSyncWatermark(null, { expected_local_revision: 1 });
+      expect(cleared.ok).toBe(true);
+      if (!cleared.ok) return;
+      expect(cleared.value.revision).toBe(1);
+      expect(cleared.value.unexported_change_count).toBe(1);
+      expect(cleared.value.base_sync_revision).toBeNull();
+      expect(cleared.value.last_synced_at).toBe("2026-06-01T09:30:00.000Z");
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+      const metaAfterClear = await adapter.getMetadata();
+      expect(metaAfterClear.ok && metaAfterClear.value.base_sync_revision).toBeNull();
+      expect(metaAfterClear.ok && metaAfterClear.value.last_synced_at).toBe(
+        "2026-06-01T09:30:00.000Z",
+      );
+    });
+
+    it("AC-5: savePreImportBackup persists validated/migrated snapshot without touching current or revision", async () => {
+      const adapter = createV2Adapter();
+      const localV2: SnapshotEnvelope<DemoPayloadV2> = {
+        schema_version: 2,
+        exported_at: "2026-06-01T08:00:00.000Z",
+        payload: { spaces: ["Kept Local"], notes: "local", migrated_tag: "seed" },
+      };
+      expect((await adapter.save(localV2, { now: "2026-06-01T08:00:00.000Z" })).ok).toBe(true);
+
+      const badBackup = await adapter.savePreImportBackup({
+        schema_version: 3,
+        exported_at: "2026-06-01T09:00:00.000Z",
+        payload: { spaces: ["Future"], notes: "x", migrated_tag: "v3" },
+      });
+      expect(badBackup.ok).toBe(false);
+      if (!badBackup.ok) {
+        expect(badBackup.error.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+      }
+
+      const v1Cloud = makeV1Snapshot(
+        ["Displaced Cloud"],
+        "2026-06-01T09:15:00.000Z",
+        "cloud-notes",
+      ) as unknown as SnapshotEnvelope<DemoPayloadV2>;
+      const savedBackup = await adapter.savePreImportBackup(v1Cloud, {
+        now: "2026-06-01T09:20:00.000Z",
+      });
+      expect(savedBackup).toEqual(ok(undefined));
+
+      // Current & revision unchanged
+      const loaded = await adapter.load();
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) {
+        expect(loaded.value.snapshot?.payload.spaces).toEqual(["Kept Local"]);
+        expect(loaded.value.meta.revision).toBe(1);
+      }
+
+      const summary = await adapter.getPreImportBackupSummary();
+      expect(summary.ok).toBe(true);
+      if (summary.ok) {
+        expect(summary.value?.kind).toBe("pre_import_backup");
+        expect(summary.value?.summary?.first_space).toBe("Displaced Cloud");
+      }
+
+      const restored = await adapter.restorePreImportBackup();
+      expect(restored.ok).toBe(true);
+      if (restored.ok) {
+        expect(restored.value.snapshot.payload.spaces).toEqual(["Displaced Cloud"]);
+        expect(restored.value.snapshot.payload.migrated_tag).toBe("from-v1");
+      }
+    });
+
+    it("AC-3: clear() removes sync_watermark atomically and all 4 sync methods honor close() and option validation", async () => {
+      const adapter = createV1Adapter();
+      const applied = await adapter.applyRemoteSnapshot(
+        makeV1Snapshot(["Deck"]),
+        makePartialWatermark({ base_sync_revision: 2 }),
+      );
+      expect(applied.ok).toBe(true);
+
+      // Failed clear leaves watermark intact
+      const conflictClear = await adapter.clear({ expected_revision: 99 });
+      expect(conflictClear.ok).toBe(false);
+      const wmAfterFailedClear = await adapter.getSyncWatermark();
+      expect(wmAfterFailedClear.ok && wmAfterFailedClear.value?.base_sync_revision).toBe(2);
+
+      // Successful clear removes watermark
+      expect(await adapter.clear({ expected_revision: 1 })).toEqual(ok(undefined));
+      expect(await adapter.getSyncWatermark()).toEqual(ok(null));
+
+      // Malformed options return INVALID_INPUT
+      const badCalls = await Promise.all([
+        adapter.applyRemoteSnapshot(
+          makeV1Snapshot(["Deck"]),
+          makePartialWatermark(),
+          "bad" as unknown as Record<string, unknown>,
+        ),
+        adapter.applyRemoteSnapshot(makeV1Snapshot(["Deck"]), makePartialWatermark(), {
+          save_pre_import_backup: "true" as unknown as boolean,
+        }),
+        adapter.updateSyncWatermark(null, "bad" as unknown as Record<string, unknown>),
+        adapter.savePreImportBackup(
+          makeV1Snapshot(["Deck"]),
+          "bad" as unknown as Record<string, unknown>,
+        ),
+        adapter.savePreImportBackup(makeV1Snapshot(["Deck"]), { now: "not-a-ts" }),
+      ]);
+      for (const res of badCalls) {
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("INVALID_INPUT");
+        }
+      }
+
+      // Post-close returns STORAGE_UNAVAILABLE
+      adapter.close();
+      const postClose = await Promise.all([
+        adapter.getSyncWatermark(),
+        adapter.applyRemoteSnapshot(makeV1Snapshot(["Deck"]), makePartialWatermark()),
+        adapter.updateSyncWatermark(null),
+        adapter.savePreImportBackup(makeV1Snapshot(["Deck"])),
+      ]);
+      for (const res of postClose) {
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.error.code).toBe("STORAGE_UNAVAILABLE");
         }
       }
     });

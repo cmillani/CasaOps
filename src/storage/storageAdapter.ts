@@ -7,6 +7,7 @@ import type {
   StructuredPayloadValidator,
 } from "../domain/snapshot";
 import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
+import type { SyncWatermark } from "../domain/syncState";
 import type { IsoDate, IsoTimestamp } from "../domain/types";
 import type { CurrentStorageState, PreImportBackupKind } from "./storedRecordValidator";
 
@@ -151,18 +152,44 @@ export interface ClearOptions {
   readonly expected_revision?: number;
 }
 
+export interface ApplyRemoteSnapshotOptions {
+  readonly expected_local_revision?: number;
+  readonly save_pre_import_backup?: boolean;
+  readonly now?: IsoTimestamp;
+}
+
+export interface ApplyRemoteSnapshotResult<TPayload> {
+  readonly snapshot: SnapshotEnvelope<TPayload>;
+  readonly meta: BackupMetadata;
+  readonly watermark: SyncWatermark;
+  readonly pre_import_backup_saved: boolean;
+}
+
+export interface UpdateSyncWatermarkOptions {
+  readonly expected_local_revision?: number;
+}
+
+export interface SavePreImportBackupOptions {
+  readonly now?: IsoTimestamp;
+}
+
 export type StorageChangeEvent =
   | {
       readonly type: "SNAPSHOT_UPDATED";
       readonly source_tab_id: string;
       readonly revision: number;
-      readonly cause: "save" | "import" | "restore_pre_import" | "migration";
+      readonly cause: "save" | "import" | "restore_pre_import" | "migration" | "remote_sync";
     }
   | {
       readonly type: "METADATA_UPDATED";
       readonly source_tab_id: string;
       readonly revision: number;
-      readonly cause: "export" | "nudge_dismissed" | "pre_import_backup_cleared";
+      readonly cause:
+        | "export"
+        | "nudge_dismissed"
+        | "pre_import_backup_cleared"
+        | "sync_watermark_updated"
+        | "pre_import_backup_saved";
     }
   | {
       readonly type: "STORAGE_CLEARED";
@@ -212,6 +239,21 @@ export interface StorageAdapter<TPayload, TSummary = unknown> {
     options?: SaveOptions,
   ): Promise<Result<RestoreBackupResult<TPayload>, StorageError>>;
   clearPreImportBackup(): Promise<Result<void, StorageError>>;
+
+  getSyncWatermark(): Promise<Result<SyncWatermark | null, StorageError>>;
+  applyRemoteSnapshot(
+    snapshot: SnapshotEnvelope<TPayload>,
+    watermark: Omit<SyncWatermark, "synced_local_revision" | "synced_payload_checksum">,
+    options?: ApplyRemoteSnapshotOptions,
+  ): Promise<Result<ApplyRemoteSnapshotResult<TPayload>, StorageError>>;
+  updateSyncWatermark(
+    watermark: SyncWatermark | null,
+    options?: UpdateSyncWatermarkOptions,
+  ): Promise<Result<BackupMetadata, StorageError>>;
+  savePreImportBackup(
+    snapshot: SnapshotEnvelope<TPayload>,
+    options?: SavePreImportBackupOptions,
+  ): Promise<Result<void, StorageError>>;
 
   subscribe(listener: StorageChangeListener): () => void;
   close(): void;
