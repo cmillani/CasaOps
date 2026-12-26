@@ -143,6 +143,7 @@ export function GraphNodeCard({ data }: NodeProps<Node<GraphNodeCardData>>): Rea
   const cardClasses = [
     styles.nodeCard,
     STATE_CLASS_MAP[viewModel.visualState],
+    viewModel.scopeRole === "boundary" ? styles.nodeCardBoundary : "",
     isCompact ? styles.nodeCardCompact : "",
     isDimmed ? styles.nodeCardDimmed : "",
     focusRole === "focused" ? styles.nodeCardFocused : "",

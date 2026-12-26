@@ -12,6 +12,7 @@ import "@xyflow/react/dist/style.css";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CasaOpsGraph, DerivedGraphState, EntityId, IsoDate } from "../../domain";
+import { computeFocusHighlight } from "./focus";
 import styles from "./GraphCanvas.module.css";
 import { GraphLegend, GraphLegendContent } from "./GraphLegend";
 import { GraphNodeCard, type GraphNodeCardData } from "./GraphNodeCard";
@@ -118,10 +119,10 @@ function buildEdgeStyle(
 
   if (edge.kind === "depends_on") {
     const stroke = isBottleneckEdge
-      ? "var(--color-graph-bottleneck-ring, #d97706)"
+      ? "var(--color-graph-bottleneck-ring, #a14a08)"
       : edge.isSourceResolved
-        ? "#94a3b8"
-        : "#d97706";
+        ? "var(--color-graph-edge-depends-resolved, #5a687c)"
+        : "var(--color-graph-edge-depends, #334155)";
     return {
       style: {
         stroke,
@@ -138,7 +139,9 @@ function buildEdgeStyle(
   }
 
   if (edge.kind === "fulfills") {
-    const stroke = isBottleneckEdge ? "var(--color-graph-bottleneck-ring, #d97706)" : "#475569";
+    const stroke = isBottleneckEdge
+      ? "var(--color-graph-bottleneck-ring, #a14a08)"
+      : "var(--color-graph-edge-fulfills, #0f766e)";
     return {
       style: {
         stroke,
@@ -156,7 +159,9 @@ function buildEdgeStyle(
   }
 
   if (edge.kind === "advances") {
-    const stroke = isBottleneckEdge ? "var(--color-graph-bottleneck-ring, #d97706)" : "#0f766e";
+    const stroke = isBottleneckEdge
+      ? "var(--color-graph-bottleneck-ring, #a14a08)"
+      : "var(--color-graph-edge-advances, #0369a1)";
     return {
       style: {
         stroke,
@@ -173,7 +178,7 @@ function buildEdgeStyle(
     };
   }
 
-  const stroke = "#94a3b8";
+  const stroke = "var(--color-graph-edge-parent, #6d28d9)";
   return {
     style: {
       stroke,
@@ -421,17 +426,50 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
       ? (projection.nodesById.get(mobilePreviewNodeId) ?? null)
       : null;
 
+  // Capture-phase Escape closes canvas-local overlays (mobile sheet, legend, edge tooltip,
+  // mobile preview) BEFORE EntityInspectionDrawer or any other bubble-phase listener sees it.
+  useEffect(() => {
+    const handleCaptureEscape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      if (mobileSheet !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setMobileSheet(null);
+        return;
+      }
+      if (isLegendOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setIsLegendOpen(false);
+        return;
+      }
+      if (tappedEdgeId !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setTappedEdgeId(null);
+        return;
+      }
+      if (mobilePreviewNodeId !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setMobilePreviewNodeId(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleCaptureEscape, true);
+    return () => window.removeEventListener("keydown", handleCaptureEscape, true);
+  }, [mobileSheet, isLegendOpen, tappedEdgeId, mobilePreviewNodeId]);
+
   // Keyboard navigation & shortcuts (AC-7)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-
-      // If our own mobile sheet is open, Escape closes it before checking dialog guard
-      if (event.key === "Escape" && mobileSheet !== null) {
-        event.preventDefault();
-        setMobileSheet(null);
         return;
       }
 
@@ -440,24 +478,13 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
       }
 
       if (event.key === "Escape") {
-        if (isLegendOpen) {
-          event.preventDefault();
-          setIsLegendOpen(false);
-          return;
-        }
-        if (tappedEdgeId !== null) {
-          event.preventDefault();
-          setTappedEdgeId(null);
-          return;
-        }
-        if (mobilePreviewNodeId !== null) {
-          event.preventDefault();
-          setMobilePreviewNodeId(null);
-          return;
-        }
+        // Never bypass unsaved dirty-drawer guard or multi-step drawer stack;
+        // EntityInspectionDrawer owns its own Escape when open & dirty or stacked.
         if (isDrawerOpen) {
-          event.preventDefault();
-          onCloseInspect();
+          if (!isDrawerDirty && drawerStackLength <= 1) {
+            event.preventDefault();
+            onCloseInspect();
+          }
           return;
         }
         if (focusHighlight !== null) {
@@ -561,11 +588,9 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
-    mobileSheet,
-    isLegendOpen,
-    tappedEdgeId,
-    mobilePreviewNodeId,
     isDrawerOpen,
+    isDrawerDirty,
+    drawerStackLength,
     focusHighlight,
     selectedNodeId,
     layout,
@@ -613,13 +638,24 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
     (_event: React.MouseEvent, node: Node<GraphNodeCardData>) => {
       setSelectedNodeId(node.id);
       onSelectFocus(node.id);
+      const nextFocus = computeFocusHighlight(graph, derived, node.id, projection, {
+        showResolved: filters.showResolved,
+      });
+      const targetNodes: { id: EntityId }[] = [];
+      if (nextFocus !== null) {
+        for (const [id, role] of nextFocus.nodeRoles.entries()) {
+          if (role !== "dimmed") {
+            targetNodes.push({ id });
+          }
+        }
+      }
       void reactFlow.fitView({
-        nodes: [{ id: node.id }],
+        nodes: targetNodes.length > 0 ? targetNodes : [{ id: node.id }],
         padding: 0.2,
         duration: getAnimationDuration(250),
       });
     },
-    [onSelectFocus, reactFlow],
+    [graph, derived, projection, filters.showResolved, onSelectFocus, reactFlow],
   );
 
   const handlePaneClick = useCallback(() => {
@@ -652,18 +688,18 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
   const miniMapNodeColor = useCallback((node: Node<GraphNodeCardData>): string => {
     const cardData = node.data;
     if (cardData.viewModel.visualState === "deferred_conflict") {
-      return "var(--color-status-overdue-ink, #c2410c)";
+      return "var(--color-status-overdue-ink, #b91c1c)";
     }
     if (cardData.isBottleneckHighlighted) {
-      return "var(--color-graph-bottleneck-ring, #d97706)";
+      return "var(--color-graph-bottleneck-ring, #a14a08)";
     }
     if (cardData.focusRole !== null && cardData.focusRole !== "dimmed") {
-      return "var(--color-graph-focus-ring, #2563eb)";
+      return "var(--color-graph-focus-ring, #0369a1)";
     }
     if (cardData.viewModel.visualState === "upcoming_date") {
-      return "var(--color-status-calendar-ink, #0284c7)";
+      return "var(--color-status-calendar-ink, #1d4ed8)";
     }
-    return "var(--color-graph-minimap-muted, #94a3b8)";
+    return "var(--color-ink-muted, #475569)";
   }, []);
 
   const spaceOptions = useMemo(() => buildIndentedSpaceOptions(graph), [graph]);
@@ -705,6 +741,21 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
 
   const isMobileDensityBannerVisible =
     !isDesktop && focusHighlight === null && projection.nodes.length > 25;
+
+  const initialFitViewOptions = useMemo(() => {
+    if (!isDesktop && focusHighlight !== null) {
+      const targetNodes: { id: EntityId }[] = [];
+      for (const [id, role] of focusHighlight.nodeRoles.entries()) {
+        if (role !== "dimmed") {
+          targetNodes.push({ id });
+        }
+      }
+      if (targetNodes.length > 0) {
+        return { nodes: targetNodes, padding: 0.2, duration: 0 };
+      }
+    }
+    return { padding: 0.16, duration: 0 };
+  }, [isDesktop, focusHighlight]);
 
   return (
     <div className={styles.root} data-mode={isDesktop ? "desktop" : "mobile"}>
@@ -825,7 +876,7 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
             minZoom={0.25}
             maxZoom={1.75}
             fitView
-            fitViewOptions={{ padding: 0.16, duration: 0 }}
+            fitViewOptions={initialFitViewOptions}
             onMove={(_event, viewport) => {
               const nextZoomedOut = viewport.zoom < 0.55;
               setIsZoomedOut((prev) => (prev === nextZoomedOut ? prev : nextZoomedOut));
@@ -946,7 +997,7 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
               </div>
               <button
                 type="button"
-                className={styles.toolbarChip}
+                className={`${styles.toolbarChip} ${styles.mobilePreviewActionBtn}`}
                 aria-label="Close preview"
                 onClick={() => setMobilePreviewNodeId(null)}
               >
@@ -956,14 +1007,14 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
             <div className={styles.mobilePreviewActions}>
               <button
                 type="button"
-                className={styles.toolbarBtn}
+                className={`${styles.toolbarBtn} ${styles.mobilePreviewActionBtn}`}
                 onClick={() => onInspectEntity(mobilePreviewNode.id)}
               >
                 Details &amp; Links
               </button>
               <button
                 type="button"
-                className={styles.toolbarBtn}
+                className={`${styles.toolbarBtn} ${styles.mobilePreviewActionBtn}`}
                 onClick={() => {
                   onSelectFocus(mobilePreviewNode.id);
                   onSwitchToChain();
@@ -975,7 +1026,7 @@ function GraphCanvasInner(props: GraphCanvasProps): React.JSX.Element {
                 focusHighlight.memberIds.includes(mobilePreviewNode.id) && (
                   <button
                     type="button"
-                    className={styles.toolbarChip}
+                    className={`${styles.toolbarChip} ${styles.mobilePreviewActionBtn}`}
                     onClick={() => onSelectFocus(mobilePreviewNode.id)}
                   >
                     Focus only this

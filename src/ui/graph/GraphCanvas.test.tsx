@@ -1519,4 +1519,120 @@ describe("GraphCanvas (AC-3, AC-4, AC-5, AC-7, AC-9)", () => {
       expect(screen.queryByTestId("graph-edge-tooltip")).not.toBeInTheDocument();
     }
   });
+
+  it("closes Legend in capture phase before an already-mounted Drawer Escape listener and never bypasses isDrawerDirty (PR #67 regression)", () => {
+    const onCloseInspect = vi.fn();
+    const onClearFocus = vi.fn();
+    const drawerEscapeSpy = vi.fn();
+
+    // Register a bubble-phase listener simulating EntityInspectionDrawer mounted BEFORE Legend opens
+    window.addEventListener("keydown", drawerEscapeSpy);
+    try {
+      const focusOnGate: FocusHighlight = {
+        focusId: "gate-permit",
+        focusKind: "single",
+        focusEntityType: "gate",
+        focusTitle: "City Permit Approved",
+        nodeRoles: new Map<EntityId, FocusNodeRole>([["gate-permit", "focused"]]),
+        highlightedEdgeIds: new Set(),
+        memberIds: ["gate-permit"],
+        upstreamRootIds: [],
+        downstreamImmediateIds: ["task-quote"],
+        downstreamPartialIds: [],
+        externalBlockerCount: 0,
+        externalDownstreamCount: 1,
+      };
+
+      render(
+        <GraphCanvas
+          {...makeCanvasProps({
+            focusHighlight: focusOnGate,
+            isDrawerOpen: true,
+            drawerStackLength: 1,
+            isDrawerDirty: true,
+            onCloseInspect,
+            onClearFocus,
+          })}
+        />,
+      );
+
+      // Open Legend AFTER drawer listener is already mounted
+      fireEvent.click(screen.getByRole("button", { name: /legend/i }));
+      expect(screen.getByRole("region", { name: /graph legend/i })).toBeInTheDocument();
+
+      // 1st Escape: capture-phase closes Legend and stops propagation before Drawer listener runs
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("region", { name: /graph legend/i })).not.toBeInTheDocument();
+      expect(drawerEscapeSpy).not.toHaveBeenCalled();
+      expect(onCloseInspect).not.toHaveBeenCalled();
+      expect(onClearFocus).not.toHaveBeenCalled();
+
+      // 2nd Escape with isDrawerDirty=true: must NOT call onCloseInspect or onClearFocus
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onCloseInspect).not.toHaveBeenCalled();
+      expect(onClearFocus).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", drawerEscapeSpy);
+    }
+  });
+
+  it("displays Wait date status instead of Not blocked for upcoming_date Gates in Focus Context Bar and applies boundary styling (PR #67 regression)", () => {
+    const sample = makeSampleProjection();
+    const waitDateGate = makeNodeViewModel("gate-permit", {
+      entityType: "gate",
+      title: "Warranty Window Opens",
+      visualState: "upcoming_date",
+      statusLabel: "Wait date · Jul 10",
+      waitDateLabel: "Jul 10",
+      scopeRole: "boundary",
+      primarySpaceLabel: "Kitchen",
+      blastRadius: {
+        immediately_unblocks_ids: ["task-quote"],
+        partially_unblocks_ids: [],
+        downstream_ids: ["task-quote"],
+        total: 1,
+      },
+      impactBadgeKind: "unlocks",
+      impactBadgeCount: 1,
+    });
+
+    const projectionWithWaitGate = makeProjection([waitDateGate], [], {
+      counts: {
+        ...sample.projection.counts,
+        visibleCount: 1,
+      },
+    });
+
+    const focusWaitGate: FocusHighlight = {
+      focusId: "gate-permit",
+      focusKind: "single",
+      focusEntityType: "gate",
+      focusTitle: "Warranty Window Opens",
+      nodeRoles: new Map<EntityId, FocusNodeRole>([["gate-permit", "focused"]]),
+      highlightedEdgeIds: new Set(),
+      memberIds: ["gate-permit"],
+      upstreamRootIds: [],
+      downstreamImmediateIds: ["task-quote"],
+      downstreamPartialIds: [],
+      externalBlockerCount: 0,
+      externalDownstreamCount: 1,
+    };
+
+    render(
+      <GraphCanvas
+        {...makeCanvasProps({
+          projection: projectionWithWaitGate,
+          focusHighlight: focusWaitGate,
+        })}
+      />,
+    );
+
+    const focusBar = screen.getByRole("region", { name: /focus context bar/i });
+    expect(within(focusBar).getByText(/Wait date · Jul 10/i)).toBeInTheDocument();
+    expect(within(focusBar).queryByText(/Not blocked/i)).not.toBeInTheDocument();
+
+    const boundaryCard = screen.getByTestId("graph-node-card-gate-permit");
+    expect(boundaryCard).toHaveAttribute("data-scope-role", "boundary");
+    expect(boundaryCard.className).toMatch(/nodeCardBoundary/);
+  });
 });

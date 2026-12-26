@@ -113,10 +113,17 @@ function buildSingleFocusSummary(
 ): string {
   const focusedNode = projection.nodesById.get(focusHighlight.focusId);
   const blockerCount = focusHighlight.upstreamRootIds.length;
-  const blockerPart =
-    blockerCount === 0
-      ? "Not blocked"
-      : `${blockerCount} root blocker${blockerCount === 1 ? "" : "s"}`;
+  let blockerPart: string;
+  if (focusedNode?.visualState === "upcoming_date") {
+    blockerPart =
+      focusedNode.waitDateLabel !== null && !focusedNode.statusLabel.startsWith("Wait date")
+        ? `Wait date · ${focusedNode.waitDateLabel}`
+        : focusedNode.statusLabel;
+  } else if (blockerCount === 0) {
+    blockerPart = focusedNode?.visualState === "blocked" ? focusedNode.statusLabel : "Not blocked";
+  } else {
+    blockerPart = `${blockerCount} root blocker${blockerCount === 1 ? "" : "s"}`;
+  }
 
   const imm =
     focusedNode !== undefined

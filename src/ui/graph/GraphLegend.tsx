@@ -20,14 +20,14 @@ const EDGE_LEGEND_ITEMS: readonly EdgeLegendItem[] = [
     key: "depends_on",
     label: "Blocks",
     description: "must finish before",
-    stroke: "#d97706",
+    stroke: "var(--color-graph-edge-depends, #334155)",
     marker: "filled",
   },
   {
     key: "fulfills",
     label: "Delivers",
     description: "execution step for outcome",
-    stroke: "#475569",
+    stroke: "var(--color-graph-edge-fulfills, #0f766e)",
     dashArray: "6 4",
     marker: "hollow",
   },
@@ -35,7 +35,7 @@ const EDGE_LEGEND_ITEMS: readonly EdgeLegendItem[] = [
     key: "advances",
     label: "Pushes Gate",
     description: "moves gate forward; stays unblocked",
-    stroke: "#0f766e",
+    stroke: "var(--color-graph-edge-advances, #0369a1)",
     dashArray: "2 4",
     marker: "chevron",
   },
@@ -43,7 +43,7 @@ const EDGE_LEGEND_ITEMS: readonly EdgeLegendItem[] = [
     key: "parent_of",
     label: "Part of",
     description: "subtask or sub-gate rollup",
-    stroke: "#94a3b8",
+    stroke: "var(--color-graph-edge-parent, #6d28d9)",
     marker: "diamond",
   },
 ];
@@ -53,28 +53,53 @@ interface NodeLegendItem {
   readonly label: string;
   readonly bg: string;
   readonly border: string;
-  readonly dashed?: boolean;
+  readonly borderStyle?: "solid" | "dashed" | "dotted";
 }
 
 const NODE_LEGEND_ITEMS: readonly NodeLegendItem[] = [
-  { key: "actionable", label: "Actionable now", bg: "#eff6ff", border: "#2563eb" },
-  { key: "ready", label: "Ready", bg: "#f0fdfa", border: "#0f766e" },
-  { key: "waiting_external", label: "Waiting on <Contact>", bg: "#ffffff", border: "#d97706" },
-  { key: "upcoming_date", label: "Wait date", bg: "#eff6ff", border: "#1d4ed8" },
-  { key: "blocked", label: "Blocked", bg: "#fef3c7", border: "#b45309" },
+  {
+    key: "actionable",
+    label: "Actionable now",
+    bg: "var(--color-priority-p2-bg, #e0f2fe)",
+    border: "var(--color-accent-strong, #0369a1)",
+  },
+  {
+    key: "ready",
+    label: "Ready",
+    bg: "var(--color-status-ready-bg, #f0fdfa)",
+    border: "var(--color-status-ready-ink, #0f766e)",
+  },
+  {
+    key: "waiting_external",
+    label: "Waiting on <Contact>",
+    bg: "var(--color-surface, #ffffff)",
+    border: "var(--color-status-nudge-ink, #92400e)",
+  },
+  {
+    key: "upcoming_date",
+    label: "Wait date",
+    bg: "var(--color-status-calendar-bg, #eff6ff)",
+    border: "var(--color-status-calendar-ink, #1d4ed8)",
+  },
+  {
+    key: "blocked",
+    label: "Blocked",
+    bg: "var(--color-status-blocked-bg, #fefce8)",
+    border: "var(--color-status-blocked-ink, #854d0e)",
+  },
   {
     key: "deferred_conflict",
     label: "Paused · Blocking work",
-    bg: "#fff7ed",
-    border: "#c2410c",
-    dashed: true,
+    bg: "var(--color-status-overdue-bg, #fef2f2)",
+    border: "var(--color-status-overdue-ink, #b91c1c)",
+    borderStyle: "dashed",
   },
   {
     key: "boundary",
     label: "Cross-room boundary",
-    bg: "#f8fafc",
-    border: "#64748b",
-    dashed: true,
+    bg: "var(--color-graph-boundary-bg, #f8fafc)",
+    border: "var(--color-graph-boundary-border, #5a687c)",
+    borderStyle: "dotted",
   },
 ];
 
@@ -92,7 +117,12 @@ function EdgeSwatch({ item }: { readonly item: EdgeLegendItem }): React.JSX.Elem
       />
       {item.marker === "filled" && <polygon points="24,3 32,7 24,11" fill={item.stroke} />}
       {item.marker === "hollow" && (
-        <polygon points="24,3 32,7 24,11" fill="#ffffff" stroke={item.stroke} strokeWidth="1.5" />
+        <polygon
+          points="24,3 32,7 24,11"
+          fill="var(--color-surface, #ffffff)"
+          stroke={item.stroke}
+          strokeWidth="1.5"
+        />
       )}
       {item.marker === "chevron" && (
         <polyline points="25,3 31,7 25,11" fill="none" stroke={item.stroke} strokeWidth="1.75" />
@@ -100,7 +130,7 @@ function EdgeSwatch({ item }: { readonly item: EdgeLegendItem }): React.JSX.Elem
       {item.marker === "diamond" && (
         <polygon
           points="27,3 32,7 27,11 22,7"
-          fill="#ffffff"
+          fill="var(--color-surface, #ffffff)"
           stroke={item.stroke}
           strokeWidth="1.4"
         />
@@ -134,7 +164,7 @@ export function GraphLegendContent(): React.JSX.Element {
               style={{
                 backgroundColor: item.bg,
                 borderColor: item.border,
-                borderStyle: item.dashed ? "dashed" : "solid",
+                borderStyle: item.borderStyle ?? "solid",
               }}
               aria-hidden="true"
             />
