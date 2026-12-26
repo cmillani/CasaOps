@@ -1,40 +1,208 @@
-import { SCHEMA_VERSION } from "../domain";
+import { X } from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CasaOpsGraph, IsoDate, IsoTimestamp } from "../domain";
+import {
+  type CasaOpsPayloadSummary,
+  createCasaOpsIndexedDbStorage,
+  createCasaOpsMemoryStorage,
+  type StorageAdapter,
+} from "../storage";
 import styles from "./App.module.css";
 import { PwaUpdateBanner } from "./components/PwaUpdateBanner";
+import { FocusView } from "./focus/FocusView";
+import { EntityInspectionDrawer } from "./overlays/EntityInspectionDrawer";
+import { ImpactConfirmDialogs } from "./overlays/ImpactConfirmDialogs";
+import { QuickCaptureFallbackModal } from "./overlays/QuickCaptureFallbackModal";
+import { RefinementBar } from "./overlays/RefinementBar";
 import { usePwaUpdate } from "./pwa/usePwaUpdate";
+import { AppShell } from "./shell/AppShell";
+import { ImportBackupModal } from "./shell/ImportBackupModal";
+import { QuickSearchModal } from "./shell/QuickSearchModal";
+import { StorageRecoveryView } from "./shell/StorageRecoveryView";
+import { CasaOpsAppProvider } from "./state/CasaOpsAppProvider";
+import { type BootStatus, type CasaOpsRuntimeDependencies, useCasaOpsApp } from "./state/context";
 
-export function App() {
+export interface AppProps {
+  readonly dependencies?: Partial<CasaOpsRuntimeDependencies>;
+  readonly captureSlot?: React.ReactNode;
+  readonly exploreSlot?: React.ReactNode;
+  readonly graphSlot?: React.ReactNode;
+}
+
+interface StorageClockOptions {
+  readonly clock?: () => IsoTimestamp;
+  readonly localDateClock?: () => IsoDate;
+}
+
+interface OwnedStorageBinding {
+  readonly id: number;
+  readonly storage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
+}
+
+function buildStorageClockOptions(
+  clock?: () => IsoTimestamp,
+  localDateClock?: () => IsoDate,
+): StorageClockOptions | undefined {
+  if (clock === undefined && localDateClock === undefined) {
+    return undefined;
+  }
+  return {
+    ...(clock !== undefined ? { clock } : {}),
+    ...(localDateClock !== undefined ? { localDateClock } : {}),
+  };
+}
+
+function isRecoveryBootStatus(status: BootStatus): boolean {
+  return (
+    status === "recovery_corrupt" ||
+    status === "recovery_unsupported" ||
+    status === "recovery_migration_failed" ||
+    status === "recovery_upgrade_blocked"
+  );
+}
+
+interface AppContentProps {
+  readonly captureSlot?: React.ReactNode;
+  readonly exploreSlot?: React.ReactNode;
+  readonly graphSlot?: React.ReactNode;
+}
+
+function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): React.JSX.Element {
+  const { bootStatus, errorNotice, dismissErrorNotice } = useCasaOpsApp();
   const { needRefresh, offlineReady, applyUpdate, dismiss } = usePwaUpdate();
 
+  const pwaBanner = (
+    <PwaUpdateBanner
+      needRefresh={needRefresh}
+      offlineReady={offlineReady}
+      onApplyUpdate={applyUpdate}
+      onDismiss={dismiss}
+    />
+  );
+
+  if (isRecoveryBootStatus(bootStatus)) {
+    return (
+      <div className={styles.root}>
+        {errorNotice !== null ? (
+          <div className={styles.recoveryErrorWrap}>
+            <div className={styles.recoveryErrorBanner} role="alert">
+              <p className={styles.recoveryErrorMessage}>{errorNotice}</p>
+              <button
+                type="button"
+                className={styles.recoveryErrorDismiss}
+                aria-label="Dismiss error"
+                onClick={dismissErrorNotice}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+        <StorageRecoveryView />
+        <ImportBackupModal />
+        <ImpactConfirmDialogs />
+        {pwaBanner}
+      </div>
+    );
+  }
+
   return (
-    <main className={styles.shell}>
-      <section className={styles.card} aria-labelledby="casaops-title">
-        <span className={styles.badge}>Offline-First PWA Baseline</span>
-        <h1 id="casaops-title" className={styles.title}>
-          CasaOps
-        </h1>
-        <p className={styles.subtitle}>
-          Zero-backend personal home-operations, renovation, and purchasing tracker.
-        </p>
+    <div className={styles.root}>
+      <AppShell exploreSlot={exploreSlot} graphSlot={graphSlot}>
+        <FocusView />
+      </AppShell>
+      <QuickSearchModal />
+      <ImportBackupModal />
+      <EntityInspectionDrawer />
+      <RefinementBar />
+      <ImpactConfirmDialogs />
+      {captureSlot ?? <QuickCaptureFallbackModal />}
+      {pwaBanner}
+    </div>
+  );
+}
 
-        <dl className={styles.metaList}>
-          <div className={styles.metaItem}>
-            <dt>Snapshot Schema</dt>
-            <dd>v{SCHEMA_VERSION}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>Persistence</dt>
-            <dd>Local Browser (Phase 1)</dd>
-          </div>
-        </dl>
-      </section>
+export function App(props?: AppProps): React.JSX.Element {
+  const callerDeps = props?.dependencies;
+  const callerStorage = callerDeps?.storage;
+  const hasCallerStorage = callerStorage !== undefined;
 
-      <PwaUpdateBanner
-        needRefresh={needRefresh}
-        offlineReady={offlineReady}
-        onApplyUpdate={applyUpdate}
-        onDismiss={dismiss}
+  const clockRef = useRef(callerDeps?.clock);
+  clockRef.current = callerDeps?.clock;
+  const localDateClockRef = useRef(callerDeps?.localDateClock);
+  localDateClockRef.current = callerDeps?.localDateClock;
+
+  const bindingSeqRef = useRef(0);
+  const ownedFallbackRef = useRef<StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary> | null>(null);
+  const [ownedBinding, setOwnedBinding] = useState<OwnedStorageBinding | null>(null);
+
+  useEffect(() => {
+    if (hasCallerStorage) {
+      setOwnedBinding(null);
+      return;
+    }
+
+    const options = buildStorageClockOptions(clockRef.current, localDateClockRef.current);
+    const adapter =
+      options === undefined
+        ? createCasaOpsIndexedDbStorage()
+        : createCasaOpsIndexedDbStorage(options);
+    const id = ++bindingSeqRef.current;
+    setOwnedBinding({ id, storage: adapter });
+
+    return () => {
+      adapter.close();
+      if (ownedFallbackRef.current !== null) {
+        ownedFallbackRef.current.close();
+        ownedFallbackRef.current = null;
+      }
+    };
+  }, [hasCallerStorage]);
+
+  const activeStorage = callerStorage ?? ownedBinding?.storage ?? null;
+
+  const resolvedDependencies = useMemo<CasaOpsRuntimeDependencies | null>(() => {
+    if (activeStorage === null) {
+      return null;
+    }
+
+    const fallbackStorageFactory =
+      callerDeps?.fallbackStorageFactory ??
+      (!hasCallerStorage
+        ? () => {
+            const options = buildStorageClockOptions(clockRef.current, localDateClockRef.current);
+            const fallback =
+              options === undefined
+                ? createCasaOpsMemoryStorage()
+                : createCasaOpsMemoryStorage(options);
+            ownedFallbackRef.current?.close();
+            ownedFallbackRef.current = fallback;
+            return fallback;
+          }
+        : undefined);
+
+    return {
+      ...callerDeps,
+      storage: activeStorage,
+      ...(fallbackStorageFactory !== undefined ? { fallbackStorageFactory } : {}),
+    };
+  }, [activeStorage, callerDeps, hasCallerStorage]);
+
+  if (resolvedDependencies === null) {
+    return <div className={styles.root} />;
+  }
+
+  return (
+    <CasaOpsAppProvider
+      key={hasCallerStorage ? "caller" : ownedBinding?.id}
+      dependencies={resolvedDependencies}
+    >
+      <AppContent
+        captureSlot={props?.captureSlot}
+        exploreSlot={props?.exploreSlot}
+        graphSlot={props?.graphSlot}
       />
-    </main>
+    </CasaOpsAppProvider>
   );
 }

@@ -1,64 +1,45 @@
-.shell {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: var(--space-6);
-}
-
-.card {
+.root {
+  min-height: 100dvh;
   width: 100%;
-  max-width: 36rem;
-  padding: var(--space-8);
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  background-color: var(--color-bg, var(--color-surface-subtle));
+  color: var(--color-ink);
 }
 
-.badge {
+.recoveryErrorWrap {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.recoveryErrorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-danger, var(--color-border));
+  background-color: var(--color-danger-bg, var(--color-surface));
+  color: var(--color-danger-text, var(--color-ink));
+}
+
+.recoveryErrorMessage {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.recoveryErrorDismiss {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: 999px;
-  background-color: var(--color-surface-subtle);
-  color: var(--color-status-ready);
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.title {
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: 2rem;
-  line-height: 1.2;
-}
-
-.subtitle {
-  margin: 0 0 var(--space-6);
-  color: var(--color-ink-muted);
-}
-
-.metaList {
-  margin: 0;
-  padding: var(--space-4);
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: var(--space-4);
-  background-color: var(--color-surface-subtle);
-  border-radius: var(--radius-md);
-}
-
-.metaItem dt {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-ink-muted);
-}
-
-.metaItem dd {
-  margin: var(--space-1) 0 0;
-  font-family: var(--font-mono);
-  font-size: 0.9rem;
-  font-weight: 600;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: var(--space-1);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
