@@ -18,6 +18,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       });
       expect(parsed.needsNormalization).toBe(true);
     }
@@ -31,6 +33,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       });
       expect(parsedDefault.needsNormalization).toBe(true);
 
@@ -40,6 +44,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "bundles",
         inspectId: "bundle_1",
+        graphFocusId: null,
+        graphMode: null,
       });
       expect(parsedFallback.needsNormalization).toBe(true);
     }
@@ -52,6 +58,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: false,
     });
@@ -61,6 +69,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "waiting",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: false,
     });
@@ -70,6 +80,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "blocked",
         explorePerspective: "spaces",
         inspectId: "task_123",
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: false,
     });
@@ -80,6 +92,8 @@ describe("hashRouter pure parsing & serialization", () => {
           focusSegment: "do-now",
           explorePerspective: perspective,
           inspectId: null,
+          graphFocusId: null,
+          graphMode: null,
         },
         needsNormalization: false,
       });
@@ -90,6 +104,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "bundles",
         inspectId: "bundle_glazing",
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: false,
     });
@@ -99,8 +115,118 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: "gate_9",
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: false,
+    });
+  });
+
+  it("parses canonical #/graph?focus=&mode=&inspect= routes and normalizes mode aliases and invalid params (AC-1)", () => {
+    expect(parseHashRoute("#/graph")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+    expect(parseHashRoute("#/graph?focus=task_glazing_quotes")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: "task_glazing_quotes",
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+    expect(parseHashRoute("#/graph?focus=space_bath_1&mode=canvas")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: "space_bath_1",
+        graphMode: "canvas",
+      },
+      needsNormalization: false,
+    });
+    expect(parseHashRoute("#/graph?focus=space_bath_1&mode=lineage&inspect=deliv_shower")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "deliv_shower",
+        graphFocusId: "space_bath_1",
+        graphMode: "lineage",
+      },
+      needsNormalization: false,
+    });
+
+    // Forgiving aliases ?mode=map -> canvas and ?mode=chain -> lineage flag normalization
+    expect(parseHashRoute("#/graph?focus=space_bath_1&mode=map")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: "space_bath_1",
+        graphMode: "canvas",
+      },
+      needsNormalization: true,
+    });
+    expect(parseHashRoute("#/graph?mode=chain")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: "lineage",
+      },
+      needsNormalization: true,
+    });
+
+    // Invalid ?mode= and empty ?focus= normalize cleanly to null
+    expect(parseHashRoute("#/graph?focus=&mode=bogus")).toEqual({
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: true,
+    });
+
+    // Non-graph pillars strip ?focus= and ?mode=
+    expect(parseHashRoute("#/focus/do-now?focus=task_1&mode=canvas")).toEqual({
+      route: {
+        pillar: "focus",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: true,
+    });
+    expect(parseHashRoute("#/explore/spaces?focus=space_1&mode=lineage&inspect=space_1")).toEqual({
+      route: {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "space_1",
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: true,
     });
   });
 
@@ -111,6 +237,8 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "waiting",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: true,
     });
@@ -120,18 +248,22 @@ describe("hashRouter pure parsing & serialization", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: "task_1",
+        graphFocusId: null,
+        graphMode: null,
       },
       needsNormalization: true,
     });
   });
 
-  it("serializes routes canonically and encodes inspectId", () => {
+  it("serializes routes canonically, encodes inspectId/graphFocusId, and never serializes focus/mode off graph pillar", () => {
     expect(
       serializeHashRoute({
         pillar: "focus",
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: "task_ignored",
+        graphMode: "canvas",
       }),
     ).toBe("#/focus/do-now");
     expect(
@@ -139,17 +271,31 @@ describe("hashRouter pure parsing & serialization", () => {
         pillar: "explore",
         focusSegment: "waiting",
         explorePerspective: "contacts",
-        inspectId: null,
+        inspectId: "contact_1",
+        graphFocusId: "space_ignored",
+        graphMode: "lineage",
       }),
-    ).toBe("#/explore/contacts");
+    ).toBe("#/explore/contacts?inspect=contact_1");
     expect(
       serializeHashRoute({
         pillar: "graph",
         focusSegment: "blocked",
         explorePerspective: "gates",
         inspectId: "task_a b",
+        graphFocusId: null,
+        graphMode: null,
       }),
     ).toBe("#/graph?inspect=task_a%20b");
+    expect(
+      serializeHashRoute({
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "deliv_1",
+        graphFocusId: "space_bath 1",
+        graphMode: "canvas",
+      }),
+    ).toBe("#/graph?focus=space_bath%201&mode=canvas&inspect=deliv_1");
   });
 
   it("reads last explore perspective safely from localStorage with fallback to spaces", () => {
@@ -194,6 +340,8 @@ describe("useHashRouter hook", () => {
       focusSegment: "do-now",
       explorePerspective: "spaces",
       inspectId: null,
+      graphFocusId: null,
+      graphMode: null,
     });
     expect(replaceSpy).toHaveBeenCalledTimes(1);
     expect(pushSpy).not.toHaveBeenCalled();
@@ -214,6 +362,8 @@ describe("useHashRouter hook", () => {
       focusSegment: "do-now",
       explorePerspective: "bundles",
       inspectId: "bundle_glazing",
+      graphFocusId: null,
+      graphMode: null,
     });
     expect(replaceSpy).toHaveBeenCalled();
     expect(pushSpy).not.toHaveBeenCalled();
@@ -444,7 +594,204 @@ describe("useHashRouter hook", () => {
       focusSegment: "do-now",
       explorePerspective: "spaces",
       inspectId: null,
+      graphFocusId: null,
+      graphMode: null,
     });
     expect(window.location.hash).toBe("#/focus/do-now");
+  });
+
+  it("normalizes #/graph?mode=map and #/graph?mode=chain aliases on mount via replaceState (AC-1)", () => {
+    window.history.replaceState(null, "", "/CasaOps/#/graph?focus=space_bath_1&mode=map");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const pushSpy = vi.spyOn(window.history, "pushState");
+
+    const { result, unmount } = renderHook(() => useHashRouter());
+
+    expect(result.current.route).toEqual({
+      pillar: "graph",
+      focusSegment: "do-now",
+      explorePerspective: "spaces",
+      inspectId: null,
+      graphFocusId: "space_bath_1",
+      graphMode: "canvas",
+    });
+    expect(result.current.graphFocusStack).toEqual(["space_bath_1"]);
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/graph?focus=space_bath_1&mode=canvas");
+    unmount();
+
+    window.history.replaceState(null, "", "/CasaOps/#/graph?mode=chain");
+    const { result: chainResult } = renderHook(() => useHashRouter());
+    expect(chainResult.current.route.graphMode).toBe("lineage");
+    expect(window.location.hash).toBe("#/graph?mode=lineage");
+  });
+
+  it("supports navigateToGraph, pushGraphFocus, popGraphFocus via history.back() + popstate, setGraphFocus, setGraphMode, and pruneGraphFocusIds (AC-1)", async () => {
+    window.history.replaceState(null, "", "/CasaOps/#/focus/do-now");
+    const pushSpy = vi.spyOn(window.history, "pushState");
+    const backSpy = vi.spyOn(window.history, "back");
+
+    const { result } = renderHook(() => useHashRouter());
+
+    // Open inspect first, then navigateToGraph with closeInspect: true
+    act(() => {
+      result.current.openInspect("task_1");
+    });
+    expect(result.current.route.inspectId).toBe("task_1");
+
+    pushSpy.mockClear();
+    act(() => {
+      result.current.navigateToGraph({
+        focusId: "task_1",
+        mode: "lineage",
+        closeInspect: true,
+      });
+    });
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.route.pillar).toBe("graph");
+    expect(result.current.route.graphFocusId).toBe("task_1");
+    expect(result.current.route.graphMode).toBe("lineage");
+    expect(result.current.route.inspectId).toBeNull();
+    expect(result.current.drawerStack).toEqual([]);
+    expect(result.current.graphFocusStack).toEqual(["task_1"]);
+    expect(window.location.hash).toBe("#/graph?focus=task_1&mode=lineage");
+
+    // Consecutive duplicate pushGraphFocus is ignored
+    act(() => {
+      result.current.pushGraphFocus("task_1");
+    });
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.graphFocusStack).toEqual(["task_1"]);
+
+    // Push a second focus onto the chain stack
+    act(() => {
+      result.current.pushGraphFocus("gate_2");
+    });
+    expect(pushSpy).toHaveBeenCalledTimes(2);
+    expect(result.current.route.graphFocusId).toBe("gate_2");
+    expect(result.current.graphFocusStack).toEqual(["task_1", "gate_2"]);
+    expect(window.location.hash).toBe("#/graph?focus=gate_2&mode=lineage");
+
+    // popGraphFocus uses window.history.back() to pop [task_1, gate_2] -> [task_1]
+    act(() => {
+      result.current.popGraphFocus();
+    });
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(result.current.route.graphFocusId).toBe("task_1");
+      expect(result.current.graphFocusStack).toEqual(["task_1"]);
+      expect(window.location.hash).toBe("#/graph?focus=task_1&mode=lineage");
+    });
+
+    // Second popGraphFocus steps back to #/focus/do-now?inspect=task_1 cleanly
+    act(() => {
+      result.current.popGraphFocus();
+    });
+    expect(backSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(result.current.route.pillar).toBe("focus");
+      expect(window.location.hash).toBe("#/focus/do-now?inspect=task_1");
+    });
+
+    // navigateToGraph with push: false replaces without adding history entry and preserves inspect
+    pushSpy.mockClear();
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    act(() => {
+      result.current.navigateToGraph({ focusId: "space_1", mode: "canvas", push: false });
+    });
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(result.current.route.pillar).toBe("graph");
+    expect(result.current.route.graphFocusId).toBe("space_1");
+    expect(result.current.route.graphMode).toBe("canvas");
+    expect(result.current.route.inspectId).toBe("task_1");
+    expect(window.location.hash).toBe("#/graph?focus=space_1&mode=canvas&inspect=task_1");
+
+    // setGraphMode updates mode via replace or push; same mode is no-op
+    act(() => {
+      result.current.setGraphMode("canvas", { replace: true });
+    });
+    act(() => {
+      result.current.setGraphMode(null, { replace: true });
+    });
+    expect(result.current.route.graphMode).toBeNull();
+    expect(window.location.hash).toBe("#/graph?focus=space_1&inspect=task_1");
+
+    // setGraphFocus updates focus and clearStack resets stack
+    act(() => {
+      result.current.setGraphFocus("deliv_3", { replace: true, clearStack: true });
+    });
+    expect(result.current.route.graphFocusId).toBe("deliv_3");
+    expect(result.current.graphFocusStack).toEqual(["deliv_3"]);
+
+    // Switching away to Focus must NEVER serialize ?focus= or ?mode=
+    act(() => {
+      result.current.navigatePillar("focus");
+    });
+    expect(window.location.hash).toBe("#/focus/do-now?inspect=task_1");
+  });
+
+  it("falls back to replaceState when popping deep-linked or pruned graph focus, and prunes deleted focus IDs cleanly (AC-1)", () => {
+    window.history.replaceState(null, "", "/CasaOps/#/graph?focus=deep_gate");
+    const backSpy = vi.spyOn(window.history, "back");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    const { result } = renderHook(() => useHashRouter());
+    expect(result.current.route.graphFocusId).toBe("deep_gate");
+    expect(result.current.graphFocusStack).toEqual(["deep_gate"]);
+
+    // Deep-linked focus pops via replaceState without calling history.back()
+    act(() => {
+      result.current.popGraphFocus();
+    });
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(result.current.route.graphFocusId).toBeNull();
+    expect(result.current.graphFocusStack).toEqual([]);
+    expect(window.location.hash).toBe("#/graph");
+
+    // Push two focus entries and prune active ID -> falls back to previous ID
+    act(() => {
+      result.current.pushGraphFocus("task_1");
+      result.current.pushGraphFocus("task_2");
+      result.current.pushGraphFocus("task_3");
+    });
+    expect(result.current.graphFocusStack).toEqual(["task_1", "task_2", "task_3"]);
+
+    // Prune non-active ancestor task_1 only -> removedFocusId is null, stack shrinks
+    let pruneResult: {
+      readonly removedFocusId: string | null;
+      readonly nextFocusId: string | null;
+    } = { removedFocusId: null, nextFocusId: null };
+    act(() => {
+      pruneResult = result.current.pruneGraphFocusIds((id) => id !== "task_1");
+    });
+    expect(pruneResult).toEqual({ removedFocusId: null, nextFocusId: "task_3" });
+    expect(result.current.graphFocusStack).toEqual(["task_2", "task_3"]);
+
+    // Prune active task_3 -> falls back to task_2 via replaceState
+    act(() => {
+      pruneResult = result.current.pruneGraphFocusIds((id) => id === "task_2");
+    });
+    expect(pruneResult).toEqual({ removedFocusId: "task_3", nextFocusId: "task_2" });
+    expect(result.current.route.graphFocusId).toBe("task_2");
+    expect(result.current.graphFocusStack).toEqual(["task_2"]);
+    expect(window.location.hash).toBe("#/graph?focus=task_2");
+
+    // Popping after prune falls back to replaceState instead of history.back() onto deleted entity
+    act(() => {
+      result.current.popGraphFocus();
+    });
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(result.current.route.graphFocusId).toBeNull();
+    expect(result.current.graphFocusStack).toEqual([]);
+    expect(window.location.hash).toBe("#/graph");
+
+    // Pruning when nothing is focused is a clean no-op
+    act(() => {
+      pruneResult = result.current.pruneGraphFocusIds(() => false);
+    });
+    expect(pruneResult).toEqual({ removedFocusId: null, nextFocusId: null });
   });
 });

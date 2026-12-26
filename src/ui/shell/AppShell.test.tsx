@@ -79,6 +79,8 @@ describe("AppShell", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       navigatePillar,
       openQuickSearch,
@@ -98,6 +100,8 @@ describe("AppShell", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
     });
     expect(screen.getByText(/Dependency map — coming next/i)).toBeTruthy();
@@ -110,6 +114,8 @@ describe("AppShell", () => {
           focusSegment: "do-now",
           explorePerspective: "spaces",
           inspectId: null,
+          graphFocusId: null,
+          graphMode: null,
         },
       },
       { exploreSlot: <div data-testid="custom-explore">Custom Explore</div> },
@@ -331,6 +337,8 @@ describe("AppShell", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
       navigatePillar,
       openQuickSearch,
@@ -348,6 +356,8 @@ describe("AppShell", () => {
           focusSegment: "do-now",
           explorePerspective: "spaces",
           inspectId: null,
+          graphFocusId: null,
+          graphMode: null,
         },
       },
       { graphSlot: <div data-testid="custom-graph">Custom Graph</div> },
@@ -390,6 +400,8 @@ describe("AppShell", () => {
         focusSegment: "do-now",
         explorePerspective: "spaces",
         inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
       },
     });
 

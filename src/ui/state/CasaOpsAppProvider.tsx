@@ -373,6 +373,9 @@ export function CasaOpsAppProvider({
   const [preImportBackup, setPreImportBackup] =
     useState<PreImportBackupSummary<CasaOpsPayloadSummary> | null>(null);
   const [drawerScrollTarget, setDrawerScrollTarget] = useState<DrawerScrollTarget>(null);
+  const [isDrawerDirty, setIsDrawerDirty] = useState<boolean>(false);
+  const [lastExternalSyncSeq, setLastExternalSyncSeq] = useState<number>(0);
+  const [lastLocalDeletedIds, setLastLocalDeletedIds] = useState<readonly EntityId[]>([]);
   const [focusSession, setFocusSession] = useState<FocusUiSessionState>(() =>
     loadFocusSessionState(),
   );
@@ -563,6 +566,8 @@ export function CasaOpsAppProvider({
       pruneForGraph(nextGraph);
 
       if (options?.isExternalSync === true) {
+        setLastExternalSyncSeq((prev) => prev + 1);
+        setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
         undoSnapshotRef.current = null;
         const activeRefinement = refinementRef.current;
         if (
@@ -678,6 +683,7 @@ export function CasaOpsAppProvider({
         readonly undoLabel: string | null;
         readonly preserveRefinementChain?: boolean;
         readonly reopenEntityIdOnUndo?: EntityId;
+        readonly localDeletedIds?: readonly EntityId[];
         readonly refinement: Omit<RefinementState, "id" | "canUndo" | "undoLabel"> | null;
       },
     ): Promise<{ readonly ok: true; readonly output: TOutput } | { readonly ok: false }> => {
@@ -784,6 +790,11 @@ export function CasaOpsAppProvider({
       pruneForGraph(nextGraph);
 
       const feedback = buildFeedback(mutated.value, previousGraph);
+      if (feedback.localDeletedIds !== undefined) {
+        setLastLocalDeletedIds(feedback.localDeletedIds);
+      } else {
+        setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
+      }
       const shouldPreserveChain =
         feedback.preserveRefinementChain === true && undoSnapshotRef.current !== null;
 
@@ -2222,6 +2233,7 @@ export function CasaOpsAppProvider({
           return {
             undoLabel: `Delete ${title}`,
             ...(closedDrawer ? { reopenEntityIdOnUndo: entityId } : {}),
+            localDeletedIds: output.deleted_ids,
             refinement: {
               summary,
               targetEntityId: null,
@@ -2902,6 +2914,8 @@ export function CasaOpsAppProvider({
       setDemoFlag(null);
       setIsDemoBannerDismissed(false);
       undoSnapshotRef.current = null;
+      setLastExternalSyncSeq((prev) => prev + 1);
+      setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
       pruneForGraph(nextGraph);
       await refreshPreImportSummary(adapter);
 
@@ -2976,6 +2990,8 @@ export function CasaOpsAppProvider({
     bootStatusRef.current = nextStatus;
     setBootStatus(nextStatus);
 
+    setLastExternalSyncSeq((prev) => prev + 1);
+    setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
     pruneForGraph(nextGraph);
     await refreshPreImportSummary(adapter);
 
@@ -3236,10 +3252,21 @@ export function CasaOpsAppProvider({
       preImportBackup,
       route: router.route,
       drawerStack: router.drawerStack,
+      graphFocusStack: router.graphFocusStack,
       drawerScrollTarget,
+      isDrawerDirty,
+      setDrawerDirty: setIsDrawerDirty,
+      lastExternalSyncSeq,
+      lastLocalDeletedIds,
       navigatePillar: router.navigatePillar,
       navigateFocusSegment: router.navigateFocusSegment,
       navigateExplorePerspective: router.navigateExplorePerspective,
+      navigateToGraph: router.navigateToGraph,
+      pushGraphFocus: router.pushGraphFocus,
+      popGraphFocus: router.popGraphFocus,
+      setGraphFocus: router.setGraphFocus,
+      setGraphMode: router.setGraphMode,
+      pruneGraphFocusIds: router.pruneGraphFocusIds,
       inspectEntity,
       pushInspectEntity,
       popInspectEntity,
@@ -3413,9 +3440,12 @@ export function CasaOpsAppProvider({
       inspectEntity,
       isDemoActive,
       isDemoBannerDismissed,
+      isDrawerDirty,
       isEmpty,
       isRefinementNoteFocused,
       isUnmodifiedDemo,
+      lastExternalSyncSeq,
+      lastLocalDeletedIds,
       linkContactToEntity,
       loadSampleHousehold,
       meta,
@@ -3454,10 +3484,17 @@ export function CasaOpsAppProvider({
       retrySaveUnsaved,
       revision,
       router.drawerStack,
+      router.graphFocusStack,
       router.navigateExplorePerspective,
       router.navigateFocusSegment,
       router.navigatePillar,
+      router.navigateToGraph,
+      router.popGraphFocus,
+      router.pruneGraphFocusIds,
+      router.pushGraphFocus,
       router.route,
+      router.setGraphFocus,
+      router.setGraphMode,
       setEntityBallInCourt,
       setEntityParent,
       specsPreviewTarget,

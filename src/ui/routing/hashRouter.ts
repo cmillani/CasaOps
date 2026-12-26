@@ -5,6 +5,7 @@ export type PrimaryPillar = "focus" | "explore" | "graph";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
 export type ExplorePerspective =
   "spaces" | "gates" | "deliverables" | "tasks" | "bundles" | "contacts";
+export type GraphViewMode = "canvas" | "lineage";
 
 export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
   "spaces",
@@ -22,6 +23,15 @@ export interface AppRoute {
   readonly focusSegment: FocusSegment;
   readonly explorePerspective: ExplorePerspective;
   readonly inspectId: EntityId | null;
+  readonly graphFocusId: EntityId | null;
+  readonly graphMode: GraphViewMode | null;
+}
+
+export interface NavigateToGraphOptions {
+  readonly focusId?: EntityId | null;
+  readonly mode?: GraphViewMode | null;
+  readonly push?: boolean;
+  readonly closeInspect?: boolean;
 }
 
 export interface ParsedHashRoute {
@@ -32,21 +42,41 @@ export interface ParsedHashRoute {
 export interface UseHashRouterResult {
   readonly route: AppRoute;
   readonly drawerStack: readonly EntityId[];
+  readonly graphFocusStack: readonly EntityId[];
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
+  readonly navigateToGraph: (options?: NavigateToGraphOptions) => void;
+  readonly pushGraphFocus: (entityId: EntityId) => void;
+  readonly popGraphFocus: () => void;
+  readonly setGraphFocus: (
+    entityId: EntityId | null,
+    options?: { readonly replace?: boolean; readonly clearStack?: boolean },
+  ) => void;
+  readonly setGraphMode: (
+    mode: GraphViewMode | null,
+    options?: { readonly replace?: boolean },
+  ) => void;
   readonly openInspect: (entityId: EntityId) => void;
   readonly pushInspect: (entityId: EntityId) => void;
   readonly popInspect: () => void;
   readonly closeInspect: () => void;
   readonly pruneInspectIds: (exists: (id: EntityId) => boolean) => void;
+  readonly pruneGraphFocusIds: (exists: (id: EntityId) => boolean) => {
+    readonly removedFocusId: EntityId | null;
+    readonly nextFocusId: EntityId | null;
+  };
 }
 
 interface RouterHistoryState {
   readonly casaopsDrawerStack: readonly EntityId[];
+  readonly casaopsGraphFocusStack?: readonly EntityId[];
   readonly focusSegment: FocusSegment;
   readonly explorePerspective?: ExplorePerspective;
+  readonly graphFocusId?: EntityId | null;
+  readonly graphMode?: GraphViewMode | null;
   readonly casaopsPushedInspectDepth: number;
+  readonly casaopsPushedGraphFocusDepth?: number;
 }
 
 const DEFAULT_ROUTE: AppRoute = {
@@ -54,6 +84,8 @@ const DEFAULT_ROUTE: AppRoute = {
   focusSegment: "do-now",
   explorePerspective: "spaces",
   inspectId: null,
+  graphFocusId: null,
+  graphMode: null,
 };
 
 function isFocusSegment(value: string): value is FocusSegment {
@@ -68,6 +100,39 @@ function isExplorePerspective(value: string): value is ExplorePerspective {
     value === "tasks" ||
     value === "bundles" ||
     value === "contacts"
+  );
+}
+
+function parseGraphModeParam(raw: string | null): GraphViewMode | null {
+  if (raw === null) {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "canvas" || normalized === "map") {
+    return "canvas";
+  }
+  if (normalized === "lineage" || normalized === "chain") {
+    return "lineage";
+  }
+  return null;
+}
+
+function isGraphViewMode(value: unknown): value is GraphViewMode {
+  return value === "canvas" || value === "lineage";
+}
+
+function arraysEqual(a: readonly EntityId[], b: readonly EntityId[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function routesEqual(a: AppRoute, b: AppRoute): boolean {
+  return (
+    a.pillar === b.pillar &&
+    a.focusSegment === b.focusSegment &&
+    a.explorePerspective === b.explorePerspective &&
+    a.inspectId === b.inspectId &&
+    a.graphFocusId === b.graphFocusId &&
+    a.graphMode === b.graphMode
   );
 }
 
@@ -104,10 +169,21 @@ export function serializeHashRoute(route: AppRoute): string {
       : route.pillar === "explore"
         ? `#/explore/${route.explorePerspective}`
         : `#/${route.pillar}`;
-  if (route.inspectId !== null && route.inspectId.length > 0) {
-    return `${basePath}?inspect=${encodeURIComponent(route.inspectId)}`;
+
+  const queryParts: string[] = [];
+  if (route.pillar === "graph") {
+    if (route.graphFocusId !== null && route.graphFocusId.length > 0) {
+      queryParts.push(`focus=${encodeURIComponent(route.graphFocusId)}`);
+    }
+    if (route.graphMode !== null) {
+      queryParts.push(`mode=${encodeURIComponent(route.graphMode)}`);
+    }
   }
-  return basePath;
+  if (route.inspectId !== null && route.inspectId.length > 0) {
+    queryParts.push(`inspect=${encodeURIComponent(route.inspectId)}`);
+  }
+
+  return queryParts.length > 0 ? `${basePath}?${queryParts.join("&")}` : basePath;
 }
 
 export function parseHashRoute(
@@ -141,6 +217,8 @@ export function parseHashRoute(
         focusSegment: segmentCandidate,
         explorePerspective: fallbackExplore,
         inspectId,
+        graphFocusId: null,
+        graphMode: null,
       };
     }
   } else if (segments[0] === "explore") {
@@ -154,13 +232,20 @@ export function parseHashRoute(
       focusSegment: "do-now",
       explorePerspective,
       inspectId,
+      graphFocusId: null,
+      graphMode: null,
     };
   } else if (segments[0] === "graph" && segments.length === 1) {
+    const rawFocus = params.get("focus");
+    const graphFocusId = rawFocus !== null && rawFocus.trim() !== "" ? rawFocus.trim() : null;
+    const graphMode = parseGraphModeParam(params.get("mode"));
     route = {
       pillar: "graph",
       focusSegment: "do-now",
       explorePerspective: fallbackExplore,
       inspectId,
+      graphFocusId,
+      graphMode,
     };
   }
 
@@ -184,31 +269,78 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
   if (!Array.isArray(rawStack) || !rawStack.every((item) => typeof item === "string")) {
     return null;
   }
+  const rawGraphStack = record.casaopsGraphFocusStack;
+  const casaopsGraphFocusStack =
+    Array.isArray(rawGraphStack) && rawGraphStack.every((item) => typeof item === "string")
+      ? rawGraphStack
+      : undefined;
   const rawSegment = record.focusSegment;
   const focusSegment: FocusSegment =
     typeof rawSegment === "string" && isFocusSegment(rawSegment) ? rawSegment : "do-now";
   const rawExplore = record.explorePerspective;
   const explorePerspective =
     typeof rawExplore === "string" && isExplorePerspective(rawExplore) ? rawExplore : undefined;
+  const rawGraphFocus = record.graphFocusId;
+  const graphFocusId =
+    typeof rawGraphFocus === "string" && rawGraphFocus.length > 0
+      ? rawGraphFocus
+      : rawGraphFocus === null
+        ? null
+        : undefined;
+  const rawGraphMode = record.graphMode;
+  const graphMode = isGraphViewMode(rawGraphMode)
+    ? rawGraphMode
+    : rawGraphMode === null
+      ? null
+      : undefined;
   const rawDepth = record.casaopsPushedInspectDepth;
   const casaopsPushedInspectDepth =
     typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 0 ? rawDepth : 0;
+  const rawGraphDepth = record.casaopsPushedGraphFocusDepth;
+  const casaopsPushedGraphFocusDepth =
+    typeof rawGraphDepth === "number" && Number.isSafeInteger(rawGraphDepth) && rawGraphDepth >= 0
+      ? rawGraphDepth
+      : 0;
   return {
     casaopsDrawerStack: rawStack,
+    ...(casaopsGraphFocusStack !== undefined ? { casaopsGraphFocusStack } : {}),
     focusSegment,
     ...(explorePerspective !== undefined ? { explorePerspective } : {}),
+    ...(graphFocusId !== undefined ? { graphFocusId } : {}),
+    ...(graphMode !== undefined ? { graphMode } : {}),
     casaopsPushedInspectDepth,
+    casaopsPushedGraphFocusDepth,
   };
 }
 
 interface RouterInternalState {
   readonly route: AppRoute;
   readonly drawerStack: readonly EntityId[];
+  readonly graphFocusStack: readonly EntityId[];
+}
+
+function resolveGraphFocusStack(
+  focusId: EntityId | null,
+  historyStack: readonly EntityId[] | undefined,
+  fallbackStack: readonly EntityId[],
+): readonly EntityId[] {
+  if (
+    historyStack !== undefined &&
+    ((focusId === null && historyStack.length === 0) ||
+      (focusId !== null && historyStack[historyStack.length - 1] === focusId))
+  ) {
+    return historyStack;
+  }
+  if (focusId === null) {
+    return [];
+  }
+  const existingIndex = fallbackStack.lastIndexOf(focusId);
+  return existingIndex >= 0 ? fallbackStack.slice(0, existingIndex + 1) : [focusId];
 }
 
 function createInitialRouterState(): RouterInternalState {
   if (typeof window === "undefined") {
-    return { route: DEFAULT_ROUTE, drawerStack: [] };
+    return { route: DEFAULT_ROUTE, drawerStack: [], graphFocusStack: [] };
   }
   const lastExplore = readLastExplorePerspective();
   const parsed = parseHashRoute(window.location.hash, lastExplore);
@@ -231,10 +363,30 @@ function createInitialRouterState(): RouterInternalState {
     parsed.route.pillar === "explore"
       ? parsed.route.explorePerspective
       : (historyState?.explorePerspective ?? lastExplore);
+  const graphFocusId =
+    parsed.route.pillar === "graph"
+      ? parsed.route.graphFocusId
+      : (historyState?.graphFocusId ?? parsed.route.graphFocusId);
+  const graphMode =
+    parsed.route.pillar === "graph"
+      ? parsed.route.graphMode
+      : (historyState?.graphMode ?? parsed.route.graphMode);
+  const graphFocusStack = resolveGraphFocusStack(
+    graphFocusId,
+    historyState?.casaopsGraphFocusStack,
+    [],
+  );
 
   return {
-    route: { ...parsed.route, focusSegment, explorePerspective },
+    route: {
+      ...parsed.route,
+      focusSegment,
+      explorePerspective,
+      graphFocusId,
+      graphMode,
+    },
     drawerStack: stackFromHistory,
+    graphFocusStack,
   };
 }
 
@@ -243,17 +395,25 @@ export function useHashRouter(): UseHashRouterResult {
   const stateRef = useRef<RouterInternalState>(state);
   stateRef.current = state;
   const pushedInspectDepthRef = useRef<number>(0);
+  const pushedGraphFocusDepthRef = useRef<number>(0);
 
   const commitRoute = useCallback(
     (
       nextRoute: AppRoute,
-      nextStack: readonly EntityId[],
+      nextDrawerStack: readonly EntityId[],
+      nextGraphFocusStack: readonly EntityId[],
       mode: "push" | "replace",
-      nextPushedDepth: number,
+      nextPushedInspectDepth: number,
+      nextPushedGraphFocusDepth: number,
     ) => {
-      const nextState: RouterInternalState = { route: nextRoute, drawerStack: nextStack };
+      const nextState: RouterInternalState = {
+        route: nextRoute,
+        drawerStack: nextDrawerStack,
+        graphFocusStack: nextGraphFocusStack,
+      };
       stateRef.current = nextState;
-      pushedInspectDepthRef.current = nextPushedDepth;
+      pushedInspectDepthRef.current = nextPushedInspectDepth;
+      pushedGraphFocusDepthRef.current = nextPushedGraphFocusDepth;
       setState(nextState);
 
       if (nextRoute.pillar === "explore") {
@@ -264,10 +424,14 @@ export function useHashRouter(): UseHashRouterResult {
         return;
       }
       const historyPayload: RouterHistoryState = {
-        casaopsDrawerStack: nextStack,
+        casaopsDrawerStack: nextDrawerStack,
+        casaopsGraphFocusStack: nextGraphFocusStack,
         focusSegment: nextRoute.focusSegment,
         explorePerspective: nextRoute.explorePerspective,
-        casaopsPushedInspectDepth: nextPushedDepth,
+        graphFocusId: nextRoute.graphFocusId,
+        graphMode: nextRoute.graphMode,
+        casaopsPushedInspectDepth: nextPushedInspectDepth,
+        casaopsPushedGraphFocusDepth: nextPushedGraphFocusDepth,
       };
       const nextUrl = buildSubpathSafeUrl(serializeHashRoute(nextRoute));
       if (mode === "push") {
@@ -279,7 +443,7 @@ export function useHashRouter(): UseHashRouterResult {
     [],
   );
 
-  // Normalize empty/invalid/bare-explore hash silently via replaceState on mount
+  // Normalize empty/invalid/bare-explore/graph-alias hash silently via replaceState on mount
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -293,9 +457,13 @@ export function useHashRouter(): UseHashRouterResult {
     if (parsed.needsNormalization) {
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: current.drawerStack,
+        casaopsGraphFocusStack: current.graphFocusStack,
         focusSegment: current.route.focusSegment,
         explorePerspective: current.route.explorePerspective,
+        graphFocusId: current.route.graphFocusId,
+        graphMode: current.route.graphMode,
         casaopsPushedInspectDepth: pushedInspectDepthRef.current,
+        casaopsPushedGraphFocusDepth: pushedGraphFocusDepthRef.current,
       };
       window.history.replaceState(
         historyPayload,
@@ -327,11 +495,27 @@ export function useHashRouter(): UseHashRouterResult {
           ? parsed.route.explorePerspective
           : (historyState?.explorePerspective ?? current.route.explorePerspective);
 
+      const nextGraphFocusId =
+        parsed.route.pillar === "graph"
+          ? parsed.route.graphFocusId
+          : historyState !== null
+            ? (historyState.graphFocusId ?? null)
+            : current.route.graphFocusId;
+
+      const nextGraphMode =
+        parsed.route.pillar === "graph"
+          ? parsed.route.graphMode
+          : historyState !== null
+            ? (historyState.graphMode ?? null)
+            : current.route.graphMode;
+
       const nextRoute: AppRoute = {
         pillar: parsed.route.pillar,
         focusSegment: nextFocusSegment,
         explorePerspective: nextExplorePerspective,
         inspectId: parsed.route.inspectId,
+        graphFocusId: nextGraphFocusId,
+        graphMode: nextGraphMode,
       };
 
       if (nextRoute.pillar === "explore") {
@@ -357,18 +541,34 @@ export function useHashRouter(): UseHashRouterResult {
             : [nextRoute.inspectId];
       }
 
+      const nextGraphFocusStack = resolveGraphFocusStack(
+        nextRoute.graphFocusId,
+        historyState?.casaopsGraphFocusStack,
+        current.graphFocusStack,
+      );
+
       const nextPushedDepth =
         historyState !== null
           ? Math.min(historyState.casaopsPushedInspectDepth, nextStack.length)
           : 0;
       pushedInspectDepthRef.current = nextPushedDepth;
 
+      const nextPushedGraphDepth =
+        historyState !== null
+          ? Math.min(historyState.casaopsPushedGraphFocusDepth ?? 0, nextGraphFocusStack.length)
+          : 0;
+      pushedGraphFocusDepthRef.current = nextPushedGraphDepth;
+
       if (parsed.needsNormalization) {
         const historyPayload: RouterHistoryState = {
           casaopsDrawerStack: nextStack,
+          casaopsGraphFocusStack: nextGraphFocusStack,
           focusSegment: nextFocusSegment,
           explorePerspective: nextExplorePerspective,
+          graphFocusId: nextGraphFocusId,
+          graphMode: nextGraphMode,
           casaopsPushedInspectDepth: nextPushedDepth,
+          casaopsPushedGraphFocusDepth: nextPushedGraphDepth,
         };
         window.history.replaceState(
           historyPayload,
@@ -377,7 +577,11 @@ export function useHashRouter(): UseHashRouterResult {
         );
       }
 
-      const nextState: RouterInternalState = { route: nextRoute, drawerStack: nextStack };
+      const nextState: RouterInternalState = {
+        route: nextRoute,
+        drawerStack: nextStack,
+        graphFocusStack: nextGraphFocusStack,
+      };
       stateRef.current = nextState;
       setState(nextState);
     };
@@ -407,7 +611,7 @@ export function useHashRouter(): UseHashRouterResult {
         ...current.route,
         pillar,
       };
-      commitRoute(nextRoute, current.drawerStack, "push", 0);
+      commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
     },
     [commitRoute],
   );
@@ -423,7 +627,7 @@ export function useHashRouter(): UseHashRouterResult {
         pillar: "focus",
         focusSegment: segment,
       };
-      commitRoute(nextRoute, current.drawerStack, "push", 0);
+      commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
     },
     [commitRoute],
   );
@@ -440,7 +644,182 @@ export function useHashRouter(): UseHashRouterResult {
         pillar: "explore",
         explorePerspective: perspective,
       };
-      commitRoute(nextRoute, current.drawerStack, "push", 0);
+      commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
+    },
+    [commitRoute],
+  );
+
+  const navigateToGraph = useCallback(
+    (options?: NavigateToGraphOptions) => {
+      const current = stateRef.current;
+      const nextFocusId =
+        options !== undefined && options.focusId !== undefined
+          ? options.focusId
+          : current.route.graphFocusId;
+      const nextMode =
+        options !== undefined && options.mode !== undefined
+          ? options.mode
+          : current.route.graphMode;
+      const closeInspectFlag = options?.closeInspect === true;
+      const nextInspectId = closeInspectFlag ? null : current.route.inspectId;
+      const nextDrawerStack = closeInspectFlag ? [] : current.drawerStack;
+      const usePush = options?.push !== false;
+
+      const nextGraphFocusStack: readonly EntityId[] =
+        nextFocusId === null
+          ? []
+          : current.route.pillar === "graph" && nextFocusId === current.route.graphFocusId
+            ? current.graphFocusStack.length > 0
+              ? current.graphFocusStack
+              : [nextFocusId]
+            : [nextFocusId];
+
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "graph",
+        inspectId: nextInspectId,
+        graphFocusId: nextFocusId,
+        graphMode: nextMode,
+      };
+
+      if (
+        routesEqual(nextRoute, current.route) &&
+        arraysEqual(nextDrawerStack, current.drawerStack) &&
+        arraysEqual(nextGraphFocusStack, current.graphFocusStack)
+      ) {
+        return;
+      }
+
+      const nextPushedInspectDepth =
+        usePush || closeInspectFlag ? 0 : pushedInspectDepthRef.current;
+      const nextPushedGraphDepth =
+        !usePush || nextFocusId === null
+          ? 0
+          : current.route.pillar !== "graph" || current.route.graphFocusId === null
+            ? 1
+            : 0;
+
+      commitRoute(
+        nextRoute,
+        nextDrawerStack,
+        nextGraphFocusStack,
+        usePush ? "push" : "replace",
+        nextPushedInspectDepth,
+        nextPushedGraphDepth,
+      );
+    },
+    [commitRoute],
+  );
+
+  const pushGraphFocus = useCallback(
+    (entityId: EntityId) => {
+      const current = stateRef.current;
+      if (current.route.pillar === "graph" && current.route.graphFocusId === entityId) {
+        return;
+      }
+      const nextGraphFocusStack =
+        current.route.pillar === "graph" ? [...current.graphFocusStack, entityId] : [entityId];
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "graph",
+        graphFocusId: entityId,
+      };
+      const nextPushedGraphDepth =
+        current.route.pillar === "graph" ? pushedGraphFocusDepthRef.current + 1 : 1;
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        nextGraphFocusStack,
+        "push",
+        0,
+        nextPushedGraphDepth,
+      );
+    },
+    [commitRoute],
+  );
+
+  const popGraphFocus = useCallback(() => {
+    const current = stateRef.current;
+    if (current.graphFocusStack.length === 0 && current.route.graphFocusId === null) {
+      return;
+    }
+    if (typeof window !== "undefined" && pushedGraphFocusDepthRef.current > 0) {
+      pushedGraphFocusDepthRef.current = Math.max(0, pushedGraphFocusDepthRef.current - 1);
+      window.history.back();
+      return;
+    }
+    const nextStack = current.graphFocusStack.slice(0, -1);
+    const nextFocusId = nextStack.length > 0 ? (nextStack[nextStack.length - 1] ?? null) : null;
+    const nextRoute: AppRoute = { ...current.route, graphFocusId: nextFocusId };
+    commitRoute(nextRoute, current.drawerStack, nextStack, "replace", 0, 0);
+  }, [commitRoute]);
+
+  const setGraphFocus = useCallback(
+    (
+      entityId: EntityId | null,
+      options?: { readonly replace?: boolean; readonly clearStack?: boolean },
+    ) => {
+      const current = stateRef.current;
+      const useReplace = options?.replace === true;
+      const clearStack = options?.clearStack === true;
+
+      const nextGraphFocusStack: readonly EntityId[] =
+        entityId === null
+          ? []
+          : clearStack || current.graphFocusStack.length === 0 || !useReplace
+            ? [entityId]
+            : [...current.graphFocusStack.slice(0, -1), entityId];
+
+      const nextRoute: AppRoute = {
+        ...current.route,
+        graphFocusId: entityId,
+      };
+
+      if (
+        routesEqual(nextRoute, current.route) &&
+        arraysEqual(nextGraphFocusStack, current.graphFocusStack)
+      ) {
+        return;
+      }
+
+      const nextPushedGraphDepth =
+        useReplace || entityId === null || clearStack
+          ? 0
+          : current.route.graphFocusId === null
+            ? 1
+            : 0;
+
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        nextGraphFocusStack,
+        useReplace ? "replace" : "push",
+        0,
+        nextPushedGraphDepth,
+      );
+    },
+    [commitRoute],
+  );
+
+  const setGraphMode = useCallback(
+    (mode: GraphViewMode | null, options?: { readonly replace?: boolean }) => {
+      const current = stateRef.current;
+      if (current.route.graphMode === mode) {
+        return;
+      }
+      const useReplace = options?.replace === true;
+      const nextRoute: AppRoute = {
+        ...current.route,
+        graphMode: mode,
+      };
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        current.graphFocusStack,
+        useReplace ? "replace" : "push",
+        useReplace ? pushedInspectDepthRef.current : 0,
+        useReplace ? pushedGraphFocusDepthRef.current : 0,
+      );
     },
     [commitRoute],
   );
@@ -457,7 +836,7 @@ export function useHashRouter(): UseHashRouterResult {
       }
       const nextRoute: AppRoute = { ...current.route, inspectId: entityId };
       const nextDepth = current.route.inspectId === null ? 1 : 0;
-      commitRoute(nextRoute, [entityId], "push", nextDepth);
+      commitRoute(nextRoute, [entityId], current.graphFocusStack, "push", nextDepth, 0);
     },
     [commitRoute],
   );
@@ -471,7 +850,7 @@ export function useHashRouter(): UseHashRouterResult {
       const nextStack = [...current.drawerStack, entityId];
       const nextRoute: AppRoute = { ...current.route, inspectId: entityId };
       const nextDepth = pushedInspectDepthRef.current + 1;
-      commitRoute(nextRoute, nextStack, "push", nextDepth);
+      commitRoute(nextRoute, nextStack, current.graphFocusStack, "push", nextDepth, 0);
     },
     [commitRoute],
   );
@@ -489,7 +868,7 @@ export function useHashRouter(): UseHashRouterResult {
     const nextStack = current.drawerStack.slice(0, -1);
     const nextInspectId = nextStack.length > 0 ? (nextStack[nextStack.length - 1] ?? null) : null;
     const nextRoute: AppRoute = { ...current.route, inspectId: nextInspectId };
-    commitRoute(nextRoute, nextStack, "replace", 0);
+    commitRoute(nextRoute, nextStack, current.graphFocusStack, "replace", 0, 0);
   }, [commitRoute]);
 
   const closeInspect = useCallback(() => {
@@ -498,7 +877,7 @@ export function useHashRouter(): UseHashRouterResult {
       return;
     }
     const nextRoute: AppRoute = { ...current.route, inspectId: null };
-    commitRoute(nextRoute, [], "replace", 0);
+    commitRoute(nextRoute, [], current.graphFocusStack, "replace", 0, 0);
   }, [commitRoute]);
 
   const pruneInspectIds = useCallback(
@@ -514,16 +893,58 @@ export function useHashRouter(): UseHashRouterResult {
       const normalizedStack =
         filteredStack.length > 0 ? filteredStack : nextInspectId !== null ? [nextInspectId] : [];
 
-      const stackChanged =
-        normalizedStack.length !== current.drawerStack.length ||
-        normalizedStack.some((id, index) => id !== current.drawerStack[index]);
-
-      if (!stackChanged && nextInspectId === current.route.inspectId) {
+      if (
+        arraysEqual(normalizedStack, current.drawerStack) &&
+        nextInspectId === current.route.inspectId
+      ) {
         return;
       }
 
       const nextRoute: AppRoute = { ...current.route, inspectId: nextInspectId };
-      commitRoute(nextRoute, normalizedStack, "replace", 0);
+      commitRoute(
+        nextRoute,
+        normalizedStack,
+        current.graphFocusStack,
+        "replace",
+        0,
+        pushedGraphFocusDepthRef.current,
+      );
+    },
+    [commitRoute],
+  );
+
+  const pruneGraphFocusIds = useCallback(
+    (
+      exists: (id: EntityId) => boolean,
+    ): { readonly removedFocusId: EntityId | null; readonly nextFocusId: EntityId | null } => {
+      const current = stateRef.current;
+      const currentFocusId = current.route.graphFocusId;
+      const filteredStack = current.graphFocusStack.filter((id) => exists(id));
+      const nextFocusId =
+        filteredStack.length > 0
+          ? (filteredStack[filteredStack.length - 1] ?? null)
+          : currentFocusId !== null && exists(currentFocusId)
+            ? currentFocusId
+            : null;
+      const normalizedStack =
+        filteredStack.length > 0 ? filteredStack : nextFocusId !== null ? [nextFocusId] : [];
+      const removedFocusId =
+        currentFocusId !== null && !exists(currentFocusId) ? currentFocusId : null;
+
+      if (arraysEqual(normalizedStack, current.graphFocusStack) && nextFocusId === currentFocusId) {
+        return { removedFocusId: null, nextFocusId: currentFocusId };
+      }
+
+      const nextRoute: AppRoute = { ...current.route, graphFocusId: nextFocusId };
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        normalizedStack,
+        "replace",
+        pushedInspectDepthRef.current,
+        0,
+      );
+      return { removedFocusId, nextFocusId };
     },
     [commitRoute],
   );
@@ -531,13 +952,20 @@ export function useHashRouter(): UseHashRouterResult {
   return {
     route: state.route,
     drawerStack: state.drawerStack,
+    graphFocusStack: state.graphFocusStack,
     navigatePillar,
     navigateFocusSegment,
     navigateExplorePerspective,
+    navigateToGraph,
+    pushGraphFocus,
+    popGraphFocus,
+    setGraphFocus,
+    setGraphMode,
     openInspect,
     pushInspect,
     popInspect,
     closeInspect,
     pruneInspectIds,
+    pruneGraphFocusIds,
   };
 }

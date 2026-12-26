@@ -39,6 +39,8 @@ import type {
   AppRoute,
   ExplorePerspective,
   FocusSegment,
+  GraphViewMode,
+  NavigateToGraphOptions,
   PrimaryPillar,
 } from "../routing/hashRouter";
 
@@ -179,10 +181,30 @@ export interface CasaOpsAppContextValue {
   readonly preImportBackup: PreImportBackupSummary<CasaOpsPayloadSummary> | null;
   readonly route: AppRoute;
   readonly drawerStack: readonly EntityId[];
+  readonly graphFocusStack: readonly EntityId[];
   readonly drawerScrollTarget: DrawerScrollTarget;
+  readonly isDrawerDirty: boolean;
+  readonly setDrawerDirty: (dirty: boolean) => void;
+  readonly lastExternalSyncSeq: number;
+  readonly lastLocalDeletedIds: readonly EntityId[];
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
+  readonly navigateToGraph: (options?: NavigateToGraphOptions) => void;
+  readonly pushGraphFocus: (entityId: EntityId) => void;
+  readonly popGraphFocus: () => void;
+  readonly setGraphFocus: (
+    entityId: EntityId | null,
+    options?: { readonly replace?: boolean; readonly clearStack?: boolean },
+  ) => void;
+  readonly setGraphMode: (
+    mode: GraphViewMode | null,
+    options?: { readonly replace?: boolean },
+  ) => void;
+  readonly pruneGraphFocusIds: (exists: (id: EntityId) => boolean) => {
+    readonly removedFocusId: EntityId | null;
+    readonly nextFocusId: EntityId | null;
+  };
   readonly inspectEntity: (entityId: EntityId, scrollTarget?: DrawerScrollTarget) => void;
   readonly pushInspectEntity: (entityId: EntityId, scrollTarget?: DrawerScrollTarget) => void;
   readonly popInspectEntity: () => void;
