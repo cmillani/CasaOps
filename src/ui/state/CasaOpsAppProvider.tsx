@@ -868,20 +868,20 @@ export function CasaOpsAppProvider({
         undoSnapshotRef.current = null;
       }
 
-      if (feedback.suppressRefinementBar !== true) {
-        if (feedback.refinement !== null) {
-          const nextRefinement: RefinementState = {
-            ...feedback.refinement,
-            id: nextRefinementId(),
-            canUndo: undoSnapshotRef.current !== null,
-            undoLabel: undoSnapshotRef.current?.label ?? null,
-          };
-          refinementRef.current = nextRefinement;
-          setRefinement(nextRefinement);
-        } else {
-          refinementRef.current = null;
-          setRefinement(null);
-        }
+      if (feedback.suppressRefinementBar !== true && feedback.refinement !== null) {
+        const nextRefinement: RefinementState = {
+          ...feedback.refinement,
+          id: nextRefinementId(),
+          canUndo: undoSnapshotRef.current !== null,
+          undoLabel: undoSnapshotRef.current?.label ?? null,
+        };
+        refinementRef.current = nextRefinement;
+        setRefinement(nextRefinement);
+      } else {
+        refinementRef.current = null;
+        setRefinement(null);
+        setIsRefinementNoteFocused(false);
+        setRestoredRefinementNote(null);
       }
 
       return { ok: true, output: mutated.value };

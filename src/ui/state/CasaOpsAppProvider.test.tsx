@@ -2859,6 +2859,31 @@ describe("CasaOpsAppProvider", () => {
       expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
       expect(await act(async () => result.current.undoLastAction())).toBe(false);
 
+      // REVISION_CONFLICT clears both preTriggerGraph, preNoteGraph, and canUndoNote
+      await act(async () => result.current.handOffEntity("task_note"));
+      await act(async () =>
+        result.current.addNoteToEntity("task_note", "Note before conflict", {
+          source: "refinement_bar",
+        }),
+      );
+      expect(result.current.refinement?.canUndoNote).toBe(true);
+      vi.spyOn(inner, "save").mockResolvedValueOnce(
+        err({
+          code: "REVISION_CONFLICT",
+          message: "Stale revision",
+          expected_revision: result.current.revision,
+          actual_revision: result.current.revision + 1,
+        }),
+      );
+      const conflicted = await act(async () =>
+        result.current.updateEntityTitle("task_note", "Conflicted Title"),
+      );
+      expect(conflicted).toBe(false);
+      expect(result.current.refinement?.canUndo).toBe(false);
+      expect(result.current.refinement?.canUndoNote).toBe(false);
+      expect(await act(async () => result.current.undoRefinementNote())).toBe(false);
+      expect(await act(async () => result.current.undoLastAction())).toBe(false);
+
       // STORAGE_CLEARED clears both preTriggerGraph and preNoteGraph
       await act(async () => result.current.handOffEntity("task_note"));
       await act(async () =>
@@ -2920,7 +2945,11 @@ describe("CasaOpsAppProvider", () => {
       });
       await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
 
-      // 1. commitAtomicGraphChange with suppressRefinementBar: true does NOT mount Layer 3 RefinementBar, yet records Undo
+      // 1. commitAtomicGraphChange with suppressRefinementBar: true clears any pre-existing Layer 3 RefinementBar and records Undo
+      await act(async () => result.current.handOffEntity("task_disc"));
+      expect(result.current.refinement).not.toBeNull();
+      expect(result.current.refinement?.canUndo).toBe(true);
+
       const atomicRes = await act(async () =>
         result.current.commitAtomicGraphChange(
           (graph, ctx) => createTask(graph, { id: "task_atomic", title: "Atomic Step" }, ctx),
