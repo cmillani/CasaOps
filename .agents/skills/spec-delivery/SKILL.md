@@ -37,8 +37,8 @@ This policy explicitly overrides `invoke_subagent`'s default `Model: "inherit"` 
 
 1. **Avoid `"flash_lite"` for production TypeScript + TDD slices:** Strict TypeScript (`strict: true`), Biome rules, and coverage gates cause retry loops on `flash_lite` that consume more tokens than `"flash"`.
 2. **Prefer static subagents:** Invoke `.agents/agents/casaops-planner.md` and `.agents/agents/casaops-implementer.md` via `invoke_subagent` whenever available (they pre-load `AGENTS.md` and eliminate repeated prompt boilerplate). Fall back to `define_subagent` using [references/slice-prompt-template.md](./references/slice-prompt-template.md) only where static subagents are unavailable.
-3. **Zero repo-fishing (micro-scoped briefs):** Never tell a `"flash"` implementer to "read the whole spec" or "explore the codebase". Pass exact spec line ranges, exact owned files, ≤ 3 reference files, frozen exported TypeScript signatures, and exact AC IDs.
-4. **Targeted TDD loop, single full verification:** Implementers iterate with `npx vitest run <slice-test-files>` during Red → Green → Refactor, and run the full CI gate (`npm run check && npm run typecheck && npm run test:coverage && npm run build`) **once** in a single batched command before handoff.
+3. **Zero repo-fishing (micro-scoped briefs):** Never tell a `"flash"` implementer to "read the whole spec" or "explore the codebase". Pass exact spec line ranges, exact owned files, ≤ 3 reference files (for any UI slice touching `src/ui/`, **always** include `docs/design-system.md` and `src/ui/styles/tokens.css` as mandatory read-only references so workers never invent CSS variables or hardcoded colors), frozen exported TypeScript signatures, and exact AC IDs.
+4. **Targeted TDD loop, single full verification:** Implementers iterate with `npx vitest run <slice-test-files>` during Red → Green → Refactor, and run the full CI gate (`npm run check && npm run typecheck && npm run test:coverage && npm run build`) **once** in a single batched command before handoff (and `npm run test:e2e` on slices that wire new UI views, tabs, or fixed overlays).
 5. **Crisp handoff reports & warm reuse:** Keep planner output concise and implementer handoff reports **≤ 200 words**. Leave each slice's `casaops-implementer` idle (zero token cost) until its sub-PR gets `APPROVE_READY` so review-fix turns reuse warm context via `send_message`.
 
 ## Slicing, Wave & Sub-PR Architecture
@@ -48,14 +48,14 @@ This policy explicitly overrides `invoke_subagent`'s default `Model: "inherit"` 
 Break every spec into **2–6 cohesive sub-PRs** organized into sequential waves:
 
 1. **Wave 0 — Foundation & Frozen Contracts *(1 small PR, when downstream slices share types or deps)***
-   - Shared types, interfaces, error codes, shared test fixtures, or `package.json` dependency additions.
+   - Shared types, interfaces, error codes, shared test fixtures, new canonical tokens in `src/ui/styles/tokens.css` (both `:root` and dark mode), or `package.json` dependency additions.
    - Freezing contracts in Wave 0 eliminates signature drift and merge conflicts across parallel Wave 1+ workers.
 2. **Waves 1..N — Parallel Feature Slices *(up to 2–4 concurrent workers per wave)***
-   - **Hard Disjoint Ownership Rule:** No two slices in the same wave may create or edit the same file—including barrel files (`src/domain/index.ts`, `src/storage/index.ts`) or shared fixture files.
+   - **Hard Disjoint Ownership Rule:** No two slices in the same wave may create or edit the same file—including barrel files (`src/domain/index.ts`, `src/storage/index.ts`), `src/ui/styles/tokens.css`, or shared fixture files.
    - Target **~150–450 net LOC** (production + tests) per sub-PR.
-   - Every sub-PR must independently pass `npm run check`, `npm run typecheck`, `npm run test:coverage` (≥ 90% `src/domain/`, ≥ 80% global), and `npm run build`.
+   - Every sub-PR must independently pass `npm run check`, `npm run typecheck`, `npm run test:coverage` (≥ 90% `src/domain/`, ≥ 80% global, including `src/test/designSystemBoundary.test.ts`), and `npm run build`.
 3. **Final Wave — Integration & Wiring *(when needed)***
-   - Re-exports in barrel `index.ts` files, cross-slice wiring, end-to-end integration tests, and closing the originating GitHub Issue.
+   - Re-exports in barrel `index.ts` files, cross-slice wiring, end-to-end integration tests, `e2e/ui-audit-scenarios.ts` entries for any new UI views/segments/fixed overlays (verified with `npm run test:e2e`), and closing the originating GitHub Issue.
 
 ### Issue Traceability & PR Integration Modes
 

@@ -18,5 +18,9 @@
     "skipLibCheck": true
   },
   "include": ["src"],
-  "exclude": ["src/test/domainBoundary.test.ts"]
+  "exclude": [
+    "src/test/domainBoundary.test.ts",
+    "src/test/designSystemBoundary.test.ts",
+    "src/test/designSystemLegacyDebt.ts"
+  ]
 }

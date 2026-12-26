@@ -79,6 +79,23 @@
   --header-height-mobile: 52px;
   --header-height-desktop: 56px;
   --touch-target-min: 44px;
+  --mobile-bottom-clearance: calc(
+    var(--bottom-nav-height) +
+    env(safe-area-inset-bottom, 0px) +
+    var(--space-3)
+  );
+
+  /* Official z-index elevation scale (see docs/design-system.md) */
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-bottom-nav: 40;
+  --z-fab: 45;
+  --z-dropdown: 50;
+  --z-sheet: 60;
+  --z-drawer: 75;
+  --z-toast: 80;
+  --z-modal: 90;
+  --z-picker: 100;
 
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
   --shadow-md: 0 8px 24px rgb(15 23 42 / 0.1);

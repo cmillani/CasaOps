@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM"],
     "types": ["node"],
     "module": "ESNext",
     "moduleResolution": "bundler",
@@ -16,5 +16,13 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "src/test/domainBoundary.test.ts"]
+  "include": [
+    "vite.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "e2e/**/*.ts",
+    "src/test/domainBoundary.test.ts",
+    "src/test/designSystemBoundary.test.ts",
+    "src/test/designSystemLegacyDebt.ts"
+  ]
 }

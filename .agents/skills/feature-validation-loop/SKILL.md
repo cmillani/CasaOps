@@ -92,7 +92,9 @@ See [references/personas.md](./references/personas.md) for full reusable system-
 2. **Parallel 1-shot alignment (Hub-and-Spoke):**
    - Invoke `casaops-designer` (`Model: "flash"`, or `"inherit"` for foundational UX architecture) and `casaops-engineer` (`Model: "inherit"`) **in parallel** with the target artifact and PM brief.
    - Each returns a single concise proposal + veto list (≤ 350 words) directly to the coordinator—**do not** start open-ended peer-to-peer chat between PM, Designer, and Engineer.
-   - **For UI implementation deliveries:** Supply screenshots or browser inspection evidence to `casaops-designer` so visual polish, layout, states, and affordances are verified before sign-off.
+   - **For UI implementation deliveries (MANDATORY visual gate):** Before spawning `casaops-designer`, generate real Chromium screenshots across the full stress matrix (`360×800` mobile + `1280×800` desktop, `light` + `dark`, populated Sample Household data + concurrent fixed overlays) via:
+     `CAPTURE_EVIDENCE_DIR="<artifact_dir>/scratch/ui-evidence" npm run test:e2e`
+     and pass the exact PNG paths to `casaops-designer`. `casaops-designer` **must** inspect those screenshots with `view_file` (verifying dark/light contrast, uniform tab/control alignment, fixed-chrome/overlay clearance, and visual hierarchy) before giving sign-off.
    - **Conflict escalation cap:** The coordinator synthesizes the aligned revision directly. Only if Designer and Engineer directly contradict each other on a blocking trade-off, send **at most 1 targeted reconciliation turn** via `send_message` to resolve that specific conflict.
 3. Save the aligned candidate revision to `<artifact_dir>/scratch/candidate-v2.*` (or update the working branch for live UI re-testing).
 

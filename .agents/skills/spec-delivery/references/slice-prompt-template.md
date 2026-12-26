@@ -89,16 +89,16 @@ MAPPED ACCEPTANCE CRITERIA & EDGE CASES:
 - <Edge case / invariant>
 
 TDD & VERIFICATION WORKFLOW:
-1. Follow Red -> Green -> Refactor: write failing behavioral tests covering all listed ACs and edge cases first, then implement minimal strictly typed code (`strict: true`, no implicit `any`, pure `src/domain/` if in domain).
+1. Follow Red -> Green -> Refactor: write failing behavioral tests covering all listed ACs and edge cases first, then implement minimal strictly typed code (`strict: true`, no implicit `any`, pure `src/domain/` if in domain; for UI slices follow `docs/design-system.md` strictly with canonical `tokens.css` vars, zero hardcoded colors, official `--z-*` elevation, and mobile chrome clearance).
 2. Iterate fast with `npx vitest run <relative-test-file>`.
 3. When tests pass, run auto-format strictly on owned files if needed (`npx biome check --write <owned-files>`) and run the full verification gate ONCE in a single batched command:
-   `npm run check && npm run typecheck && npm run test:coverage && npm run build`
+   `npm run check && npm run typecheck && npm run test:coverage && npm run build` (plus `npm run test:e2e` on slices that wire new UI views, tabs, or fixed overlays).
 4. Keep 100% English and 100% synthetic/anonymized fixtures.
 
 HANDOFF REPORT (<= 200 words, bullets only):
 - Files created/modified
 - ACs covered (ID -> test count)
-- Batched verification results (`check`, `typecheck`, `test:coverage` with domain/global %, `build`)
+- Batched verification results (`check`, `typecheck`, `test:coverage` with domain/global %, `build`, plus `test:e2e` if UI wiring)
 - Any contract notes or edge cases surfaced for downstream slices (or `None`)
 ```
 

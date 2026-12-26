@@ -1,9 +1,11 @@
 # Dependencies
 node_modules/
 
-# Build & coverage outputs
+# Build, coverage & E2E outputs
 dist/
 coverage/
+playwright-report/
+test-results/
 *.tsbuildinfo
 
 # Local environment & secrets (never commit)
