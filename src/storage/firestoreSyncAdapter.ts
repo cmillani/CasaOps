@@ -238,6 +238,10 @@ function createMissingRemoteDocument(householdId: string): RemoteHouseholdDocume
   };
 }
 
+function readPositiveSafeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
 async function defaultSdkLoader(): Promise<FirebaseSdkModules> {
   const [appMod, authMod, fsMod] = await Promise.all([
     import("firebase/app"),
@@ -399,6 +403,7 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
   private readonly runtimeOptions: FirebaseRuntimeOptions;
   private readonly sdkLoader: () => Promise<FirebaseSdkModules>;
   private initPromise: Promise<InitializedFirebaseContext> | null = null;
+  private cachedContext: InitializedFirebaseContext | null = null;
   private emulatorsConnected = false;
   private readonly activeSubscriptions = new Set<() => void>();
 
@@ -452,7 +457,8 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
       return err(NOT_CONFIGURED_ERROR);
     }
     try {
-      const { sdk, auth } = await this.ensureInitialized();
+      const { sdk, auth } =
+        this.cachedContext !== null ? this.cachedContext : await this.ensureInitialized();
       const user = await sdk.signInWithGooglePopup(auth);
       const syncUser = toSyncUser(user);
       if (syncUser === null) {
@@ -521,6 +527,15 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
       }
 
       const data = snap.data() ?? {};
+      const remoteRevision = readPositiveSafeInt(data.revision);
+      const schemaVersion = readPositiveSafeInt(data.schema_version);
+      if (remoteRevision === null || schemaVersion === null) {
+        return err({
+          code: "INVALID_REMOTE_SNAPSHOT",
+          message: "Remote household snapshot has a missing or invalid revision or schema_version.",
+        });
+      }
+
       if (typeof data.payload_json !== "string") {
         return err({
           code: "INVALID_REMOTE_SNAPSHOT",
@@ -537,15 +552,6 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
           message: "Remote household snapshot contains malformed JSON.",
         });
       }
-
-      const remoteRevision =
-        typeof data.revision === "number" && Number.isSafeInteger(data.revision)
-          ? data.revision
-          : 0;
-      const schemaVersion =
-        typeof data.schema_version === "number" && Number.isSafeInteger(data.schema_version)
-          ? data.schema_version
-          : null;
 
       return ok({
         household_id: householdId,
@@ -591,16 +597,22 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
         const snap = await tx.get(ref);
         const exists = snap.exists();
         const data = exists ? (snap.data() ?? {}) : undefined;
-        const existingRevision =
-          exists && typeof data?.revision === "number" && Number.isSafeInteger(data.revision)
-            ? data.revision
-            : 0;
-        const existingSchemaVersion =
-          exists &&
-          typeof data?.schema_version === "number" &&
-          Number.isSafeInteger(data.schema_version)
-            ? data.schema_version
-            : null;
+
+        let existingRevision = 0;
+        let existingSchemaVersion: number | null = null;
+        if (exists) {
+          const parsedRevision = readPositiveSafeInt(data?.revision);
+          const parsedSchemaVersion = readPositiveSafeInt(data?.schema_version);
+          if (parsedRevision === null || parsedSchemaVersion === null) {
+            throw new InternalSyncError({
+              code: "INVALID_REMOTE_SNAPSHOT",
+              message:
+                "Remote household snapshot has a missing or invalid revision or schema_version.",
+            });
+          }
+          existingRevision = parsedRevision;
+          existingSchemaVersion = parsedSchemaVersion;
+        }
 
         if (input.expected_remote_revision === 0) {
           if (exists) {
@@ -712,10 +724,19 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
             }
             lastPresence = "exists";
             const data = snap.data() ?? {};
-            const remoteRevision =
-              typeof data.revision === "number" && Number.isSafeInteger(data.revision)
-                ? data.revision
-                : 0;
+            const remoteRevision = readPositiveSafeInt(data.revision);
+            const schemaVersion = readPositiveSafeInt(data.schema_version);
+            if (remoteRevision === null || schemaVersion === null) {
+              listener({
+                type: "SUBSCRIPTION_ERROR",
+                error: {
+                  code: "INVALID_REMOTE_SNAPSHOT",
+                  message:
+                    "Remote household snapshot has a missing or invalid revision or schema_version.",
+                },
+              });
+              return;
+            }
             const payloadChecksum =
               typeof data.payload_checksum === "string" ? data.payload_checksum : null;
             listener({
@@ -775,10 +796,13 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
             this.emulatorsConnected = true;
           }
 
-          return { sdk, auth, db };
+          const context: InitializedFirebaseContext = { sdk, auth, db };
+          this.cachedContext = context;
+          return context;
         })
         .catch((error: unknown) => {
           this.initPromise = null;
+          this.cachedContext = null;
           throw error;
         });
     }

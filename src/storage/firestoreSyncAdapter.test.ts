@@ -411,9 +411,26 @@ describe("FirestoreSyncAdapter", () => {
     if (!missingPayloadPull.ok) {
       expect(missingPayloadPull.error.code).toBe("INVALID_REMOTE_SNAPSHOT");
     }
+
+    // Missing or non-positive revision / schema_version returns INVALID_REMOTE_SNAPSHOT
+    const malformedMetadataDocs: readonly Record<string, unknown>[] = [
+      { schema_version: 1, payload_json: JSON.stringify(graph) },
+      { schema_version: 1, revision: 0, payload_json: JSON.stringify(graph) },
+      { schema_version: 1, revision: -2, payload_json: JSON.stringify(graph) },
+      { revision: 2, payload_json: JSON.stringify(graph) },
+      { schema_version: 0, revision: 2, payload_json: JSON.stringify(graph) },
+    ];
+    for (const badDoc of malformedMetadataDocs) {
+      harness.storedDocs.set("home", badDoc);
+      const res = await adapter.pullRemoteState("home");
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("INVALID_REMOTE_SNAPSHOT");
+      }
+    }
   });
 
-  it("AC-4 & AC-6: enforces transactional revision checks, schema downgrade defense, size limit, and exact 8 fields", async () => {
+  it("AC-4 & AC-6: enforces transactional revision checks, schema downgrade defense, size limit, malformed remote rejection, and exact 8 fields", async () => {
     const harness = createMockSdkHarness();
     const adapter = createFirestoreSyncAdapter({
       runtimeOptions: CONFIGURED_OPTIONS,
@@ -493,6 +510,32 @@ describe("FirestoreSyncAdapter", () => {
       expect(downgrade.error.supported_version).toBe(1);
     }
 
+    // Malformed existing remote doc (missing/invalid revision or schema_version) -> INVALID_REMOTE_SNAPSHOT
+    harness.storedDocs.set("home", {
+      ...(written ?? {}),
+      revision: 0,
+    });
+    const malformedExistingPush = await adapter.pushRemoteState(
+      createPushInput({ expected_remote_revision: 0 }),
+    );
+    expect(malformedExistingPush.ok).toBe(false);
+    if (!malformedExistingPush.ok) {
+      expect(malformedExistingPush.error.code).toBe("INVALID_REMOTE_SNAPSHOT");
+    }
+
+    harness.storedDocs.set("home", {
+      ...(written ?? {}),
+      schema_version: 0,
+      revision: 1,
+    });
+    const malformedSchemaPush = await adapter.pushRemoteState(
+      createPushInput({ expected_remote_revision: 1 }),
+    );
+    expect(malformedSchemaPush.ok).toBe(false);
+    if (!malformedSchemaPush.ok) {
+      expect(malformedSchemaPush.error.code).toBe("INVALID_REMOTE_SNAPSHOT");
+    }
+
     // Oversized UTF-8 payload rejected before transaction
     const oversizedPayload = JSON.stringify({ text: "é".repeat(450_001) });
     expect(oversizedPayload.length).toBeLessThan(MAX_CLOUD_SYNC_BYTES);
@@ -513,7 +556,7 @@ describe("FirestoreSyncAdapter", () => {
     }
   });
 
-  it("AC-9: subscribes to auth changes and maps onSnapshot updates, deletes, and errors", async () => {
+  it("AC-9: subscribes to auth changes, calls signInWithPopup synchronously when warmed, and maps onSnapshot updates, deletes, malformed docs, and errors", async () => {
     const harness = createMockSdkHarness();
     const adapter = createFirestoreSyncAdapter({
       runtimeOptions: CONFIGURED_OPTIONS,
@@ -534,15 +577,23 @@ describe("FirestoreSyncAdapter", () => {
       expect(authEvents.length).toBe(1);
     });
 
-    harness.emitAuth({
-      uid: "uid_member_1",
-      displayName: "Alex",
-      email: "alex@example.test",
-    });
+    // Once warmed by subscribeAuth, signIn invokes signInWithGooglePopup synchronously on the click tick
+    const signInPromise = adapter.signIn();
+    expect(harness.signInWithGooglePopup).toHaveBeenCalledTimes(1);
+    const signInResult = await signInPromise;
+    expect(signInResult.ok).toBe(true);
 
     harness.emitDocSnapshot("home", {
       exists: () => true,
-      data: () => ({ revision: 3, payload_checksum: VALID_CHECKSUM }),
+      data: () => ({ schema_version: 1, revision: 3, payload_checksum: VALID_CHECKSUM }),
+    });
+    harness.emitDocSnapshot("home", {
+      exists: () => true,
+      data: () => ({ schema_version: 1, revision: 0, payload_checksum: VALID_CHECKSUM }),
+    });
+    harness.emitDocSnapshot("home", {
+      exists: () => true,
+      data: () => ({ revision: 4, payload_checksum: VALID_CHECKSUM }),
     });
     harness.emitDocSnapshot("home", {
       exists: () => false,
@@ -561,6 +612,14 @@ describe("FirestoreSyncAdapter", () => {
     ]);
     expect(remoteEvents).toEqual([
       { type: "REMOTE_UPDATED", remote_revision: 3, payload_checksum: VALID_CHECKSUM },
+      {
+        type: "SUBSCRIPTION_ERROR",
+        error: expect.objectContaining({ code: "INVALID_REMOTE_SNAPSHOT" }),
+      },
+      {
+        type: "SUBSCRIPTION_ERROR",
+        error: expect.objectContaining({ code: "INVALID_REMOTE_SNAPSHOT" }),
+      },
       { type: "REMOTE_DELETED" },
       {
         type: "SUBSCRIPTION_ERROR",
