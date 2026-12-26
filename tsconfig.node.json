@@ -19,8 +19,10 @@
   "include": [
     "vite.config.ts",
     "vitest.config.ts",
+    "vitest.rules.config.ts",
     "playwright.config.ts",
     "e2e/**/*.ts",
+    "tests/**/*.ts",
     "src/test/domainBoundary.test.ts",
     "src/test/designSystemBoundary.test.ts"
   ]
