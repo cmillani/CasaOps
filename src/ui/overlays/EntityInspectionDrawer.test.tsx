@@ -1422,4 +1422,131 @@ describe("EntityInspectionDrawer", () => {
       "2026-04-12",
     );
   });
+
+  it("enables View in Graph for all 6 entity types via navigateToGraph and switches label to Focus only this item when inspecting another item on Graph (AC-1)", async () => {
+    const user = userEvent.setup();
+
+    // 1. Desktop fallback calls navigateToGraph with closeInspect: false across all 6 entity types
+    restoreViewport = mockViewport("desktop");
+    const entityIds = ["space_1", "gate_child", "deliv_1", "task_1", "bundle_1", "contact_1"];
+    for (const id of entityIds) {
+      const { ctx, unmount } = renderDrawer({
+        drawerStack: [id],
+        onViewInGraph: undefined,
+      });
+      await user.click(screen.getByRole("button", { name: /^view in graph$/i }));
+      expect(ctx.navigateToGraph).toHaveBeenCalledWith({
+        focusId: id,
+        push: true,
+        closeInspect: false,
+      });
+      unmount();
+    }
+    restoreViewport();
+
+    // 2. Mobile fallback closes drawer (closeInspect: true) so Graph is immediately visible
+    restoreViewport = mockViewport("mobile");
+    const { ctx: mobileCtx, unmount: unmountMobile } = renderDrawer({
+      drawerStack: ["space_1"],
+      onViewInGraph: undefined,
+    });
+    await user.click(screen.getByRole("button", { name: /^view in graph$/i }));
+    expect(mobileCtx.navigateToGraph).toHaveBeenCalledWith({
+      focusId: "space_1",
+      push: true,
+      closeInspect: true,
+    });
+    unmountMobile();
+    restoreViewport();
+
+    // 3. When on Graph pillar with a different graphFocusId (e.g. Group Focus on space_1), label is "Focus only this item"
+    restoreViewport = mockViewport("desktop");
+    const { ctx: groupCtx, unmount: unmountGroup } = renderDrawer({
+      drawerStack: ["deliv_1"],
+      onViewInGraph: undefined,
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "deliv_1",
+        graphFocusId: "space_1",
+        graphMode: "canvas",
+      },
+    });
+    await user.click(screen.getByRole("button", { name: /^focus only this item$/i }));
+    expect(groupCtx.navigateToGraph).toHaveBeenCalledWith({
+      focusId: "deliv_1",
+      push: true,
+      closeInspect: false,
+    });
+    unmountGroup();
+
+    // 4. When graphFocusId already equals inspected entityId, label remains "View in Graph"
+    renderDrawer({
+      drawerStack: ["deliv_1"],
+      onViewInGraph: undefined,
+      route: {
+        pillar: "graph",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId: "deliv_1",
+        graphFocusId: "deliv_1",
+        graphMode: "canvas",
+      },
+    });
+    expect(screen.getByRole("button", { name: /^view in graph$/i })).toBeInTheDocument();
+  });
+
+  it("syncs free-text dirty draft state via setDrawerDirty and resets to false on close and unmount (AC-7)", async () => {
+    const user = userEvent.setup();
+    const setDrawerDirty = vi.fn();
+    const ctx = createMockAppContext({
+      graph: buildRichGraph(),
+      today: TODAY,
+      drawerStack: ["task_1"],
+      setDrawerDirty,
+    });
+
+    const { rerender, unmount } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(false);
+
+    // Dirty title edit marks drawer dirty
+    await user.click(screen.getByRole("button", { name: /edit title/i }));
+    await user.type(screen.getByLabelText(/title/i), " updated");
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(true);
+
+    // Canceling edit clears dirty state
+    await user.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(false);
+
+    // Dirty description edit marks drawer dirty again; closing drawer resets to false
+    await user.click(screen.getByRole("button", { name: /edit description/i }));
+    await user.type(screen.getByLabelText(/^description$/i), " extra detail");
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(true);
+
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, drawerStack: [] }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(false);
+
+    // Re-open, dirty again, then unmount -> cleanup resets to false
+    rerender(
+      <CasaOpsAppContext.Provider value={{ ...ctx, drawerStack: ["task_1"] }}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: /edit title/i }));
+    await user.type(screen.getByLabelText(/title/i), " draft");
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(true);
+
+    unmount();
+    expect(setDrawerDirty).toHaveBeenLastCalledWith(false);
+  });
 });

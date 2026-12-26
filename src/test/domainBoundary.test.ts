@@ -18,9 +18,12 @@ const FORBIDDEN_IMPORT_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp 
     pattern:
       /(?:from|import)\s+["'](?:\.\.\/)+ui(?:\/|["'])|(?:from|import)\s+["'][^"']*\/ui(?:\/|["'])/,
   },
+  { label: "@xyflow/react", pattern: /(?:from|import)\s+["']@xyflow\/react(?:\/[^"']*)?["']/ },
+  { label: "@dagrejs/dagre", pattern: /(?:from|import)\s+["']@dagrejs\/dagre(?:\/[^"']*)?["']/ },
   {
     label: "Dynamic forbidden import",
-    pattern: /import\(\s*["'](?:react|virtual:|node:|(?:\.\.\/)+(?:storage|ui))/,
+    pattern:
+      /import\(\s*["'](?:react|virtual:|node:|@xyflow\/react|@dagrejs\/dagre|(?:\.\.\/)+(?:storage|ui))/,
   },
 ];
 
@@ -63,6 +66,23 @@ describe("src/domain architectural boundary", () => {
           `Forbidden ${label} import detected in pure domain file: ${filePath}`,
         ).toBe(false);
       }
+    }
+  });
+
+  it("explicitly forbids static and dynamic @xyflow/react and @dagrejs/dagre imports", () => {
+    const forbiddenSamples = [
+      'import { ReactFlow } from "@xyflow/react";',
+      'import "@xyflow/react/dist/style.css";',
+      'import dagre from "@dagrejs/dagre";',
+      'const mod = await import("@xyflow/react");',
+      'const layout = await import("@dagrejs/dagre");',
+    ];
+
+    for (const sample of forbiddenSamples) {
+      const matched = FORBIDDEN_IMPORT_PATTERNS.some(({ pattern }) => pattern.test(sample));
+      expect(matched, `Expected forbidden graph library sample to be rejected: ${sample}`).toBe(
+        true,
+      );
     }
   });
 });

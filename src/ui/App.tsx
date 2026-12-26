@@ -12,6 +12,7 @@ import styles from "./App.module.css";
 import { PwaUpdateBanner } from "./components/PwaUpdateBanner";
 import { ExploreHub } from "./explore/ExploreHub";
 import { FocusView } from "./focus/FocusView";
+import { GraphView } from "./graph";
 import { BulkWireGateModal } from "./overlays/BulkWireGateModal";
 import { DeleteEntityDialog } from "./overlays/DeleteEntityDialog";
 import { EntityCreateModals } from "./overlays/EntityCreateModals";
@@ -114,7 +115,7 @@ function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): R
 
   return (
     <div className={styles.root}>
-      <AppShell exploreSlot={exploreSlot ?? <ExploreHub />} graphSlot={graphSlot}>
+      <AppShell exploreSlot={exploreSlot ?? <ExploreHub />} graphSlot={graphSlot ?? <GraphView />}>
         <FocusView />
       </AppShell>
       <QuickSearchModal />
