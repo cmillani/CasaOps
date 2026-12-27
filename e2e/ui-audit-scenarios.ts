@@ -174,4 +174,40 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       await expect(conflictDialog.getByText(/Measure Attic Hatch Opening/i)).toBeVisible();
     },
   },
+  {
+    id: "storage-recovery-timeout",
+    label: "Storage Recovery — Local Storage Not Responding (Silent IndexedDB Open Hang)",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        const originalOpen = indexedDB.open.bind(indexedDB);
+        let intercepted = false;
+        indexedDB.open = ((name: string, version?: number) => {
+          if (name === "casaops" && !intercepted) {
+            intercepted = true;
+            const target = new EventTarget() as unknown as IDBOpenDBRequest;
+            Object.defineProperties(target, {
+              onblocked: { value: null, writable: true, configurable: true },
+              onsuccess: { value: null, writable: true, configurable: true },
+              onerror: { value: null, writable: true, configurable: true },
+              onupgradeneeded: { value: null, writable: true, configurable: true },
+              readyState: { value: "pending", configurable: true },
+              error: { value: null, configurable: true },
+              result: { value: undefined, configurable: true },
+              transaction: { value: null, configurable: true },
+            });
+            return target;
+          }
+          return version === undefined ? originalOpen(name) : originalOpen(name, version);
+        }) as typeof indexedDB.open;
+      });
+    },
+    navigate: async (page) => {
+      const heading = page.getByRole("heading", { name: /Local Storage Not Responding/i });
+      await expect(heading).toBeVisible({ timeout: 10_000 });
+      const diagToggle = page.getByRole("button", { name: /Diagnostic details/i });
+      await diagToggle.click();
+      await expect(page.getByText(/STORAGE_TIMEOUT/i)).toBeVisible();
+    },
+  },
 ];

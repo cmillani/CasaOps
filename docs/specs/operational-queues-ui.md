@@ -188,15 +188,16 @@ On mount, the provider executes `storage.load()` and transitions into one of the
 | `recovery_unsupported` | `load()` returns `UNSUPPORTED_SCHEMA_VERSION` | Dedicated **Newer Data Version Detected** screen: explains data was written by a newer CasaOps version (`found_version > supported_version`), blocks destructive writes, and offers **Reload App** + **Download Raw Recovery File** |
 | `recovery_migration_failed` | `load()` returns `MIGRATION_FAILED` | Dedicated **Upgrade Error** screen showing plain-English summary + expandable diagnostic message + **Download Raw Recovery File** + **Import Valid JSON Backup** |
 | `recovery_upgrade_blocked` | `load()` returns `UPGRADE_BLOCKED` or `DATABASE_VERSION_MISMATCH` | Dedicated **Another Tab Needs Reload** screen explaining an open tab is holding an older/newer database version, with **Retry** / **Reload Page** |
+| `recovery_timeout` | `load()` returns `STORAGE_TIMEOUT` (e.g., silent `indexedDB.open()` or transaction hang across background mobile tabs) | Dedicated non-destructive **Local Storage Not Responding** screen (never silently falls back to an empty volatile workspace, so existing local data is never made to look wiped): explains another open CasaOps tab or paused browser session may be holding local storage, includes expandable diagnostic details (`code: message`), and offers **Retry** (with disabled in-flight state) + **Reload Page** |
 
 ### 3.3 Multi-Tab Concurrency, Draft Preservation & `QUOTA_EXCEEDED` Dirty Guard
 
 - **Dirty-State Guard (`unsavedState`):**
   - Store tracks `unsavedState: { readonly graph: CasaOpsGraph; readonly pendingRemoteRevision: number | null } | null`.
-  - When `storage.save(...)` fails with `QUOTA_EXCEEDED`:
+  - When `storage.save(...)` fails with `QUOTA_EXCEEDED`, `STORAGE_UNAVAILABLE`, or `STORAGE_TIMEOUT`:
     1. Sets `unsavedState = { graph: nextGraph, pendingRemoteRevision: null }` so the user's latest in-memory edits remain visible and protected.
     2. Header Data & Backup pill switches immediately to **`Unsaved`**.
-    3. Renders a persistent top warning banner: *"Browser storage is full — your latest change is not saved locally."* with 3 explicit actions:
+    3. Renders a persistent top warning banner explaining the local failure (storage full, storage unavailable, or local storage not responding—close other CasaOps tabs and retry) with 3 explicit actions:
        - **`Retry Save`**: retries `storage.save` with the latest known revision (clearing `unsavedState` on success).
        - **`Download Unsaved Backup`**: downloads `formatSnapshotForExport(unsavedSnapshot, today)` (`casaops-backup-YYYY-MM-DD.json`) immediately.
        - **`Discard & Reload`**: opens a brief confirmation (*"Discard unsaved edits and reload saved data?"*) then calls `storage.load()` and clears `unsavedState`.

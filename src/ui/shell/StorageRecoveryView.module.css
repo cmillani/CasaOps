@@ -105,7 +105,12 @@
   cursor: pointer;
 }
 
-.button:hover {
+.button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.button:hover:not(:disabled) {
   background: var(--color-surface-subtle);
 }
 
@@ -115,7 +120,7 @@
   color: var(--color-accent-ink);
 }
 
-.primaryButton:hover {
+.primaryButton:hover:not(:disabled) {
   background: var(--color-accent-strong);
 }
 

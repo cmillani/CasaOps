@@ -72,6 +72,8 @@ import {
 const DEFAULT_DB_NAME = "casaops";
 const DEFAULT_DB_VERSION = 1;
 const DEFAULT_OPEN_BLOCKED_TIMEOUT_MS = 3000;
+const DEFAULT_OPEN_TIMEOUT_MS = 5000;
+const DEFAULT_TRANSACTION_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_JSON_BYTES = 10 * 1024 * 1024;
 const MAX_MIGRATION_RETRIES = 2;
 
@@ -91,6 +93,7 @@ const BEST_EFFORT_EXPORT_ERROR_CODES = new Set<StorageErrorCode>([
   "TRANSACTION_ABORTED",
   "DATABASE_VERSION_MISMATCH",
   "UPGRADE_BLOCKED",
+  "STORAGE_TIMEOUT",
 ]);
 
 let fallbackTabIdCounter = 0;
@@ -100,6 +103,8 @@ export interface IndexedDbStorageAdapterOptions<TPayload, TSummary = unknown>
   readonly dbName?: string;
   readonly dbVersion?: number;
   readonly openBlockedTimeoutMs?: number;
+  readonly openTimeoutMs?: number;
+  readonly transactionTimeoutMs?: number;
   readonly indexedDB?: IDBFactory;
   readonly broadcastChannelFactory?: (name: string) => BroadcastChannel;
   readonly tabId?: string;
@@ -594,6 +599,22 @@ function validateOptions<TPayload, TSummary>(
         "IndexedDbStorageAdapterOptions.openBlockedTimeoutMs must be a positive safe integer.",
     };
   }
+  if (options.openTimeoutMs !== undefined && !isPositiveSafeInteger(options.openTimeoutMs)) {
+    return {
+      code: "INVALID_INPUT",
+      message: "IndexedDbStorageAdapterOptions.openTimeoutMs must be a positive safe integer.",
+    };
+  }
+  if (
+    options.transactionTimeoutMs !== undefined &&
+    !isPositiveSafeInteger(options.transactionTimeoutMs)
+  ) {
+    return {
+      code: "INVALID_INPUT",
+      message:
+        "IndexedDbStorageAdapterOptions.transactionTimeoutMs must be a positive safe integer.",
+    };
+  }
   if (
     options.broadcastChannelFactory !== undefined &&
     typeof options.broadcastChannelFactory !== "function"
@@ -639,6 +660,8 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
   private readonly dbName: string;
   private readonly dbVersion: number;
   private readonly openBlockedTimeoutMs: number;
+  private readonly openTimeoutMs: number;
+  private readonly transactionTimeoutMs: number;
   private readonly hasExplicitIndexedDb: boolean;
   private readonly explicitIndexedDb: IDBFactory | null | undefined;
   private readonly tabId: string;
@@ -648,6 +671,9 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
   private channel: BroadcastChannel | null = null;
   private db: IDBDatabase | null = null;
   private dbPromise: Promise<Result<IDBDatabase, StorageError>> | null = null;
+  private activeOpCount = 0;
+  private releaseWhenIdle = false;
+  private removeLifecycleListeners: (() => void) | null = null;
   private closed = false;
 
   constructor(options: IndexedDbStorageAdapterOptions<TPayload, TSummary>) {
@@ -691,6 +717,12 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
     this.openBlockedTimeoutMs = isPositiveSafeInteger(safeOptions.openBlockedTimeoutMs)
       ? safeOptions.openBlockedTimeoutMs
       : DEFAULT_OPEN_BLOCKED_TIMEOUT_MS;
+    this.openTimeoutMs = isPositiveSafeInteger(safeOptions.openTimeoutMs)
+      ? safeOptions.openTimeoutMs
+      : DEFAULT_OPEN_TIMEOUT_MS;
+    this.transactionTimeoutMs = isPositiveSafeInteger(safeOptions.transactionTimeoutMs)
+      ? safeOptions.transactionTimeoutMs
+      : DEFAULT_TRANSACTION_TIMEOUT_MS;
 
     this.hasExplicitIndexedDb = "indexedDB" in safeOptions && safeOptions.indexedDB !== undefined;
     this.explicitIndexedDb = safeOptions.indexedDB;
@@ -701,7 +733,98 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
     if (this.configError === null) {
       this.initBroadcastChannel(safeOptions.broadcastChannelFactory);
+      this.initLifecycleListeners();
     }
+  }
+
+  private isDocumentHidden(): boolean {
+    return (
+      typeof globalThis !== "undefined" &&
+      typeof globalThis.document !== "undefined" &&
+      globalThis.document.visibilityState === "hidden"
+    );
+  }
+
+  private releaseCachedConnection(): void {
+    const dbToClose = this.db;
+    this.db = null;
+    this.dbPromise = null;
+    if (dbToClose !== null) {
+      try {
+        dbToClose.close();
+      } catch {
+        // Ignore IDBDatabase close failures during lifecycle release
+      }
+    }
+  }
+
+  private initLifecycleListeners(): void {
+    if (typeof globalThis === "undefined") {
+      return;
+    }
+
+    const doc =
+      typeof globalThis.document !== "undefined" &&
+      typeof globalThis.document.addEventListener === "function"
+        ? globalThis.document
+        : null;
+    const win =
+      typeof globalThis.window !== "undefined" &&
+      typeof globalThis.window.addEventListener === "function"
+        ? globalThis.window
+        : null;
+
+    if (doc === null && win === null) {
+      return;
+    }
+
+    const handleVisibilityChange = (): void => {
+      if (this.closed) {
+        return;
+      }
+      if (this.isDocumentHidden()) {
+        if (this.activeOpCount === 0) {
+          this.releaseCachedConnection();
+        } else {
+          this.releaseWhenIdle = true;
+        }
+      } else {
+        this.releaseWhenIdle = false;
+      }
+    };
+
+    const handleBackgroundFreeze = (): void => {
+      if (this.closed) {
+        return;
+      }
+      // W3C IndexedDB spec guarantees db.close() lets already-started transactions finish
+      // while immediately releasing the handle so mobile browser freeze/bfcache won't stall other tabs.
+      if (this.db !== null) {
+        this.releaseCachedConnection();
+      }
+      this.releaseWhenIdle = this.activeOpCount > 0;
+    };
+
+    const handleResume = (): void => {
+      if (this.closed) {
+        return;
+      }
+      this.releaseWhenIdle = false;
+    };
+
+    doc?.addEventListener("visibilitychange", handleVisibilityChange);
+    doc?.addEventListener("freeze", handleBackgroundFreeze);
+    doc?.addEventListener("resume", handleResume);
+    win?.addEventListener("pagehide", handleBackgroundFreeze);
+    win?.addEventListener("pageshow", handleResume);
+
+    this.removeLifecycleListeners = () => {
+      doc?.removeEventListener("visibilitychange", handleVisibilityChange);
+      doc?.removeEventListener("freeze", handleBackgroundFreeze);
+      doc?.removeEventListener("resume", handleResume);
+      win?.removeEventListener("pagehide", handleBackgroundFreeze);
+      win?.removeEventListener("pageshow", handleResume);
+    };
   }
 
   private initBroadcastChannel(factory?: (name: string) => BroadcastChannel): void {
@@ -788,10 +911,21 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
     if (preflight !== null) {
       return err(preflight);
     }
+    this.activeOpCount += 1;
     try {
       return await operation();
     } catch (error) {
       return err(mapIdbError(error, null, "open"));
+    } finally {
+      this.activeOpCount -= 1;
+      if (
+        this.activeOpCount === 0 &&
+        !this.closed &&
+        (this.releaseWhenIdle || this.isDocumentHidden())
+      ) {
+        this.releaseWhenIdle = false;
+        this.releaseCachedConnection();
+      }
     }
   }
 
@@ -894,6 +1028,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       let settled = false;
       let timedOutOrClosed = false;
       let blockedTimer: ReturnType<typeof setTimeout> | null = null;
+      let openTimer: ReturnType<typeof setTimeout> | null = null;
       let upgradeError: unknown = null;
 
       const clearBlockedTimer = (): void => {
@@ -903,9 +1038,34 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
         }
       };
 
+      const clearOpenTimer = (): void => {
+        if (openTimer !== null) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
+      };
+
+      const armOpenTimer = (durationMs: number): void => {
+        clearOpenTimer();
+        openTimer = setTimeout(() => {
+          openTimer = null;
+          if (settled) {
+            return;
+          }
+          timedOutOrClosed = true;
+          finish(
+            err({
+              code: "STORAGE_TIMEOUT",
+              message: `Opening IndexedDB "${this.dbName}" v${this.dbVersion} timed out after ${durationMs}ms.`,
+            }),
+          );
+        }, durationMs);
+      };
+
       const cancelOnClose = (): void => {
         timedOutOrClosed = true;
         clearBlockedTimer();
+        clearOpenTimer();
         finish(
           err({
             code: "STORAGE_UNAVAILABLE",
@@ -920,6 +1080,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
         }
         settled = true;
         clearBlockedTimer();
+        clearOpenTimer();
         this.pendingCancelCallbacks.delete(cancelOnClose);
         if (!result.ok && this.dbPromise === openPromise) {
           this.dbPromise = null;
@@ -928,8 +1089,13 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       };
 
       this.pendingCancelCallbacks.add(cancelOnClose);
+      armOpenTimer(this.openTimeoutMs);
 
       openRequest.onupgradeneeded = () => {
+        clearBlockedTimer();
+        if (!settled && !timedOutOrClosed && !this.closed) {
+          armOpenTimer(Math.max(this.openTimeoutMs, this.transactionTimeoutMs));
+        }
         try {
           const upgradeDb = openRequest.result;
           if (!upgradeDb.objectStoreNames.contains(STORE_SNAPSHOTS)) {
@@ -955,6 +1121,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
         if (settled || timedOutOrClosed || this.closed) {
           return;
         }
+        clearOpenTimer();
         if (blockedTimer !== null) {
           return;
         }
@@ -975,6 +1142,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
       openRequest.onsuccess = () => {
         clearBlockedTimer();
+        clearOpenTimer();
         const openedDb = openRequest.result;
 
         if (settled || timedOutOrClosed || this.closed) {
@@ -1018,6 +1186,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
       openRequest.onerror = () => {
         clearBlockedTimer();
+        clearOpenTimer();
         const reqErr = upgradeError ?? openRequest.error;
         const txErr = openRequest.transaction?.error ?? null;
         finish(err(mapIdbError(reqErr, txErr, "open")));
@@ -1026,6 +1195,62 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
     this.dbPromise = openPromise;
     return openPromise;
+  }
+
+  private createTransactionTimeoutGuard<T>(
+    db: IDBDatabase,
+    tx: IDBTransaction,
+    finish: (result: Result<T, StorageError>) => void,
+  ): () => void {
+    let txTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = (): void => {
+      if (txTimer !== null) {
+        clearTimeout(txTimer);
+        txTimer = null;
+      }
+      this.pendingCancelCallbacks.delete(cancelOnClose);
+    };
+
+    const cancelOnClose = (): void => {
+      cleanup();
+      finish(
+        err({
+          code: "STORAGE_UNAVAILABLE",
+          message: "Storage adapter has been closed.",
+        }),
+      );
+      try {
+        tx.abort();
+      } catch {
+        // Ignore abort failure during adapter close
+      }
+    };
+
+    this.pendingCancelCallbacks.add(cancelOnClose);
+    txTimer = setTimeout(() => {
+      txTimer = null;
+      this.pendingCancelCallbacks.delete(cancelOnClose);
+      this.clearCachedConnection(db);
+      finish(
+        err({
+          code: "STORAGE_TIMEOUT",
+          message: `IndexedDB transaction on "${this.dbName}" timed out after ${this.transactionTimeoutMs}ms.`,
+        }),
+      );
+      try {
+        tx.abort();
+      } catch {
+        // Ignore abort failure on stalled transaction
+      }
+      try {
+        db.close();
+      } catch {
+        // Ignore close failure on stalled handle
+      }
+    }, this.transactionTimeoutMs);
+
+    return cleanup;
   }
 
   private readSnapshotAndMeta(
@@ -1047,6 +1272,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       let rawCurrent: unknown;
       let rawMeta: unknown;
       let requestError: unknown = null;
+      let clearTxGuard: () => void = () => {};
 
       const finish = (
         result: Result<{ readonly rawCurrent: unknown; readonly rawMeta: unknown }, StorageError>,
@@ -1055,8 +1281,11 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
           return;
         }
         settled = true;
+        clearTxGuard();
         resolve(result);
       };
+
+      clearTxGuard = this.createTransactionTimeoutGuard(db, tx, finish);
 
       const recordReqError = (errObj: unknown): void => {
         if (requestError === null || extractErrorName(errObj) === "QuotaExceededError") {
@@ -1124,6 +1353,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       let exists = false;
       let value: unknown;
       let requestError: unknown = null;
+      let clearTxGuard: () => void = () => {};
 
       const finish = (
         result: Result<{ readonly exists: boolean; readonly value: unknown }, StorageError>,
@@ -1132,8 +1362,11 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
           return;
         }
         settled = true;
+        clearTxGuard();
         resolve(result);
       };
+
+      clearTxGuard = this.createTransactionTimeoutGuard(db, tx, finish);
 
       const recordReqError = (errObj: unknown): void => {
         if (requestError === null || extractErrorName(errObj) === "QuotaExceededError") {
@@ -1196,14 +1429,18 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       let settled = false;
       let rawWatermark: unknown;
       let requestError: unknown = null;
+      let clearTxGuard: () => void = () => {};
 
       const finish = (result: Result<unknown, StorageError>): void => {
         if (settled) {
           return;
         }
         settled = true;
+        clearTxGuard();
         resolve(result);
       };
+
+      clearTxGuard = this.createTransactionTimeoutGuard(db, tx, finish);
 
       const recordReqError = (errObj: unknown): void => {
         if (requestError === null || extractErrorName(errObj) === "QuotaExceededError") {
@@ -1370,14 +1607,18 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       let hasPreImportBackup = false;
       let rawMeta: unknown;
       let remainingReads = 4;
+      let clearTxGuard: () => void = () => {};
 
       const finish = (result: Result<T, StorageError>): void => {
         if (settled) {
           return;
         }
         settled = true;
+        clearTxGuard();
         resolve(result);
       };
+
+      clearTxGuard = this.createTransactionTimeoutGuard(db, tx, finish);
 
       const recordReqError = (errObj: unknown): void => {
         if (requestError === null || extractErrorName(errObj) === "QuotaExceededError") {
@@ -3445,6 +3686,12 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
   close(): void {
     this.closed = true;
+    this.releaseWhenIdle = false;
+
+    if (this.removeLifecycleListeners !== null) {
+      this.removeLifecycleListeners();
+      this.removeLifecycleListeners = null;
+    }
 
     for (const cancel of [...this.pendingCancelCallbacks]) {
       cancel();

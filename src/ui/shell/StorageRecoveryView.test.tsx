@@ -130,4 +130,44 @@ describe("StorageRecoveryView", () => {
     expect(reloadFromStorage).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /Reload Page/i })).toBeTruthy();
   });
+
+  it("handles recovery_timeout with diagnostic details, disabled in-flight Retry, and Reload Page", async () => {
+    const user = userEvent.setup();
+    const retryGate: { resolve: (() => void) | null } = { resolve: null };
+    const reloadFromStorage = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          retryGate.resolve = resolve;
+        }),
+    );
+
+    renderRecovery({
+      bootStatus: "recovery_timeout",
+      bootError: {
+        code: "STORAGE_TIMEOUT",
+        message: 'Opening IndexedDB "casaops" v1 timed out after 5000ms.',
+      },
+      reloadFromStorage,
+    });
+
+    expect(screen.getByRole("heading", { name: /Local Storage Not Responding/i })).toBeTruthy();
+    expect(screen.getByText(/other CasaOps tabs/i)).toBeTruthy();
+
+    const diagToggle = screen.getByRole("button", { name: /Diagnostic details/i });
+    expect(diagToggle.getAttribute("aria-expanded")).toBe("false");
+    await user.click(diagToggle);
+    expect(diagToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByText(/STORAGE_TIMEOUT: Opening IndexedDB "casaops" v1 timed out/i),
+    ).toBeTruthy();
+
+    const retryBtn = screen.getByRole("button", { name: /^Retry$/i });
+    await user.click(retryBtn);
+    expect(reloadFromStorage).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /Retrying/i })).toBeDisabled();
+
+    retryGate.resolve?.();
+    await screen.findByRole("button", { name: /^Retry$/i });
+    expect(screen.getByRole("button", { name: /Reload Page/i })).toBeTruthy();
+  });
 });

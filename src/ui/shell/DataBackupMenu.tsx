@@ -19,7 +19,12 @@ import { createPortal } from "react-dom";
 import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
-import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import {
+  getUnsavedStateCopy,
+  type UnsavedStateReason,
+  useCasaOpsApp,
+  useIsDesktop,
+} from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./DataBackupMenu.module.css";
 
@@ -81,6 +86,7 @@ interface PopoverGeometry {
 
 function resolveHeaderTrigger(params: {
   readonly isUnsaved: boolean;
+  readonly unsavedReason?: UnsavedStateReason;
   readonly isVolatile: boolean;
   readonly isEmpty: boolean;
   readonly changeCount: number;
@@ -88,14 +94,22 @@ function resolveHeaderTrigger(params: {
   readonly syncStatus: SyncStatus;
   readonly isSignedIn: boolean;
 }): HeaderTriggerDisplay {
-  const { isUnsaved, isVolatile, isEmpty, changeCount, showLocalNudgeDot, syncStatus, isSignedIn } =
-    params;
+  const {
+    isUnsaved,
+    unsavedReason,
+    isVolatile,
+    isEmpty,
+    changeCount,
+    showLocalNudgeDot,
+    syncStatus,
+    isSignedIn,
+  } = params;
 
-  // Priority 1: Local storage full / unsaved in memory
+  // Priority 1: Local storage failure / unsaved in memory
   if (isUnsaved) {
     return {
       desktopLabel: "Unsaved",
-      ariaLabel: "Unsaved — browser storage is full, backup needed",
+      ariaLabel: getUnsavedStateCopy(unsavedReason).headerAriaLabel,
       tone: "unsaved",
       icon: "alert",
       mobileDot: "none",
@@ -323,6 +337,7 @@ export function DataBackupMenu(): React.JSX.Element {
 
   const trigger = resolveHeaderTrigger({
     isUnsaved,
+    ...(unsavedState?.reason !== undefined ? { unsavedReason: unsavedState.reason } : {}),
     isVolatile,
     isEmpty,
     changeCount,
@@ -735,7 +750,9 @@ export function DataBackupMenu(): React.JSX.Element {
       <div className={styles.summaryBlock}>
         {isUnsaved ? (
           <>
-            <p className={styles.summaryLead}>Browser storage is full</p>
+            <p className={styles.summaryLead}>
+              {getUnsavedStateCopy(unsavedState.reason).menuLead}
+            </p>
             <p className={styles.summaryDetail}>
               Your latest edits are held in memory. Download an unsaved backup before closing this
               tab.

@@ -330,6 +330,19 @@ describe("AppShell", () => {
     expect(navigatePillar).toHaveBeenCalledWith("graph");
     unmount();
 
+    const { unmount: unmountTimeout } = renderShell({
+      unsavedState: { graph, pendingRemoteRevision: null, reason: "STORAGE_TIMEOUT" },
+    });
+    expect(screen.getByText(/Local browser storage stopped responding/i)).toBeTruthy();
+    expect(screen.queryByText(/Browser storage is full/i)).toBeNull();
+    unmountTimeout();
+
+    const { unmount: unmountUnavailable } = renderShell({
+      unsavedState: { graph, pendingRemoteRevision: null, reason: "STORAGE_UNAVAILABLE" },
+    });
+    expect(screen.getByText(/Browser storage is unavailable/i)).toBeTruthy();
+    unmountUnavailable();
+
     // Graph placeholder buttons & custom graphSlot
     const { unmount: unmountPlaceholder } = renderShell({
       route: {

@@ -30,7 +30,8 @@ function isRecoveryBootStatus(status: BootStatus): boolean {
     status === "recovery_corrupt" ||
     status === "recovery_unsupported" ||
     status === "recovery_migration_failed" ||
-    status === "recovery_upgrade_blocked"
+    status === "recovery_upgrade_blocked" ||
+    status === "recovery_timeout"
   );
 }
 

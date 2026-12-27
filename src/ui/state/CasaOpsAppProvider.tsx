@@ -110,6 +110,7 @@ import {
   type CasaOpsRuntimeDependencies,
   type CreateEntityModalState,
   type DrawerScrollTarget,
+  getUnsavedStateCopy,
   type PendingDialogState,
   type QuickSearchOpenOptions,
   type RefinementPromotionAction,
@@ -164,9 +165,6 @@ const DATABASE_VERSION_CHANGE_MESSAGE =
 
 const REVISION_CONFLICT_MESSAGE =
   "Another tab updated your household data. View refreshed — please review and retry your change.";
-
-const UNSAVED_REMOTE_CONFLICT_MESSAGE =
-  "Another tab saved newer changes while storage was full — download an unsaved backup or discard & reload.";
 
 const UNSUPPORTED_SCHEMA_WRITE_MESSAGE =
   "Stored data belongs to a newer version of CasaOps — reload the app to update before making changes.";
@@ -247,6 +245,8 @@ function mapBootErrorToStatus(code: StorageError["code"]): BootStatus {
     case "UPGRADE_BLOCKED":
     case "DATABASE_VERSION_MISMATCH":
       return "recovery_upgrade_blocked";
+    case "STORAGE_TIMEOUT":
+      return "recovery_timeout";
     default:
       return "recovery_corrupt";
   }
@@ -681,9 +681,7 @@ export function CasaOpsAppProvider({
           };
           unsavedStateRef.current = nextUnsaved;
           setUnsavedState(nextUnsaved);
-          setErrorNotice(
-            "Browser storage is full, and another tab saved newer changes — download an unsaved backup or discard & reload.",
-          );
+          setErrorNotice(getUnsavedStateCopy(nextUnsaved.reason).conflictBannerMessage);
           return;
         }
         void loadFromAdapter(activeStorage, { isExternalSync: true });
@@ -790,10 +788,15 @@ export function CasaOpsAppProvider({
       }
 
       if (!saved.ok) {
-        if (saved.error.code === "QUOTA_EXCEEDED" || saved.error.code === "STORAGE_UNAVAILABLE") {
+        if (
+          saved.error.code === "QUOTA_EXCEEDED" ||
+          saved.error.code === "STORAGE_UNAVAILABLE" ||
+          saved.error.code === "STORAGE_TIMEOUT"
+        ) {
           const nextUnsaved: UnsavedState = {
             graph: nextGraph,
             pendingRemoteRevision: unsavedStateRef.current?.pendingRemoteRevision ?? null,
+            reason: saved.error.code,
           };
           unsavedStateRef.current = nextUnsaved;
           effectiveGraphRef.current = nextGraph;
@@ -801,10 +804,7 @@ export function CasaOpsAppProvider({
           const nextStatus = resolveLoadedBootStatus(nextGraph, adapter.persistence_mode);
           bootStatusRef.current = nextStatus;
           setBootStatus(nextStatus);
-          const storageMessage =
-            saved.error.code === "QUOTA_EXCEEDED"
-              ? "Browser storage is full — your latest change is not saved locally."
-              : "Browser storage is unavailable — download an unsaved backup to keep your latest change.";
+          const storageMessage = getUnsavedStateCopy(saved.error.code).bannerMessage;
           setErrorNotice(storageMessage);
           return { ok: false, message: storageMessage };
         }
@@ -825,6 +825,7 @@ export function CasaOpsAppProvider({
 
           if (unsavedStateRef.current !== null) {
             const nextUnsaved: UnsavedState = {
+              ...unsavedStateRef.current,
               graph: nextGraph,
               pendingRemoteRevision:
                 saved.error.actual_revision ?? unsavedStateRef.current.pendingRemoteRevision,
@@ -832,8 +833,9 @@ export function CasaOpsAppProvider({
             unsavedStateRef.current = nextUnsaved;
             effectiveGraphRef.current = nextGraph;
             setUnsavedState(nextUnsaved);
-            setErrorNotice(UNSAVED_REMOTE_CONFLICT_MESSAGE);
-            return { ok: false, message: UNSAVED_REMOTE_CONFLICT_MESSAGE };
+            const conflictMessage = getUnsavedStateCopy(nextUnsaved.reason).conflictBannerMessage;
+            setErrorNotice(conflictMessage);
+            return { ok: false, message: conflictMessage };
           }
 
           await loadFromAdapter(adapter);
@@ -3629,7 +3631,19 @@ export function CasaOpsAppProvider({
         };
         unsavedStateRef.current = nextUnsaved;
         setUnsavedState(nextUnsaved);
-        setErrorNotice(UNSAVED_REMOTE_CONFLICT_MESSAGE);
+        setErrorNotice(getUnsavedStateCopy(nextUnsaved.reason).conflictBannerMessage);
+      } else if (
+        saved.error.code === "QUOTA_EXCEEDED" ||
+        saved.error.code === "STORAGE_UNAVAILABLE" ||
+        saved.error.code === "STORAGE_TIMEOUT"
+      ) {
+        const nextUnsaved: UnsavedState = {
+          ...dirty,
+          reason: saved.error.code,
+        };
+        unsavedStateRef.current = nextUnsaved;
+        setUnsavedState(nextUnsaved);
+        setErrorNotice(getUnsavedStateCopy(saved.error.code).bannerMessage);
       } else {
         setErrorNotice(saved.error.message);
       }

@@ -342,14 +342,17 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
   it("follows the 9-level header trigger priority order on desktop and mobile", () => {
     const graph = buildNonEmptyGraph();
 
-    // Priority 1: unsavedState overrides conflict
+    // Priority 1: unsavedState overrides conflict (and reflects STORAGE_TIMEOUT reason accurately)
     restoreViewport = mockViewport("desktop");
     const { unmount: unmount1 } = renderMenuWithSync(
       {},
       { status: "conflict" },
-      { graph, unsavedState: { graph, pendingRemoteRevision: null } },
+      { graph, unsavedState: { graph, pendingRemoteRevision: null, reason: "STORAGE_TIMEOUT" } },
     );
-    expect(screen.getByRole("button", { name: /Unsaved/i }).textContent).toContain("Unsaved");
+    const unsavedTrigger = screen.getByRole("button", {
+      name: /Unsaved — local browser storage not responding, backup needed/i,
+    });
+    expect(unsavedTrigger.textContent).toContain("Unsaved");
     unmount1();
 
     // Priority 2: volatile overrides conflict

@@ -254,11 +254,46 @@ describe("CasaOpsAppProvider", () => {
       ["MIGRATION_FAILED", "recovery_migration_failed"],
       ["UPGRADE_BLOCKED", "recovery_upgrade_blocked"],
       ["DATABASE_VERSION_MISMATCH", "recovery_upgrade_blocked"],
+      ["STORAGE_TIMEOUT", "recovery_timeout"],
     ])("maps boot load error %s to bootStatus %s", async (errorCode, expectedStatus) => {
       const inner = createCasaOpsMemoryStorage();
+      const fallbackFactory = vi.fn(() => createCasaOpsMemoryStorage());
       const { adapter } = createSubscribableAdapterWrapper(inner, {
         persistence_mode: "persistent",
         load: async () => err({ code: errorCode, message: `Error ${errorCode}` }),
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          fallbackStorageFactory: fallbackFactory,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe(expectedStatus));
+      expect(result.current.bootError?.code).toBe(errorCode);
+      expect(fallbackFactory).not.toHaveBeenCalled();
+    });
+
+    it("preserves edits in unsavedState when save() fails with STORAGE_TIMEOUT", async () => {
+      const inner = createCasaOpsMemoryStorage();
+      const g = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "task_1", title: "Existing Task" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, g);
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+        save: async () =>
+          err({
+            code: "STORAGE_TIMEOUT",
+            message: "IndexedDB transaction timed out after 10000ms.",
+          }),
       });
 
       const { result } = renderHook(() => useCasaOpsApp(), {
@@ -269,8 +304,13 @@ describe("CasaOpsAppProvider", () => {
         }),
       });
 
-      await waitFor(() => expect(result.current.bootStatus).toBe(expectedStatus));
-      expect(result.current.bootError?.code).toBe(errorCode);
+      await waitFor(() => expect(result.current.bootStatus).toBe("ready"));
+
+      const completed = await act(async () => result.current.completeOrUnlock("task_1"));
+
+      expect(completed).toBe(false);
+      expect(result.current.unsavedState).not.toBeNull();
+      expect(result.current.errorNotice).toMatch(/stopped responding/i);
     });
 
     it("flags databaseVersionChanged and blocks writes on DATABASE_VERSION_CHANGE", async () => {
