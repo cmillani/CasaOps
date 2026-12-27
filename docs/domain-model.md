@@ -12,9 +12,11 @@ Implementation-level details for individual capabilities—such as offline image
 
 ## 2. Core Mental Model: A Typed Property Graph
 
-Home renovation and operations span orthogonal dimensions (**where** something goes, **what** physical outcome is desired, **what actions** must happen, **which external blockers** gate progress, **which vendor/work-window combos** group items across rooms, and **who** you are coordinating with).
+Home renovation and operations span orthogonal dimensions (**where** something goes, **what** physical outcome is desired, **what actions** must happen, **which external blockers** gate progress, **which vendor/work-window combos** group items across rooms, **who** you are coordinating with, and **which persistent fixtures** the work touches).
 
-Forcing all of these into a single hierarchy breaks blocking propagation and cross-room views. Instead, CasaOps models the household as a **typed graph** with **6 first-class entities** and **7 explicit typed edges**.
+Forcing all of these into a single hierarchy breaks blocking propagation and cross-room views. Instead, CasaOps models the household as a **typed graph** with **7 first-class entities** and **8 explicit typed edges**.
+
+> **Versioning note:** `Fixture` and `TARGETS` are introduced by [`docs/specs/house-blueprint-map.md`](./specs/house-blueprint-map.md) (Issue `#84`, persisted schema v2). Statements in other docs referring to "6 entities / 7 edges" describe persisted schema v1 and are updated by that spec's implementation slices.
 
 ---
 
@@ -82,6 +84,16 @@ Represents a person, helper, contractor, vendor, or service provider you coordin
 - **Rich context:** Maintains its own chronological conversation/activity timeline (notes, quotes, attachments), and lets you inspect every `Gate`, `Task`, and `Bundle` associated with that contact in one place.
 - **Never propagates blocking.**
 
+### 3.7 `Fixture` (Persistent Physical Item in a Space)
+Represents a durable physical item that lives in exactly one `Space` and outlasts any single piece of work (e.g., `Fridge`, `Wardrobe`, `Kitchen Sink`, `Built-in Shelf`, `Water Heater`).
+
+- **Key fields:** `title`, `kind` (`appliance | cabinetry | furniture | plumbing_fixture | lighting | electrical | opening | other`), exactly one `Space` (`IN_SPACE`, persisted as a required `space_id` field), optional `notes`.
+- **No manual or computed status:** A `Fixture` is never completed; it persists when the `Deliverable`s that install, replace, or repair it become `done`, `deferred`, or `canceled`.
+- **Distinct from `Deliverable`:** A `Deliverable` is a *change* to make in the house (*"Install new wardrobe"*); a `Fixture` is the *thing* that exists there (*"Wardrobe"*). Link them with `TARGETS`.
+- **Map binding:** A `Fixture` may be bound to one component region on a floor plan (`docs/specs/house-blueprint-map.md`).
+- **Future hook:** Natural anchor for recurring maintenance (Issue `#19`); out of scope for now.
+- **Never propagates blocking.**
+
 ---
 
 ## 4. Typed Graph Edges
@@ -89,12 +101,13 @@ Represents a person, helper, contractor, vendor, or service provider you coordin
 | Edge | Source → Target | Cardinality | Purpose | Propagates Blocking? |
 | :--- | :--- | :--- | :--- | :--- |
 | `PARENT_OF` | `Space → Space`, `Task → Task`, or `Gate → Gate` | `1:N` (forest) | Whole-part or phased breakdown between same-type entities | Yes (for `Task → Task` only; **never** on `Space` or `Gate`) |
-| `IN_SPACE` | `Deliverable \| Task → Space` | `N:N` | Associates physical outcomes or standalone tasks with 0, 1, or more spaces | No |
+| `IN_SPACE` | `Deliverable \| Task \| Fixture → Space` | `N:N` (exactly `N:1` for `Fixture`) | Associates physical outcomes or standalone tasks with 0, 1, or more spaces; places each `Fixture` in exactly one space | No |
 | `FULFILLS` | `Task → Deliverable` | `N:N` (typically `N:1`) | Execution task directly builds, installs, or delivers a physical `Deliverable` | Yes (`Deliverable → Task`) |
 | `ADVANCES` | `Task → Gate` | `N:N` (typically `N:1`) | Task pushes an external `Gate` toward unlocking (e.g., following up on a ticket) | **No** (a locked `Gate` never blocks its `ADVANCES` tasks) |
 | `DEPENDS_ON` | `Gate \| Deliverable \| Task → Gate \| Deliverable \| Task` | `N:N` (DAG) | Hard precedence: source cannot proceed until target is resolved | Yes (`target → source`) |
 | `IN_BUNDLE` | `Deliverable \| Task → Bundle` | `N:N` | Groups deliverables and tasks for quoting, procurement, or shared work windows | No |
 | `HAS_CONTACT` | `Gate \| Task \| Bundle → Contact` | `N:N` | Persistent contact linkage; optional `role` (`candidate \| selected \| rejected`) on `Bundle → Contact` | No |
+| `TARGETS` | `Deliverable → Fixture` | `N:N` | The physical outcome installs, replaces, repairs, or modifies that fixture; the `Deliverable` inherits read-only spatial context from the fixture's `Space` | No |
 
 ### Why `FULFILLS` and `ADVANCES` Are Distinct
 - **`FULFILLS` (`Task → Deliverable`):** When the `Deliverable` is blocked, its fulfilling tasks inherit the block. When all unresolved fulfilling tasks finish (with at least one completed delivery task), the `Deliverable` is ready to be marked `done`.
@@ -207,6 +220,7 @@ These guidelines keep real-world household graphs clean without adding schema co
 4. **Shared `FULFILLS` coupling:** Avoid sharing one `Task` across multiple `Deliverable`s unless a single atomic visit genuinely delivers all of them (and none depends on another), because shared `FULFILLS` couples their blocking and completion.
 5. **Grouping vs. hard blocking:** Use `Bundle` (or notes) rather than `DEPENDS_ON` for vendor combos, purchase batches, work windows, and non-blocking compatibility notes—`Bundle` never propagates blocking and intentionally excludes `Gate` (wire `DEPENDS_ON` directly to the affected items instead).
 6. **Spatial conventions:** Use zero `IN_SPACE` edges for room-agnostic tasks (e.g., cross-room quoting) and a root `Whole House` `Space` for house-wide physical outcomes; views may display inherited spatial context from parent `Task`s or fulfilled `Deliverable`s without duplicating `IN_SPACE` edges.
+7. **Fixtures vs. deliverables:** Create a `Fixture` only for durable items worth locating or revisiting (appliances, cabinetry, plumbing fixtures); keep the work itself in `Deliverable`s that `TARGETS` the fixture. Tasks never link to a `Fixture` directly—they reach it through `FULFILLS` on a targeting `Deliverable`, or fall back to `IN_SPACE` on the fixture's `Space`.
 
 ---
 
