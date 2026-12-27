@@ -797,15 +797,15 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       if (this.closed) {
         return;
       }
-      this.releaseWhenIdle = true;
       // W3C IndexedDB spec guarantees db.close() lets already-started transactions finish
       // while immediately releasing the handle so mobile browser freeze/bfcache won't stall other tabs.
       if (this.db !== null) {
         this.releaseCachedConnection();
       }
+      this.releaseWhenIdle = this.activeOpCount > 0;
     };
 
-    const handlePageShow = (): void => {
+    const handleResume = (): void => {
       if (this.closed) {
         return;
       }
@@ -814,14 +814,16 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
 
     doc?.addEventListener("visibilitychange", handleVisibilityChange);
     doc?.addEventListener("freeze", handleBackgroundFreeze);
+    doc?.addEventListener("resume", handleResume);
     win?.addEventListener("pagehide", handleBackgroundFreeze);
-    win?.addEventListener("pageshow", handlePageShow);
+    win?.addEventListener("pageshow", handleResume);
 
     this.removeLifecycleListeners = () => {
       doc?.removeEventListener("visibilitychange", handleVisibilityChange);
       doc?.removeEventListener("freeze", handleBackgroundFreeze);
+      doc?.removeEventListener("resume", handleResume);
       win?.removeEventListener("pagehide", handleBackgroundFreeze);
-      win?.removeEventListener("pageshow", handlePageShow);
+      win?.removeEventListener("pageshow", handleResume);
     };
   }
 
@@ -1090,6 +1092,7 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
       armOpenTimer(this.openTimeoutMs);
 
       openRequest.onupgradeneeded = () => {
+        clearBlockedTimer();
         if (!settled && !timedOutOrClosed && !this.closed) {
           armOpenTimer(Math.max(this.openTimeoutMs, this.transactionTimeoutMs));
         }

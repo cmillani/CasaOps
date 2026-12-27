@@ -76,9 +76,50 @@ export type DrawerScrollTarget =
   | "activity-timeline"
   | null;
 
+export type UnsavedStateReason = "QUOTA_EXCEEDED" | "STORAGE_UNAVAILABLE" | "STORAGE_TIMEOUT";
+
 export interface UnsavedState {
   readonly graph: CasaOpsGraph;
   readonly pendingRemoteRevision: number | null;
+  readonly reason?: UnsavedStateReason;
+}
+
+export interface UnsavedStateCopy {
+  readonly bannerMessage: string;
+  readonly conflictBannerMessage: string;
+  readonly headerAriaLabel: string;
+  readonly menuLead: string;
+}
+
+export function getUnsavedStateCopy(reason?: UnsavedStateReason): UnsavedStateCopy {
+  switch (reason) {
+    case "STORAGE_TIMEOUT":
+      return {
+        bannerMessage:
+          "Local browser storage stopped responding — close other CasaOps tabs, then retry saving or download an unsaved backup.",
+        conflictBannerMessage:
+          "Local browser storage stopped responding, and another tab saved newer changes — download an unsaved backup or discard & reload.",
+        headerAriaLabel: "Unsaved — local browser storage not responding, backup needed",
+        menuLead: "Local browser storage is not responding",
+      };
+    case "STORAGE_UNAVAILABLE":
+      return {
+        bannerMessage:
+          "Browser storage is unavailable — download an unsaved backup to keep your latest change.",
+        conflictBannerMessage:
+          "Browser storage is unavailable, and another tab saved newer changes — download an unsaved backup or discard & reload.",
+        headerAriaLabel: "Unsaved — browser storage is unavailable, backup needed",
+        menuLead: "Browser storage is unavailable",
+      };
+    default:
+      return {
+        bannerMessage: "Browser storage is full — your latest change is not saved locally.",
+        conflictBannerMessage:
+          "Browser storage is full, and another tab saved newer changes — download an unsaved backup or discard & reload.",
+        headerAriaLabel: "Unsaved — browser storage is full, backup needed",
+        menuLead: "Browser storage is full",
+      };
+  }
 }
 
 export interface CaptureProviderContract {

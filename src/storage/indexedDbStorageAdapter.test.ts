@@ -1834,10 +1834,11 @@ describe("IndexedDbStorageAdapter", () => {
         document.dispatchEvent(new Event("freeze"));
         expect(closeSpies[1]).toHaveBeenCalledTimes(1);
 
-        // Next load reopens handle #3
+        // Next load reopens handle #3 and keeps it open while visible (freeze did not poison releaseWhenIdle)
         const l2 = await adapter.load();
         expect(l2.ok).toBe(true);
         expect(openCount).toBe(3);
+        expect(closeSpies[2]).not.toHaveBeenCalled();
 
         // Pagehide event -> releases handle #3
         window.dispatchEvent(new Event("pagehide"));
@@ -1860,6 +1861,186 @@ describe("IndexedDbStorageAdapter", () => {
             value: "visible",
           });
         }
+      }
+    });
+
+    it("defers IDBDatabase release until active operations finish when visibilitychange (hidden) fires mid-op", async () => {
+      const closeSpy = vi.fn();
+      const txGate: { complete: (() => void) | null } = { complete: null };
+      const pendingTx = {
+        oncomplete: null as ((ev: Event) => void) | null,
+        onerror: null as ((ev: Event) => void) | null,
+        onabort: null as ((ev: Event) => void) | null,
+        error: null,
+        abort: vi.fn(),
+        objectStore: () => ({
+          get: () => {
+            const req = {
+              onsuccess: null as ((ev: Event) => void) | null,
+              onerror: null,
+              result: undefined,
+            };
+            queueMicrotask(() => {
+              req.onsuccess?.(new Event("success"));
+            });
+            return req;
+          },
+        }),
+      };
+      const fakeDb = {
+        close: closeSpy,
+        onversionchange: null,
+        onclose: null,
+        transaction: vi.fn(() => {
+          txGate.complete = () => {
+            pendingTx.oncomplete?.(new Event("complete"));
+          };
+          return pendingTx;
+        }),
+      } as unknown as IDBDatabase;
+
+      const mockIdb = {
+        open: vi.fn(() => {
+          const req = {
+            onblocked: null,
+            onsuccess: null as ((ev: Event) => void) | null,
+            onerror: null,
+            onupgradeneeded: null,
+            result: fakeDb,
+            error: null,
+          };
+          queueMicrotask(() => {
+            req.onsuccess?.(new Event("success"));
+          });
+          return req as unknown as IDBOpenDBRequest;
+        }),
+      } as unknown as IDBFactory;
+
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: mockIdb,
+        dbName: "casaops-test-deferred-release",
+        validatePayload: validateSyntheticPayload,
+      });
+
+      const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      );
+      const setVisibility = (state: "visible" | "hidden") => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: state,
+        });
+      };
+
+      try {
+        const loadPromise = adapter.load();
+        await vi.waitFor(() => expect(txGate.complete).not.toBeNull());
+
+        // Tab becomes hidden while load() is still active -> must NOT close handle mid-op
+        setVisibility("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(closeSpy).not.toHaveBeenCalled();
+
+        // Once the active op completes, runSafe finally releases the handle immediately
+        txGate.complete?.();
+        const res = await loadPromise;
+        expect(res.ok).toBe(true);
+        expect(closeSpy).toHaveBeenCalledTimes(1);
+
+        adapter.close();
+      } finally {
+        if (originalVisibilityDescriptor !== undefined) {
+          Object.defineProperty(document, "visibilityState", originalVisibilityDescriptor);
+        } else {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "visible",
+          });
+        }
+      }
+    });
+
+    it("clears blockedTimer when onupgradeneeded begins after onblocked so active upgrades finish cleanly", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const fakeDb = {
+          close: vi.fn(),
+          onversionchange: null,
+          onclose: null,
+          objectStoreNames: { contains: () => true },
+          transaction: vi.fn(() => {
+            const tx = {
+              oncomplete: null as ((ev: Event) => void) | null,
+              onerror: null,
+              onabort: null,
+              error: null,
+              abort: vi.fn(),
+              objectStore: () => ({
+                get: () => {
+                  const req = {
+                    onsuccess: null as ((ev: Event) => void) | null,
+                    onerror: null,
+                    result: undefined,
+                  };
+                  queueMicrotask(() => req.onsuccess?.(new Event("success")));
+                  return req;
+                },
+              }),
+            };
+            queueMicrotask(() => tx.oncomplete?.(new Event("complete")));
+            return tx;
+          }),
+        } as unknown as IDBDatabase;
+
+        interface FakeOpenReq {
+          onblocked: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+          result: IDBDatabase;
+          error: DOMException | null;
+        }
+        const holder: { req: FakeOpenReq | null } = { req: null };
+        const mockIdb = {
+          open: vi.fn(() => {
+            const req: FakeOpenReq = {
+              onblocked: null,
+              onsuccess: null,
+              onerror: null,
+              onupgradeneeded: null,
+              result: fakeDb,
+              error: null,
+            };
+            holder.req = req;
+            return req as unknown as IDBOpenDBRequest;
+          }),
+        } as unknown as IDBFactory;
+
+        const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+          indexedDB: mockIdb,
+          dbName: "casaops-test-blocked-to-upgrade",
+          openBlockedTimeoutMs: 500,
+          openTimeoutMs: 2000,
+          transactionTimeoutMs: 3000,
+          validatePayload: validateSyntheticPayload,
+        });
+
+        const loadPromise = adapter.load();
+        // Blocking tab initially blocks open -> arms 500ms blockedTimer
+        holder.req?.onblocked?.(new Event("blocked"));
+        await vi.advanceTimersByTimeAsync(200);
+        // Blocking tab closes -> onupgradeneeded begins (must clear blockedTimer!)
+        holder.req?.onupgradeneeded?.({} as IDBVersionChangeEvent);
+        // Advance past original 500ms blockedTimer -> must NOT fail with UPGRADE_BLOCKED
+        await vi.advanceTimersByTimeAsync(600);
+        holder.req?.onsuccess?.(new Event("success"));
+
+        const res = await loadPromise;
+        expect(res.ok).toBe(true);
+        adapter.close();
+      } finally {
+        vi.useRealTimers();
       }
     });
 

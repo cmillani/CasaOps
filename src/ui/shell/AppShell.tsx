@@ -5,7 +5,7 @@ import { getEntity } from "../../domain";
 import type { CaptureContext } from "../capture/types";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
-import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import { getUnsavedStateCopy, useCasaOpsApp, useIsDesktop } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./AppShell.module.css";
 import { DataBackupMenu } from "./DataBackupMenu";
@@ -424,8 +424,8 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
             <div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
               <p className={styles.bannerMessage}>
                 {unsavedState.pendingRemoteRevision !== null
-                  ? "Browser storage is full, and another tab saved newer changes — download an unsaved backup or discard & reload."
-                  : "Browser storage is full — your latest change is not saved locally."}
+                  ? getUnsavedStateCopy(unsavedState.reason).conflictBannerMessage
+                  : getUnsavedStateCopy(unsavedState.reason).bannerMessage}
               </p>
               <div className={styles.bannerActions}>
                 <button
