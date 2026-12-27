@@ -48,7 +48,7 @@ The feature ships in **two phases inside this single spec**:
 1. `src/domain/` stays pure: geometry, validation, migrations, and rollups use no DOM, canvas, IndexedDB, or network APIs.
 2. Region coordinates are **normalized to `[0, 1]`** relative to the plan image width/height, so replacing or re-rasterizing an image never rescales stored geometry.
 3. Image bytes never enter `CasaOpsGraph`; the graph stores only a `media_ref` (`{ id, sha256, mime, width, height, byte_size }`).
-4. Zoom/pan must not trigger React re-renders of region shapes: the canvas applies a single transform per animation frame (§6.6).
+4. Zoom/pan must not trigger React re-renders of region shapes: the canvas applies a single transform per animation frame (§6.9).
 5. All colors come from `src/ui/styles/tokens.css`; the prototype's hardcoded palette is non-normative.
 
 ---
@@ -68,15 +68,17 @@ export interface Fixture {
   readonly id: EntityId;
   readonly title: string;            // e.g., "Fridge", "Wardrobe" (synthetic)
   readonly kind: FixtureKind;
-  readonly space_id: EntityId;       // exactly one IN_SPACE target
+  readonly space_id: EntityId;       // canonical persisted form of the single Fixture IN_SPACE edge
   readonly notes?: string;
   readonly created_at: IsoTimestamp;
   readonly updated_at: IsoTimestamp;
 }
 ```
 
+- **Canonical representation:** the `Fixture → Space` `IN_SPACE` relationship of `docs/domain-model.md` §4 is persisted **only** as the required `space_id` field (never as an entry in the `IN_SPACE` edge array), which structurally enforces "exactly one". Domain queries expose it as an `IN_SPACE` relationship so views treat it uniformly.
 - A `Fixture` has **no status** and **never propagates blocking**. It survives the completion, deferral, or cancellation of any `Deliverable` that targets it.
 - Deleting a `Space` that still contains `Fixture`s is rejected with `SPACE_HAS_FIXTURES` (user must move or delete them first), mirroring existing delete-guard patterns.
+- Deleting a `Space` without fixtures **unbinds** (but keeps) any room region bound to it, which becomes an *unbound room region*, and clears `FloorPlan.space_id` on any floor that referenced it.
 - Deleting a `Fixture` removes its `TARGETS` edges and unbinds (but keeps) its region, which becomes an *unbound component region*.
 
 ### 2.2 `TARGETS` Edge (`Deliverable → Fixture`, `N:N`)
@@ -132,10 +134,17 @@ export interface Region {
 6. A bound component region's `Fixture.space_id` must equal the `Space` bound to the room region containing the component's centroid **when such a room region exists**; otherwise validation emits a non-blocking `FIXTURE_ROOM_MISMATCH` review warning (never an error, so imports never fail on imperfect geometry).
 
 ### 2.5 Derived Queries (pure)
-- `getRegionRollup(graph, derived, regionId)` → `{ open: number; actionable: number; blocked: number; waiting: number; highest_priority?: Priority }` over items **directly** in the bound `Space` (`IN_SPACE`) plus tasks `FULFILLS`-linked to deliverables in that `Space` (deduplicated, excluding `done`/`canceled`, `deferred` counted separately). For component regions: deliverables `TARGETS`-linked to the `Fixture` plus their fulfilling tasks.
+- `getRegionRollup(graph, derived, regionId)` → `{ open: number; actionable: number; blocked: number; waiting: number; deferred: number; highest_priority?: Priority }`.
+  - **Room regions** aggregate, deduplicated: (a) `Deliverable`s/`Task`s with `IN_SPACE` to the bound `Space`; (b) `Deliverable`s that `TARGETS` any `Fixture` whose `space_id` is the bound `Space` (derived spatial context, §2.2); (c) `Task`s that `FULFILLS` any deliverable from (a) or (b).
+  - **Component regions** aggregate `Deliverable`s `TARGETS`-linked to the bound `Fixture` plus their fulfilling `Task`s.
+  - `open`, `actionable`, `blocked`, `waiting`, and `highest_priority` exclude `done`, `canceled`, and `deferred` items; `deferred` counts directly or effectively deferred items separately.
 - `getEntityRegions(graph, entityId)` → all confirmed regions (any floor) a `Task`/`Deliverable` maps to: via `IN_SPACE` rooms, via `TARGETS` components, and via `FULFILLS` (a task inherits its deliverables' regions).
 - `getUnmappedOpenItems(graph, derived)` → open `Task`/`Deliverable`s with zero mapped regions ("Not on the map yet").
-- `fixtureRoomFromCentroid(regions, componentRegion)` → room region containing the polygon centroid (ties: smallest area).
+- `resolveFixtureSpace(graph, componentRegion)` → `{ space_id } | { needs_space: true }`, evaluated in order:
+  1. the bound room region (same floor) containing the polygon centroid (ties: smallest area);
+  2. otherwise the bound room region with the largest polygon overlap (`> 0`);
+  3. otherwise the floor's `FloorPlan.space_id` when set;
+  4. otherwise `needs_space: true` — the UI must ask the user to pick a `Space` before the `Fixture` can be created (§3.3, §6.5, §6.8).
 
 ---
 
@@ -175,7 +184,7 @@ export interface Region {
 ### 3.3 Applying an Import (`planBlueprintImport` → preview → commit)
 - **Confidence thresholds** (domain constants, user-adjustable later): `ROOM_CONFIRM_THRESHOLD = 0.85`, `COMPONENT_CONFIRM_THRESHOLD = 0.75`. A region with `confidence >= threshold` imports as `confirmed`; below threshold or missing confidence from an automated source imports as `suggested`.
 - **Room auto-binding:** a room region binds to an existing `Space` whose title matches the label case-/accent-insensitively and uniquely; otherwise it stays unbound and the preview offers *Bind to existing Space* / *Create Space*.
-- **Component binding:** confirmed component regions create a `Fixture` (title = label, kind, `space_id` from §2.5 centroid rule). Suggested component regions create no `Fixture` until confirmed.
+- **Component binding:** confirmed component regions create a `Fixture` (title = label, kind, `space_id` from `resolveFixtureSpace`, §2.5). A confirmed component whose resolution returns `needs_space` is downgraded to `suggested` with reason *"Pick a room"* so the import never creates a `Fixture` without a `Space`. Suggested component regions create no `Fixture` until confirmed.
 - The preview screen lists counts (*"9 rooms · 4 need review · 23 components"*) and requires explicit **Import**; commit is a single atomic graph mutation.
 
 ---
@@ -249,7 +258,7 @@ Every entity row opens `EntityInspectionDrawer` (existing contract).
 
 ### 6.5 Detection Review
 - `suggested` regions render with a dashed outline and a *Suggested* tag; they are excluded from rollups (§2.4 rule 5).
-- Selecting one shows **Confirm**, **Reject** (deletes the region), and **Edit** (enters Edit mode on it). Confirming a component creates its `Fixture`.
+- Selecting one shows **Confirm**, **Reject** (deletes the region), and **Edit** (enters Edit mode on it). Confirming a component creates its `Fixture`; when `resolveFixtureSpace` returns `needs_space`, **Confirm** first opens a `Space` picker and only creates the `Fixture` after a choice. **Accept all** skips such regions and reports them (*"3 need a room"*).
 - A review chip (*"4 to review"*) opens a sequential queue (next/previous) covering `suggested` and `needs_review` regions; **Accept all** confirms every remaining suggestion after a confirmation dialog stating the count.
 
 ### 6.6 Link on Map
@@ -271,7 +280,7 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 ### 6.8 Edit Regions Mode
 - Drag corner handles to reshape; drag the body to move; geometry clamped to `[0, 1]`.
 - **Draw room** / **Draw component**: click/tap vertices; finish by clicking the first vertex or pressing `Enter`; `Esc` cancels; fewer than 3 vertices or invalid polygons are rejected inline.
-- New component regions auto-assign their `Fixture.space_id` via the centroid rule; the user can override.
+- New component regions auto-assign their `Fixture.space_id` via `resolveFixtureSpace` (§2.5); on `needs_space` the drawing flow ends in a `Space` picker; the user can always override.
 - Rename, change kind, bind/unbind entity, delete region. Every geometry edit is a single undoable mutation committed on pointer-up (no per-pixel persistence).
 
 ### 6.9 Performance Contract
@@ -292,7 +301,10 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 
 1. **Schema bump:** `SCHEMA_VERSION` `1 → 2`. The `v1 → v2` migration adds empty `fixtures`, `targets` edge array, `floor_plans`, and `regions` collections; it is pure, idempotent, and covered by migration tests.
 2. **`BlueprintMediaStore`:** plan image `Blob`s are stored in a dedicated IndexedDB object store `media` keyed by `MediaRef.id` (added via `dbVersion` upgrade; the reserved `attachments` store stays reserved for `#14`). Writes verify `sha256`.
-3. **JSON export:** the envelope gains an optional top-level `media` section: `{ [mediaId]: { mime, sha256, data_base64 } }`. Export offers *Include floor plans* (default on). Import validates every hash; a missing or mismatching media entry imports the graph but marks the floor *Image missing* with a re-upload CTA.
+3. **JSON export (envelope allowlist change):** `SnapshotEnvelope` v2 widens the strict top-level key allowlist of `docs/specs/local-storage-and-backup.md` from `schema_version`, `exported_at`, `payload` to also accept an **optional** `media` key — valid only when `schema_version >= 2` (a v1 envelope with `media` is still rejected as an unknown key). Shape: `{ [mediaId]: { mime, sha256, data_base64 } }`, validated strictly (unknown keys rejected, `sha256` recomputed on import).
+   - Export offers *Include floor plans* (default on) and shows the estimated file size; base64 adds ~33%, so the export warns above `25 MB` total media and refuses above `100 MB` (suggesting export without floor plans).
+   - Import validates every hash; a missing or mismatching media entry imports the graph but marks the floor *Image missing* with a re-upload CTA.
+   - Relationship to `#14`: the planned `.zip` full backup (`docs/domain-model.md` §8.1) may later carry the same media as binary files; when it lands, the `.zip` format becomes the recommended full backup and the JSON `media` section stays supported for import compatibility.
 4. **Orphan cleanup:** media without a referencing `FloorPlan` is deleted after successful commit of the mutation that orphaned it.
 5. **Client-side sync (`#15`):** `FloorPlan`, `Region`, and `Fixture` records sync as graph data; the `media` section and `Blob`s are **never** written to the Firestore graph document (keeps `MAX_CLOUD_SYNC_BYTES` budget). Until Phase 2, another device receiving a `FloorPlan` without local media shows *Image not on this device* with import/re-upload CTA.
 
@@ -312,7 +324,7 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 > [!IMPORTANT]
 > Phase 2 introduces server-side compute. AGENTS.md §4 currently defines CasaOps as a zero-backend static PWA. **Phase 2 implementation must not start until a separate `docs:` PR amends AGENTS.md §4** (scope of allowed Firebase services, privacy guarantees, cost ceiling) and that amendment is approved.
 
-1. **Upload:** the plan image is uploaded to a private Firebase Storage path scoped to the authenticated user (`users/{uid}/media/{sha256}`), protected by Storage security rules with emulator tests (mirroring `tests/firestore.rules.test.ts`).
+1. **Upload:** the plan image is uploaded to a private Firebase Storage path scoped to the household used by client-side sync (`households/{householdId}/media/{sha256}`, matching `docs/specs/client-side-sync.md`), readable and writable only by that household's authorized members per Storage security rules with emulator tests (mirroring `tests/firestore.rules.test.ts`).
 2. **Segmentation job:** a server-side function receives the Storage path and returns a `blueprint_import.v1` document (identical schema → identical client review flow, §3.3). The client never trusts server output without running `validateBlueprintImport`.
 3. **Graph reference:** `MediaRef` gains optional `remote: { provider: "firebase_storage"; path: string }`; the Firestore graph document stores only the reference.
 4. **Open risks to verify before amendment:** Firebase plan requirements (Cloud Functions and Storage may require the pay-as-you-go *Blaze* plan — unverified), model/provider choice and per-image cost, data-retention policy for uploaded plans, and offline behavior (Phase 1 import path must remain available).
@@ -333,17 +345,17 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 1. **AC-1 (Schema & Migration):** Loading a v1 snapshot migrates to v2 with empty `fixtures`, `targets`, `floor_plans`, `regions`; re-running is a no-op; invalid region geometry is rejected with structured issues.
 2. **AC-2 (Fixture Semantics):** A `Fixture` has exactly one `Space`, no status, never blocks, survives completion/cancellation of targeting deliverables, and blocks `Space` deletion with `SPACE_HAS_FIXTURES`.
 3. **AC-3 (Import Validation):** `validateBlueprintImport` accepts the synthetic sample, rejects unknown format/version/keys, duplicate keys, out-of-range or degenerate polygons, and reports all issues at once; nothing persists on failure.
-4. **AC-4 (Thresholds & Binding):** Regions at/above threshold import `confirmed`, below as `suggested`; rooms auto-bind on unique case-/accent-insensitive title match; confirmed components create `Fixture`s in the centroid room.
+4. **AC-4 (Thresholds & Binding):** Regions at/above threshold import `confirmed`, below as `suggested`; rooms auto-bind on unique case-/accent-insensitive title match; confirmed components create `Fixture`s in the `Space` returned by `resolveFixtureSpace`, and components resolving to `needs_space` import as `suggested` (never creating a `Fixture` without a `Space`).
 5. **AC-5 (Overview):** Rooms show priority tint and open/blocked badges from `getRegionRollup`; suggested regions never contribute; small-room labels hide below `56×24px` on screen while badges stay.
 6. **AC-6 (Room Focus):** Selecting a room flies to it, blurs and washes everything outside, shows only its components, and opens the panel with direct and via-deliverable items.
 7. **AC-7 (Component Focus):** Selecting a component washes the outside without blur, pulses its outline, pins its label, dashes its parent room, and lists targeting deliverables with their tasks.
 8. **AC-8 (Item Focus):** Selecting a task/deliverable highlights every mapped region on the floor (including regions inherited via `FULFILLS`) and shows per-floor counts for other floors.
 9. **AC-9 (Link on Map):** All five rows of the §6.6 table produce exactly the specified edge (or warning + fallback), with undo; unbound/suggested regions are not pickable.
 10. **AC-10 (Not on the Map Yet):** The list equals `getUnmappedOpenItems` and items disappear from it immediately after linking.
-11. **AC-11 (Detection Review):** Confirm/Reject/Edit and Accept all behave per §6.5, including `Fixture` creation on component confirmation.
+11. **AC-11 (Detection Review):** Confirm/Reject/Edit and Accept all behave per §6.5, including `Fixture` creation on component confirmation, the `Space` picker for `needs_space` components, and **Accept all** skipping and reporting them.
 12. **AC-12 (Edit Mode):** Drawing, reshaping, moving, renaming, retyping, binding, and deleting regions work with mouse, touch, and keyboard finish/cancel, each committed as one undoable mutation.
 13. **AC-13 (Plan Replacement):** Replacing an image keeps all regions; aspect-ratio change > 2% flags all floor regions `needs_review` and shows the review banner.
-14. **AC-14 (Storage & Backup):** Plan images persist as `Blob`s outside the graph; JSON export includes a hash-verified `media` section when enabled; import without media degrades to *Image missing*; sync never writes media into the Firestore graph document.
+14. **AC-14 (Storage & Backup):** Plan images persist as `Blob`s outside the graph; JSON export includes a hash-verified optional `media` section (v2 envelope allowlist) with size warning/limit; import without media degrades to *Image missing*; sync never writes media into the Firestore graph document.
 15. **AC-15 (Performance):** Zoom/pan on the populated synthetic fixture performs no React re-render of regions during the gesture and meets the §6.9 frame budget probe.
 16. **AC-16 (Accessibility & Motion):** Regions are keyboard-focusable with descriptive names; the region list alternative exposes identical data; `prefers-reduced-motion` disables fly-to and pulse.
 17. **AC-17 (Visual Invariants):** All §8 scenarios pass `npm run test:e2e` contrast, geometry, and non-occlusion checks in light/dark × mobile/desktop.
@@ -373,6 +385,6 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 Adding `Fixture` and `TARGETS` changes several "6 entities / 7 edges" statements. Each implementation slice must update the affected spec in the same PR:
 
 - `docs/specs/domain-engine.md` — `CasaOpsGraph` v2 types, validation codes (`SPACE_HAS_FIXTURES`, `FIXTURE_ROOM_MISMATCH`), derived queries (§2.5).
-- `docs/specs/local-storage-and-backup.md` — `SCHEMA_VERSION = 2`, migration, `media` store and export section.
+- `docs/specs/local-storage-and-backup.md` — `SCHEMA_VERSION = 2`, migration, `media` object store, and the v2 envelope allowlist accepting the optional top-level `media` key (§7.3).
 - `docs/specs/client-side-sync.md` — entity map diffing includes `fixtures`; media exclusion restated.
 - `docs/ux-views.md` / `docs/specs/entity-explorer-ui.md` — `List | Map` toggle, `TARGETS` UI intent row (*"Fixtures this delivers"*), Fixture section in `Space` Detail. `Fixture` is **not** a seventh Explore perspective in Phase 1; it is reachable from `Space` Detail, the map, and Quick Search.

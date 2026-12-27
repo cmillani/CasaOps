@@ -87,7 +87,7 @@ Represents a person, helper, contractor, vendor, or service provider you coordin
 ### 3.7 `Fixture` (Persistent Physical Item in a Space)
 Represents a durable physical item that lives in exactly one `Space` and outlasts any single piece of work (e.g., `Fridge`, `Wardrobe`, `Kitchen Sink`, `Built-in Shelf`, `Water Heater`).
 
-- **Key fields:** `title`, `kind` (`appliance | cabinetry | furniture | plumbing_fixture | lighting | electrical | opening | other`), exactly one `Space` (`IN_SPACE`), optional `notes`.
+- **Key fields:** `title`, `kind` (`appliance | cabinetry | furniture | plumbing_fixture | lighting | electrical | opening | other`), exactly one `Space` (`IN_SPACE`, persisted as a required `space_id` field), optional `notes`.
 - **No manual or computed status:** A `Fixture` is never completed; it persists when the `Deliverable`s that install, replace, or repair it become `done`, `deferred`, or `canceled`.
 - **Distinct from `Deliverable`:** A `Deliverable` is a *change* to make in the house (*"Install new wardrobe"*); a `Fixture` is the *thing* that exists there (*"Wardrobe"*). Link them with `TARGETS`.
 - **Map binding:** A `Fixture` may be bound to one component region on a floor plan (`docs/specs/house-blueprint-map.md`).
