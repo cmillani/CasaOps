@@ -793,3 +793,63 @@ test.describe("UI Invariants: Real PWA Update Lifecycle (Reload & Later)", () =>
     }
   });
 });
+
+test.describe("UI Invariants: Real-Browser IndexedDB Silent Hang Recovery", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("[mobile:dark] transitions from loading skeleton to recovery UI on silent indexedDB.open hang and recovers intact data on Retry", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "dark" });
+
+    // 1. Seed real Chromium IndexedDB with the synthetic Sample Household
+    await page.goto("/");
+    const loadSampleBtn = page.getByRole("button", { name: /Load Sample Household/i });
+    await expect(loadSampleBtn).toBeVisible();
+    await loadSampleBtn.click();
+    await expect(page.getByRole("tablist")).toBeVisible();
+
+    // 2. Simulate Chrome Android's silent indexedDB.open("casaops", 1) hang on the next page load
+    await page.addInitScript(() => {
+      const originalOpen = indexedDB.open.bind(indexedDB);
+      let hungOnce = false;
+      indexedDB.open = ((name: string, version?: number) => {
+        if (name === "casaops" && !hungOnce) {
+          hungOnce = true;
+          const req = new EventTarget() as unknown as IDBOpenDBRequest;
+          Object.defineProperties(req, {
+            onblocked: { value: null, writable: true, configurable: true },
+            onsuccess: { value: null, writable: true, configurable: true },
+            onerror: { value: null, writable: true, configurable: true },
+            onupgradeneeded: { value: null, writable: true, configurable: true },
+            readyState: { value: "pending", configurable: true },
+            error: { value: null, configurable: true },
+            result: { value: undefined, configurable: true },
+            transaction: { value: null, configurable: true },
+          });
+          return req;
+        }
+        return version === undefined ? originalOpen(name) : originalOpen(name, version);
+      }) as typeof indexedDB.open;
+    });
+
+    // 3. Reload and confirm skeleton transitions cleanly to non-destructive recovery (never volatile empty)
+    await page.reload();
+    await expect(page.getByRole("status", { name: /Loading household data/i })).toBeVisible();
+
+    const recoveryHeading = page.getByRole("heading", { name: /Local Storage Not Responding/i });
+    await expect(recoveryHeading).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Your household workspace is ready/i)).toBeHidden();
+    await maybeSaveEvidence(page, "storage-recovery-timeout-mobile-dark.png");
+
+    // Expand diagnostic details and confirm STORAGE_TIMEOUT is surfaced
+    await page.getByRole("button", { name: /Diagnostic details/i }).click();
+    await expect(page.getByText(/STORAGE_TIMEOUT/i)).toBeVisible();
+
+    // 4. Tap Retry -> second indexedDB.open hits real Chromium IndexedDB -> intact household loads!
+    await page.getByRole("button", { name: /^Retry$/i }).click();
+    await expect(page.getByRole("tablist")).toBeVisible({ timeout: 10_000 });
+    await expect(recoveryHeading).toBeHidden();
+  });
+});

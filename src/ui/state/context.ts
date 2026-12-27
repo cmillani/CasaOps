@@ -65,7 +65,8 @@ export type BootStatus =
   | "recovery_corrupt"
   | "recovery_unsupported"
   | "recovery_migration_failed"
-  | "recovery_upgrade_blocked";
+  | "recovery_upgrade_blocked"
+  | "recovery_timeout";
 
 export type DrawerScrollTarget =
   | "blocks-unlocks"

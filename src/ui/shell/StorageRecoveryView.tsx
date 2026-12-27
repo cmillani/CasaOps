@@ -24,19 +24,33 @@ export function StorageRecoveryView(): React.JSX.Element | null {
 
   const [confirmFreshOpen, setConfirmFreshOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
   const diagId = useId();
 
   if (
     bootStatus !== "recovery_corrupt" &&
     bootStatus !== "recovery_unsupported" &&
     bootStatus !== "recovery_migration_failed" &&
-    bootStatus !== "recovery_upgrade_blocked"
+    bootStatus !== "recovery_upgrade_blocked" &&
+    bootStatus !== "recovery_timeout"
   ) {
     return null;
   }
 
   const handleReload = () => {
     window.location.reload();
+  };
+
+  const handleRetry = async () => {
+    if (isRetrying) {
+      return;
+    }
+    setIsRetrying(true);
+    try {
+      await reloadFromStorage();
+    } finally {
+      setIsRetrying(false);
+    }
   };
 
   if (bootStatus === "recovery_corrupt") {
@@ -208,6 +222,62 @@ export function StorageRecoveryView(): React.JSX.Element | null {
     );
   }
 
+  if (bootStatus === "recovery_timeout") {
+    return (
+      <main className={styles.wrapper} aria-label="Storage recovery">
+        <section className={styles.card}>
+          <div className={styles.header}>
+            <span className={styles.iconBadge} aria-hidden="true">
+              <AlertTriangle size={22} />
+            </span>
+            <h1 className={styles.title}>Local Storage Not Responding</h1>
+          </div>
+          <p className={styles.description}>
+            CasaOps could not reach local browser storage in time. On mobile, this usually happens
+            when other CasaOps tabs or a paused browser session are holding the local database. Your
+            saved data has not been erased — close any other CasaOps tabs, then tap Retry.
+          </p>
+          <button
+            type="button"
+            className={styles.detailsToggle}
+            aria-expanded={diagOpen}
+            aria-controls={diagId}
+            onClick={() => setDiagOpen((prev) => !prev)}
+          >
+            <span>Diagnostic details</span>
+            {diagOpen ? (
+              <ChevronUp size={14} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={14} aria-hidden="true" />
+            )}
+          </button>
+          {diagOpen ? (
+            <pre id={diagId} className={styles.diagnosticBox}>
+              {bootError !== null ? `${bootError.code}: ${bootError.message}` : "Unknown error"}
+            </pre>
+          ) : null}
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={`${styles.button} ${styles.primaryButton}`}
+              disabled={isRetrying}
+              onClick={() => {
+                void handleRetry();
+              }}
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>{isRetrying ? "Retrying…" : "Retry"}</span>
+            </button>
+            <button type="button" className={styles.button} onClick={handleReload}>
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Reload Page</span>
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className={styles.wrapper} aria-label="Storage recovery">
       <section className={styles.card}>
@@ -225,12 +295,13 @@ export function StorageRecoveryView(): React.JSX.Element | null {
           <button
             type="button"
             className={`${styles.button} ${styles.primaryButton}`}
+            disabled={isRetrying}
             onClick={() => {
-              void reloadFromStorage();
+              void handleRetry();
             }}
           >
             <RefreshCw size={16} aria-hidden="true" />
-            <span>Retry</span>
+            <span>{isRetrying ? "Retrying…" : "Retry"}</span>
           </button>
           <button type="button" className={styles.button} onClick={handleReload}>
             <RefreshCw size={16} aria-hidden="true" />

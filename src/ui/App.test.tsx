@@ -177,6 +177,7 @@ describe("App root assembly", () => {
     { code: "UNSUPPORTED_SCHEMA_VERSION", canImport: false },
     { code: "MIGRATION_FAILED", canImport: true },
     { code: "UPGRADE_BLOCKED", canImport: false },
+    { code: "STORAGE_TIMEOUT", canImport: false },
   ])(
     "renders StorageRecoveryView with ImportBackupModal and PwaUpdateBanner during $code recovery",
     async ({ code, canImport }) => {

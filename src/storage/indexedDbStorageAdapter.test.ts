@@ -1607,6 +1607,282 @@ describe("IndexedDbStorageAdapter", () => {
       }
     });
 
+    it("resolves STORAGE_TIMEOUT when indexedDB.open hangs silently without onblocked, closes any late handle, and retries cleanly", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        interface FakeOpenReq {
+          onblocked: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+          result: IDBDatabase;
+          error: DOMException | null;
+        }
+
+        const lateCloseSpy = vi.fn();
+        const lateDb = {
+          close: lateCloseSpy,
+          onversionchange: null,
+          onclose: null,
+        } as unknown as IDBDatabase;
+
+        const realIdb = new IDBFactory();
+        let attempt = 0;
+        const firstHolder: { req: FakeOpenReq | null } = { req: null };
+        const mockIdb = {
+          open: vi.fn((name: string, version?: number) => {
+            attempt += 1;
+            if (attempt === 1) {
+              const req: FakeOpenReq = {
+                onblocked: null,
+                onsuccess: null,
+                onerror: null,
+                onupgradeneeded: null,
+                result: lateDb,
+                error: null,
+              };
+              firstHolder.req = req;
+              // Never fires onblocked, onsuccess, or onerror — mimics Chrome Android frozen-tab hang
+              return req as unknown as IDBOpenDBRequest;
+            }
+            return realIdb.open(name, version);
+          }),
+        } as unknown as IDBFactory;
+
+        const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+          indexedDB: mockIdb,
+          dbName: "casaops-test-silent-open-hang",
+          openTimeoutMs: 1200,
+          validatePayload: validateSyntheticPayload,
+        });
+
+        const firstLoad = adapter.load();
+        await vi.advanceTimersByTimeAsync(1200);
+        const firstRes = await firstLoad;
+
+        expect(firstRes.ok).toBe(false);
+        if (!firstRes.ok) {
+          expect(firstRes.error.code).toBe("STORAGE_TIMEOUT");
+          expect(firstRes.error.message).toContain("1200ms");
+        }
+
+        // Late-arriving handle from the timed-out open must be closed immediately
+        firstHolder.req?.onsuccess?.(new Event("success"));
+        expect(lateCloseSpy).toHaveBeenCalledTimes(1);
+
+        // Retry after switching to real timers must open cleanly (dbPromise was cleared)
+        vi.useRealTimers();
+        const retryRes = await adapter.load();
+        expect(retryRes.ok).toBe(true);
+        if (retryRes.ok) {
+          expect(retryRes.value.snapshot).toBeNull();
+        }
+        adapter.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("resolves STORAGE_TIMEOUT when an IndexedDB read or write transaction stalls, aborts tx, evicts cached DB, and retries cleanly", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const abortSpy = vi.fn();
+        const closeStalledDbSpy = vi.fn();
+        const stalledTx = {
+          oncomplete: null as ((ev: Event) => void) | null,
+          onerror: null as ((ev: Event) => void) | null,
+          onabort: null as ((ev: Event) => void) | null,
+          error: null,
+          abort: abortSpy,
+          objectStore: () => ({
+            get: () => ({ onsuccess: null, onerror: null, result: undefined }),
+            getKey: () => ({ onsuccess: null, onerror: null, result: undefined }),
+            put: () => ({ onsuccess: null, onerror: null }),
+            delete: () => ({ onsuccess: null, onerror: null }),
+          }),
+        };
+        const txSpy = vi.fn(() => stalledTx);
+        const stalledDb = {
+          close: closeStalledDbSpy,
+          onversionchange: null,
+          onclose: null,
+          transaction: txSpy,
+        } as unknown as IDBDatabase;
+
+        const realIdb = new IDBFactory();
+        let openCount = 0;
+        const mockIdb = {
+          open: vi.fn((name: string, version?: number) => {
+            openCount += 1;
+            if (openCount === 1 || openCount === 2) {
+              const req = {
+                onblocked: null,
+                onsuccess: null as ((ev: Event) => void) | null,
+                onerror: null,
+                onupgradeneeded: null,
+                result: stalledDb,
+                error: null,
+              };
+              queueMicrotask(() => {
+                req.onsuccess?.(new Event("success"));
+              });
+              return req as unknown as IDBOpenDBRequest;
+            }
+            return realIdb.open(name, version);
+          }),
+        } as unknown as IDBFactory;
+
+        const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+          indexedDB: mockIdb,
+          dbName: "casaops-test-tx-hang",
+          transactionTimeoutMs: 800,
+          validatePayload: validateSyntheticPayload,
+        });
+
+        // 1. Stalled readonly transaction on load()
+        const loadPromise = adapter.load();
+        await vi.waitFor(() => expect(txSpy).toHaveBeenCalledTimes(1));
+        await vi.advanceTimersByTimeAsync(800);
+        const loadRes = await loadPromise;
+        expect(loadRes.ok).toBe(false);
+        if (!loadRes.ok) {
+          expect(loadRes.error.code).toBe("STORAGE_TIMEOUT");
+        }
+        expect(abortSpy).toHaveBeenCalledTimes(1);
+        expect(closeStalledDbSpy).toHaveBeenCalledTimes(1);
+
+        // 2. Stalled readwrite transaction on save() (wait for async sha256Hex + openDatabase first)
+        const savePromise = adapter.save(makeSnapshot({ label: "Stalled Save" }));
+        await vi.waitFor(() => expect(txSpy).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(800);
+        const saveRes = await savePromise;
+        expect(saveRes.ok).toBe(false);
+        if (!saveRes.ok) {
+          expect(saveRes.error.code).toBe("STORAGE_TIMEOUT");
+        }
+        expect(abortSpy).toHaveBeenCalledTimes(2);
+        expect(closeStalledDbSpy).toHaveBeenCalledTimes(2);
+
+        // 3. Cached DB was evicted, so next call opens a fresh healthy connection
+        vi.useRealTimers();
+        const healthySave = await adapter.save(makeSnapshot({ label: "Healthy Save" }));
+        expect(healthySave.ok).toBe(true);
+        adapter.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("releases cached IDBDatabase handle on visibilitychange (hidden), freeze, and pagehide, then transparently reopens on next op", async () => {
+      const realIdb = new IDBFactory();
+      const closeSpies: Array<ReturnType<typeof vi.fn>> = [];
+      let openCount = 0;
+
+      const wrappedIdb = {
+        open: vi.fn((name: string, version?: number) => {
+          openCount += 1;
+          const req = realIdb.open(name, version);
+          req.addEventListener("success", () => {
+            const db = req.result;
+            const origClose = db.close.bind(db);
+            const spy = vi.fn(() => origClose());
+            db.close = spy;
+            closeSpies.push(spy);
+          });
+          return req;
+        }),
+      } as unknown as IDBFactory;
+
+      const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: wrappedIdb,
+        dbName: "casaops-test-lifecycle-release",
+        validatePayload: validateSyntheticPayload,
+      });
+
+      const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      );
+      const setVisibility = (state: "visible" | "hidden") => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: state,
+        });
+      };
+
+      try {
+        // Initial save opens handle #1
+        const s1 = await adapter.save(makeSnapshot({ label: "Lifecycle Alpha" }));
+        expect(s1.ok).toBe(true);
+        expect(openCount).toBe(1);
+        expect(closeSpies[0]).not.toHaveBeenCalled();
+
+        // Hide tab -> idle connection #1 is released immediately
+        setVisibility("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+
+        // Become visible and load -> transparently reopens handle #2
+        setVisibility("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+        const l1 = await adapter.load();
+        expect(l1.ok).toBe(true);
+        expect(openCount).toBe(2);
+        expect(closeSpies[1]).not.toHaveBeenCalled();
+
+        // Freeze event -> releases handle #2
+        document.dispatchEvent(new Event("freeze"));
+        expect(closeSpies[1]).toHaveBeenCalledTimes(1);
+
+        // Next load reopens handle #3
+        const l2 = await adapter.load();
+        expect(l2.ok).toBe(true);
+        expect(openCount).toBe(3);
+
+        // Pagehide event -> releases handle #3
+        window.dispatchEvent(new Event("pagehide"));
+        expect(closeSpies[2]).toHaveBeenCalledTimes(1);
+
+        // Verify data survived all releases intact
+        const l3 = await adapter.load();
+        expect(l3.ok).toBe(true);
+        if (l3.ok) {
+          expect(l3.value.snapshot?.payload.label).toBe("Lifecycle Alpha");
+        }
+
+        adapter.close();
+      } finally {
+        if (originalVisibilityDescriptor !== undefined) {
+          Object.defineProperty(document, "visibilityState", originalVisibilityDescriptor);
+        } else {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "visible",
+          });
+        }
+      }
+    });
+
+    it("rejects invalid openTimeoutMs and transactionTimeoutMs options with INVALID_INPUT", async () => {
+      const badOpen = new IndexedDbStorageAdapter<SyntheticPayload>({
+        validatePayload: validateSyntheticPayload,
+        openTimeoutMs: 0,
+      });
+      const badTx = new IndexedDbStorageAdapter<SyntheticPayload>({
+        validatePayload: validateSyntheticPayload,
+        transactionTimeoutMs: -50,
+      });
+
+      const r1 = await badOpen.load();
+      const r2 = await badTx.load();
+      expect(r1.ok).toBe(false);
+      expect(r2.ok).toBe(false);
+      if (!r1.ok) expect(r1.error.code).toBe("INVALID_INPUT");
+      if (!r2.ok) expect(r2.error.code).toBe("INVALID_INPUT");
+      badOpen.close();
+      badTx.close();
+    });
+
     it("covers save schema/payload validation, clear & commitImport & restore edge cases, and onupgradeneeded quota error", async () => {
       const idb = new IDBFactory();
       const dbName = "casaops-test-edge-cases";

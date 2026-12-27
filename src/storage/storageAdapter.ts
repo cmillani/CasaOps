@@ -27,6 +27,7 @@ export type StorageErrorCode =
   | "STORAGE_UNAVAILABLE"
   | "DATABASE_VERSION_MISMATCH"
   | "UPGRADE_BLOCKED"
+  | "STORAGE_TIMEOUT"
   | "TRANSACTION_ABORTED";
 
 export interface StorageError {

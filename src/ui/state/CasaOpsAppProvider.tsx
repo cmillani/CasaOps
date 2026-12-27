@@ -247,6 +247,8 @@ function mapBootErrorToStatus(code: StorageError["code"]): BootStatus {
     case "UPGRADE_BLOCKED":
     case "DATABASE_VERSION_MISMATCH":
       return "recovery_upgrade_blocked";
+    case "STORAGE_TIMEOUT":
+      return "recovery_timeout";
     default:
       return "recovery_corrupt";
   }
@@ -790,7 +792,11 @@ export function CasaOpsAppProvider({
       }
 
       if (!saved.ok) {
-        if (saved.error.code === "QUOTA_EXCEEDED" || saved.error.code === "STORAGE_UNAVAILABLE") {
+        if (
+          saved.error.code === "QUOTA_EXCEEDED" ||
+          saved.error.code === "STORAGE_UNAVAILABLE" ||
+          saved.error.code === "STORAGE_TIMEOUT"
+        ) {
           const nextUnsaved: UnsavedState = {
             graph: nextGraph,
             pendingRemoteRevision: unsavedStateRef.current?.pendingRemoteRevision ?? null,
@@ -804,7 +810,9 @@ export function CasaOpsAppProvider({
           const storageMessage =
             saved.error.code === "QUOTA_EXCEEDED"
               ? "Browser storage is full — your latest change is not saved locally."
-              : "Browser storage is unavailable — download an unsaved backup to keep your latest change.";
+              : saved.error.code === "STORAGE_TIMEOUT"
+                ? "Local browser storage stopped responding — close other CasaOps tabs, then retry saving or download an unsaved backup."
+                : "Browser storage is unavailable — download an unsaved backup to keep your latest change.";
           setErrorNotice(storageMessage);
           return { ok: false, message: storageMessage };
         }
