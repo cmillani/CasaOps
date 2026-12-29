@@ -727,14 +727,14 @@ Cloud Sync reuses the existing `DataBackupMenu` header slot (no second header bu
   4. `sync.status === "error"` → Desktop: `Sync · Paused`, Mobile: Cloud icon + red dot, `aria-label`: `"Cloud sync paused — tap for details"`
   5. `sync.status === "access_pending"` / `"household_select"` / `"initial_link"` → Desktop: `Sync · Connect`, Mobile: Cloud icon + amber dot, `aria-label`: `"Cloud sync — finish connecting"`
   6. `sync.status === "offline_pending"` → Desktop: `Saved Offline`, Mobile: CloudOff icon + amber dot, `aria-label`: `"Saved offline — will sync when online"`
-  7. `sync.status === "syncing"` / `"connecting"` → Desktop: `Syncing…`, Mobile: Cloud icon, `aria-label`: `"Syncing household"`
+  7. `sync.status === "syncing"` / `"connecting"` → Desktop: `Signing in…` / `Connecting…` / `Syncing…`, Mobile: spinning sync indicator (or `<Cloud>` + static info badge under `prefers-reduced-motion: reduce`) + `3px` header hairline progress bar (suppressed while full-canvas initial loading is shown), phase-aware `aria-label` (see [docs/specs/progress-indicators.md](./progress-indicators.md) §4.3)
   8. `sync.status === "synced"` → Desktop: `Synced`, Mobile: CloudCheck icon (no nagging dot!), `aria-label`: `"Cloud sync up to date"`
   9. `sync.status === "local_only"` → Existing local backup status (`Backup · Up to date` / `Backup · N changes`)
 
 ### 6.2 Onboarding Discoverability & Queued-Sync Feedback
 
 - **Empty State & Sample Household Banner (`local_only`):** When Cloud Sync is configured and the user is signed out on a fresh or demo device, display a calm secondary CTA: `Sign in with Google to load your household` alongside the existing onboarding actions—so mobile users don't have to hunt inside an icon-only header menu. If popup blocking or a sign-in error occurs from this CTA, surface the recovery message visibly on screen (via `errorNotice` / inline alert right below the CTA, never trapped only inside the closed `Data & Sync` popover).
-- **Initial Pull Loading State:** While `is_initial_pull_loading === true` on an empty/demo device, render a calm inline status panel (*"Loading your household from Cloud Sync…"*) instead of an empty list with only a tiny header icon.
+- **Initial Pull Loading State:** While `is_initial_pull_loading === true` on an empty/demo device, `AppShell` renders the staged `InitialSyncLoadingCard` across all pillars (`Focus`, `Explore`, `Graph`) with `5s` stall actions and bounded `15s` timeout recovery (see [docs/specs/progress-indicators.md](./progress-indicators.md) §4.2).
 - **Queued Offline Sync Toast:** When `queued_sync_completed_seq` increments after queued offline edits successfully sync, show a transient 3-second `--z-toast` (*"Offline changes synced"*) anchored above `var(--mobile-bottom-clearance)` so mobile users stepping out of a basement receive clear confirmation.
 
 ### 6.3 `Data & Sync` Popover Layout (`--z-dropdown`)
@@ -747,10 +747,10 @@ When configured, `DataBackupMenu` becomes **Data & Sync**, showing a compact **C
   - Household header: `<household_name> · <N> member(s)` + signed-in account line (`Signed in as <email or display_name>`) so users can verify privacy and access at a glance.
   - Status line:
     - `synced`: `Synced · <short timestamp>`
-    - `syncing`: `Syncing changes…`
+    - `syncing` / `connecting`: staged `StageStatusPanel` (`Waiting for Google sign-in…`, `Checking household access…`, `Downloading household changes…`, `Updating household on this device…`, `Uploading household changes…`, or `Syncing household…`, plus `5s` slow-sync detail; see [docs/specs/progress-indicators.md](./progress-indicators.md) §4.3)
     - `offline_pending`: `Saved on this device — will sync automatically when you're back online.`
   - **80% size notice (popover only, never in header):** When `payload_size_status === "warning"`, show a calm muted note: *"Household plan is at ~80% of the cloud sync size limit. Trim old notes or archive completed items if needed."*
-  - Actions: **`Sync Now`** (stays enabled in `offline_pending` and `synced` for immediate manual retry; disabled only while `syncing`) + **`Sign Out`** (opens Sign Out confirmation inside `SyncModal`).
+  - Actions: **`Sync Now`** (stays enabled in `offline_pending` and `synced` for immediate manual retry; disabled with inline spinner + `Syncing…` while `syncing`) + **`Sign Out`** (opens Sign Out confirmation inside `SyncModal`).
 - **`conflict`:** Calm alert box: *"Two versions found — sync is paused so nothing is overwritten. New edits stay saved on this device until you choose."* + `Review & Choose` button + `Sign Out`.
 - **`error`:** Plain-language recovery message tailored to the error:
   - `UNSUPPORTED_REMOTE_SCHEMA`: *"Your household was updated by a newer version of CasaOps. Reload to update this app — your local edits stay safe on this device."* (+ `Reload App` button)
