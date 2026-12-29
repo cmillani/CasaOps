@@ -374,6 +374,7 @@ describe("QueueRow", () => {
         in_space: [],
         in_bundle: [],
         has_contact: [],
+        targets: [],
       },
     };
     const ctx = createMockAppContext({ graph, today: "2026-04-10" });
