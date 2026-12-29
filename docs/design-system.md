@@ -12,13 +12,13 @@ All visual tokens live exclusively in [`src/ui/styles/tokens.css`](../src/ui/sty
 
 | Prefix | Domain | Example |
 | :--- | :--- | :--- |
-| `--color-*` | Semantic canvas, surface, ink, border, accent, priority, status, and graph colors | `--color-bg`, `--color-surface`, `--color-ink`, `--color-status-overdue-ink` |
+| `--color-*` | Semantic canvas, surface, ink, border, accent, priority, status, graph, and blueprint map colors | `--color-bg`, `--color-surface`, `--color-ink`, `--color-status-overdue-ink`, `--color-map-focus-ring` |
 | `--space-*` | Spacing scale (`--space-1` through `--space-8`) | `--space-3` (`0.75rem`) |
 | `--radius-*` | Border radius scale (`--radius-sm`, `--radius-md`, `--radius-lg`) | `--radius-md` (`10px`) |
 | `--shadow-*` | Elevation shadows (`--shadow-sm`, `--shadow-md`, `--shadow-lg`) | `--shadow-md` |
 | `--font-*` | Typography stacks (`--font-sans`, `--font-mono`) | `--font-sans` |
 | `--z-*` | Official z-index elevation layers (see Section 3) | `--z-bottom-nav`, `--z-toast`, `--z-modal` |
-| Layout chrome tokens | Fixed shell geometry (`--nav-rail-width`, `--drawer-width`, `--bottom-nav-height`, `--header-height-mobile`, `--header-height-desktop`, `--touch-target-min`, `--mobile-bottom-clearance`) | `--mobile-bottom-clearance` |
+| Layout & map chrome tokens | Fixed shell geometry (`--nav-rail-width`, `--drawer-width`, `--bottom-nav-height`, `--header-height-mobile`, `--header-height-desktop`, `--touch-target-min`, `--mobile-bottom-clearance`) and blueprint tint opacity (`--map-tint-alpha`) | `--mobile-bottom-clearance`, `--map-tint-alpha` |
 
 ### 1.2 Hard CSS Token Rules (Enforced by `src/test/designSystemBoundary.test.ts`)
 
@@ -36,6 +36,7 @@ CasaOps automatically honors the user's OS color scheme (`light` default in `:ro
 2. **WCAG AA Contrast Floor (≥ 4.5:1):**
    - Primary text pairs (`--color-ink` on `--color-bg`, `--color-surface`, `--color-surface-subtle`, `--color-surface-elevated`) and muted text (`--color-ink-muted` on `--color-bg` and `--color-surface`) must achieve **≥ 4.5:1** contrast in **both** light and dark themes.
    - Accent button ink (`--color-accent-ink` on `--color-accent` and `--color-accent-strong`) and every semantic `*-bg` / `*-ink` pair (priority badges, status pills) must achieve **≥ 4.5:1** contrast in **both** light and dark themes.
+   - Blueprint map tokens (`--color-map-plan-filter`, `--color-map-wash`, `--color-map-focus-ring`, `--color-map-suggested`, `--color-map-region-stroke`, `--color-map-badge-bg` / `--color-map-badge-fg`, `--color-map-placeholder-bg`, `--color-map-handle-bg` / `--color-map-handle-stroke`, and `--map-tint-alpha`) maintain light/dark parity and ≥ 4.5:1 badge/label contrast over both light plans and dark-inverted plans.
    - Contrast is verified both statically on token pairs (`src/test/designSystemBoundary.test.ts`) and dynamically on rendered views via `@axe-core/playwright` (`color-contrast` rule) in `e2e/ui-invariants.spec.ts`.
 
 ---

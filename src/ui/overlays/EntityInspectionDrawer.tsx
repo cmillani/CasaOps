@@ -262,6 +262,8 @@ function getLiveStatusPill(
       return "Bundle";
     case "contact":
       return "Contact";
+    case "fixture":
+      return "Fixture";
   }
 }
 

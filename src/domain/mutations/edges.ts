@@ -539,3 +539,88 @@ export function removeHasContact(
     },
   });
 }
+
+export function addTargets(
+  graph: CasaOpsGraph,
+  deliverableId: EntityId,
+  fixtureId: EntityId,
+): Result<GraphMutationOutput, DomainError> {
+  const deliverableLookup = getEntity(graph, deliverableId);
+  if (deliverableLookup === null) {
+    return err({
+      code: "ENTITY_NOT_FOUND",
+      entity_id: deliverableId,
+      message: `Deliverable "${deliverableId}" does not exist in the graph.`,
+    });
+  }
+
+  const fixtureLookup = getEntity(graph, fixtureId);
+  if (fixtureLookup === null) {
+    return err({
+      code: "ENTITY_NOT_FOUND",
+      entity_id: fixtureId,
+      message: `Fixture "${fixtureId}" does not exist in the graph.`,
+    });
+  }
+
+  if (deliverableLookup.type !== "deliverable") {
+    return err({
+      code: "INVALID_EDGE_ENDPOINT",
+      entity_id: deliverableId,
+      message: `targets requires a Deliverable source, got ${deliverableLookup.type}.`,
+    });
+  }
+
+  if (fixtureLookup.type !== "fixture") {
+    return err({
+      code: "INVALID_EDGE_ENDPOINT",
+      entity_id: fixtureId,
+      message: `targets target "${fixtureId}" must be a Fixture, got ${fixtureLookup.type}.`,
+    });
+  }
+
+  if (
+    graph.edges.targets.some(
+      (edge) => edge.deliverable_id === deliverableId && edge.fixture_id === fixtureId,
+    )
+  ) {
+    return err({
+      code: "DUPLICATE_EDGE",
+      entity_id: deliverableId,
+      message: `Relationship targets(${deliverableId}, ${fixtureId}) already exists.`,
+    });
+  }
+
+  return ok({
+    graph: {
+      ...graph,
+      edges: {
+        ...graph.edges,
+        targets: [...graph.edges.targets, { deliverable_id: deliverableId, fixture_id: fixtureId }],
+      },
+    },
+  });
+}
+
+export function removeTargets(
+  graph: CasaOpsGraph,
+  deliverableId: EntityId,
+  fixtureId: EntityId,
+): Result<GraphMutationOutput, DomainError> {
+  const next = graph.edges.targets.filter(
+    (edge) => !(edge.deliverable_id === deliverableId && edge.fixture_id === fixtureId),
+  );
+  if (next.length === graph.edges.targets.length) {
+    return ok({ graph });
+  }
+
+  return ok({
+    graph: {
+      ...graph,
+      edges: {
+        ...graph.edges,
+        targets: next,
+      },
+    },
+  });
+}

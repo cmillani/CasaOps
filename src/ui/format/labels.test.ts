@@ -56,6 +56,7 @@ describe("UI labels and plain-English formatters", () => {
       task: "Task",
       bundle: "Bundle",
       contact: "Contact",
+      fixture: "Fixture",
     });
   });
 

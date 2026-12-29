@@ -4,6 +4,7 @@ import {
   makeBundle,
   makeContact,
   makeDeliverable,
+  makeFixture,
   makeGate,
   makeSpace,
   makeTask,
@@ -16,12 +17,14 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addTargets,
   removeAdvances,
   removeDependency,
   removeFulfills,
   removeHasContact,
   removeInBundle,
   removeInSpace,
+  removeTargets,
   updateBundleContactRole,
 } from "./edges";
 
@@ -622,6 +625,86 @@ describe("Typed edge mutations", () => {
         expect.objectContaining({
           ok: false,
           error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "B1" }),
+        }),
+      );
+    });
+  });
+
+  describe("AC-2: addTargets, removeTargets, and Fixture in_space exclusion", () => {
+    it("adds and idempotently removes Deliverable -> Fixture targets edges", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S1")],
+      });
+
+      const added = addTargets(graph, "D1", "FX1");
+      expect(added.ok).toBe(true);
+      if (!added.ok) return;
+      expect(added.value.graph.edges.targets).toEqual([
+        { deliverable_id: "D1", fixture_id: "FX1" },
+      ]);
+      expect(graph.edges.targets).toEqual([]);
+
+      // Duplicate rejected
+      expect(addTargets(added.value.graph, "D1", "FX1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "DUPLICATE_EDGE", entity_id: "D1" }),
+        }),
+      );
+
+      const removed = removeTargets(added.value.graph, "D1", "FX1");
+      expect(removed.ok).toBe(true);
+      if (!removed.ok) return;
+      expect(removed.value.graph.edges.targets).toEqual([]);
+
+      // Idempotent remove
+      const removedAgain = removeTargets(removed.value.graph, "D1", "FX1");
+      expect(removedAgain.ok).toBe(true);
+      if (removedAgain.ok) {
+        expect(removedAgain.value.graph).toBe(removed.value.graph);
+      }
+    });
+
+    it("rejects missing or wrong-type targets endpoints and rejects Fixture in addInSpace", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        tasks: [makeTask("T1")],
+        fixtures: [makeFixture("FX1", "S1")],
+      });
+
+      expect(addTargets(graph, "D_MISSING", "FX1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "D_MISSING" }),
+        }),
+      );
+      expect(addTargets(graph, "D1", "FX_MISSING")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "FX_MISSING" }),
+        }),
+      );
+      expect(addTargets(graph, "T1", "FX1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "T1" }),
+        }),
+      );
+      expect(addTargets(graph, "D1", "S1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "S1" }),
+        }),
+      );
+
+      // Canonical room membership for Fixture is Fixture.space_id, never edges.in_space
+      expect(addInSpace(graph, "FX1", "S1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "FX1" }),
         }),
       );
     });

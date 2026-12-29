@@ -16,7 +16,7 @@ This specification defines the complete, implementation-ready contract for the *
 1. **100% Pure Domain:** Zero imports from React, DOM, `window`, IndexedDB, Node built-ins, or network APIs. Enforced by `tsc --noEmit -p tsconfig.domain.json` (`target: ES2023`, `types: []`, `strict: true`, `noUncheckedIndexedAccess: true`).
 2. **Zero Implicit Clock or Randomness:** No function in `src/domain/` may call `Date.now()`, `new Date()` (without arguments), `Math.random()`, or `crypto.randomUUID()`. Calendar evaluation takes an explicit `today: IsoDate`, and mutations take an explicit `MutationContext` (`{ now, nextId }`).
 3. **Immutable State & Non-Throwing `Result<T, E>`:** Every mutation takes an immutable `CasaOpsGraph` and returns a [`Result<T, E>`](../../src/domain/result.ts) without mutating inputs. Failed operations leave the input graph untouched.
-4. **Full Phase 1 Persisted Schema (v1):** `CasaOpsGraph` includes all 6 entities, all 7 typed relationships, Activity Timeline entries, Pinned Reference Specs & Links, and Cancellation Review records—stored directly as the `payload` of `SnapshotEnvelope<CasaOpsGraph>` (`SCHEMA_VERSION = 1` in [`src/domain/snapshot.ts`](../../src/domain/snapshot.ts)) so Issue `#9` persists it verbatim with zero DTO translation.
+4. **Persisted Schema (v2, migrated from v1):** `CasaOpsGraph` includes all 7 entities (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`, `Fixture`), all 7 N:N typed relationships (including `TARGETS`), Activity Timeline entries, Pinned Reference Specs & Links, Cancellation Review records, `floor_plans`, and `regions`—stored directly as the `payload` of `SnapshotEnvelope<CasaOpsGraph>` (`SCHEMA_VERSION = 2` in [`src/domain/snapshot.ts`](../../src/domain/snapshot.ts), with pure v1 → v2 migration in [`src/domain/snapshotMigration.ts`](../../src/domain/snapshotMigration.ts) and optional v2+ `media` envelope map). See [`docs/specs/blueprint-map.md`](./blueprint-map.md) for full blueprint domain rules.
 5. **Single-Pass Central Derivation:** `deriveGraphState(graph, today)` computes all derived node states, blocking explanations, priorities, blast radius breakdowns, operational queues, and explorer rollups in one deterministic pass.
 
 ---
@@ -25,7 +25,8 @@ This specification defines the complete, implementation-ready contract for the *
 
 ### 2.1 Identifiers & Enums
 - `EntityId`: Non-empty trimmed string without ASCII control characters (validated via existing `validateEntityId` in `src/domain/snapshot.ts`).
-- `EntityType`: `"space" | "gate" | "deliverable" | "task" | "bundle" | "contact"`
+- `EntityType`: `"space" | "gate" | "deliverable" | "task" | "bundle" | "contact" | "fixture"`
+- `FixtureKind`: `"appliance" | "cabinetry" | "furniture" | "plumbing_fixture" | "lighting" | "electrical" | "opening" | "other"`
 - `BlockableEntityType`: `"gate" | "deliverable" | "task"`
 - `Priority`: `"P0" | "P1" | "P2" | "P3"` with strict numeric ranking `P0 (0) < P1 (1) < P2 (2) < P3 (3)`.
 - `ExecutionType`: `"diy" | "outreach" | "purchase" | "vendor" | "coordination" | "discovery"` (`null` represents `TBD`).
@@ -715,13 +716,29 @@ export function simulateDeferralImpact(
 
 ### 6.5 `simulateDeleteImpact`
 ```ts
+export type DeleteFixturesPolicy = "reject" | "move" | "delete";
+
+export interface DeleteEntityOptions {
+  readonly children_policy?: DeleteChildrenPolicy;
+  readonly fixtures_policy?: DeleteFixturesPolicy;
+  readonly move_fixtures_to?: EntityId;
+  readonly move_items_to?: EntityId;
+}
+
 export interface DeleteImpact {
   readonly allowed: boolean;
-  readonly blocked_reason: "HAS_CHILDREN_DELETE_REJECTED" | "CONTAINMENT_INCONSISTENCY" | null;
+  readonly blocked_reason:
+    | "HAS_CHILDREN_DELETE_REJECTED"
+    | "CONTAINMENT_INCONSISTENCY"
+    | "SPACE_HAS_FIXTURES"
+    | null;
   readonly deleted_ids: readonly EntityId[];
   readonly direct_child_ids: readonly EntityId[];
   readonly reparented_child_ids: readonly EntityId[];
   readonly affected_dependent_ids: readonly EntityId[]; // surviving nodes whose DEPENDS_ON edge to a deleted node will be removed
+  readonly affected_fixture_ids: readonly EntityId[];
+  readonly unbound_region_ids: readonly EntityId[];
+  readonly cleared_floor_ids: readonly EntityId[];
   readonly removed_edge_count: number;
   readonly removed_timeline_count: number;
   readonly removed_spec_count: number;
@@ -731,10 +748,10 @@ export interface DeleteImpact {
 export function simulateDeleteImpact(
   graph: CasaOpsGraph,
   entityId: EntityId,
-  options?: { readonly children_policy?: DeleteChildrenPolicy },
+  options?: DeleteEntityOptions,
 ): Result<DeleteImpact, DomainError>;
 ```
-- Returns `err(ENTITY_NOT_FOUND)` only if `entityId` does not exist; policy rejections (`HAS_CHILDREN_DELETE_REJECTED`, `CONTAINMENT_INCONSISTENCY`) return `ok({ allowed: false, blocked_reason, ... })` so confirmation dialogs can inspect child counts and affected dependents without throwing or mutating state.
+- Returns `err(ENTITY_NOT_FOUND)` only if `entityId` does not exist (and validates option targets); policy rejections (`HAS_CHILDREN_DELETE_REJECTED`, `CONTAINMENT_INCONSISTENCY`, `SPACE_HAS_FIXTURES`) return `ok({ allowed: false, blocked_reason, ... })` so confirmation dialogs can inspect child counts, affected fixtures, unbound regions, cleared floors, and affected dependents without throwing or mutating state.
 
 ---
 
@@ -743,10 +760,10 @@ export function simulateDeleteImpact(
 Every mutation returns `Result<MutationResult, DomainError>` where `MutationResult` always includes `graph: CasaOpsGraph` (plus typed follow-up metadata where relevant).
 
 ### 7.1 Entity CRUD & Re-Parenting
-- `createSpace`, `updateSpace`, `createGate`, `updateGate`, `createDeliverable`, `updateDeliverable`, `createTask`, `updateTask`, `createBundle`, `updateBundle`, `createContact`, `updateContact`.
+- `createSpace`, `updateSpace`, `createGate`, `updateGate`, `createDeliverable`, `updateDeliverable`, `createTask`, `updateTask`, `createBundle`, `updateBundle`, `createContact`, `updateContact`, `createFixture`, `updateFixture`.
   - Trims `title`/`name`; rejects empty strings (`INVALID_FIELD`).
-  - Validates all `IsoDate` fields (`unlock_date`, `follow_up_date`), `Priority`, `ExecutionType`, `BundleKind`, and (on `create*`) `ball_in_court`.
-  - **Lifecycle separation on `update*`:** Patch inputs for `update*` cover non-lifecycle metadata only (`title`, `name`, `description`, `priority`, `execution_type`, `unlock_date`, `follow_up_date`, `kind`, `role_or_trade`, `phone`, `email`, `notes`) and explicitly **exclude `status`, `parent_id`, and `ball_in_court`** so callers cannot bypass `transitionStatus`, `setParent`, or `flipBallInCourt`.
+  - Validates all `IsoDate` fields (`unlock_date`, `follow_up_date`), `Priority`, `ExecutionType`, `BundleKind`, `FixtureKind`, `Fixture.space_id` (`Space` FK), and (on `create*`) `ball_in_court`.
+  - **Lifecycle separation on `update*`:** Patch inputs for `update*` cover non-lifecycle metadata only (`title`, `name`, `description`, `priority`, `execution_type`, `unlock_date`, `follow_up_date`, `kind`, `space_id`, `role_or_trade`, `phone`, `email`, `notes`) and explicitly **exclude `status`, `parent_id`, and `ball_in_court`** so callers cannot bypass `transitionStatus`, `setParent`, or `flipBallInCourt`.
   - Creating with `parent_id !== null` validates parent existence, matching entity type, forest acyclicity, $G_{\text{prec}}$ acyclicity, and containment completion consistency (`CONTAINMENT_INCONSISTENCY` if attaching an unresolved child under a `done`/`unlocked` parent).
 - `setParent(graph, entityId, nextParentId, ctx)`:
   - Works on `Space`, `Task`, or `Gate`.
@@ -756,9 +773,10 @@ Every mutation returns `Result<MutationResult, DomainError>` where `MutationResu
 - `addDependency(graph, fromId, toId)`, `removeDependency(graph, fromId, toId)`
 - `addFulfills(graph, taskId, deliverableId)`, `removeFulfills(graph, taskId, deliverableId)` (enforces `G_PREC_CYCLE` before `CONTAINMENT_INCONSISTENCY`)
 - `addAdvances(graph, taskId, gateId)`, `removeAdvances(graph, taskId, gateId)`
-- `addInSpace(graph, entityId, spaceId)`, `removeInSpace(graph, entityId, spaceId)`
+- `addInSpace(graph, entityId, spaceId)`, `removeInSpace(graph, entityId, spaceId)` (Deliverable or Task only; `Fixture` room membership lives canonically on `Fixture.space_id`)
 - `addInBundle(graph, entityId, bundleId)`, `removeInBundle(graph, entityId, bundleId)` (strictly rejects `Gate` as `entityId`)
 - `addHasContact(graph, entityId, contactId, role?)`, `updateBundleContactRole(graph, bundleId, contactId, role)`, `removeHasContact(graph, entityId, contactId)` (rejects non-null `role` on `Task` or `Gate`).
+- `addTargets(graph, deliverableId, fixtureId)`, `removeTargets(graph, deliverableId, fixtureId)` (Deliverable → Fixture; never propagates blocking and is excluded from $G_{\text{prec}}$).
 
 ### 7.3 Status Transitions (`transitionStatus`)
 ```ts
@@ -830,13 +848,14 @@ export function deleteEntity(
   graph: CasaOpsGraph,
   entityId: EntityId,
   ctx: MutationContext,
-  options?: { readonly children_policy?: DeleteChildrenPolicy },
+  options?: DeleteEntityOptions,
 ): Result<{ readonly graph: CasaOpsGraph; readonly deleted_ids: readonly EntityId[] }, DomainError>;
 ```
 - Default `children_policy` is `"reject"`: deleting a `Space`, `Task`, or `Gate` with ≥ 1 direct `PARENT_OF` child returns `HAS_CHILDREN_DELETE_REJECTED` (listing sorted `child_ids`).
 - `"reparent_to_parent"`: reassigns direct children's `parent_id` to the deleted entity's `parent_id` (or `null` if root), updates `updated_at = ctx.now` on each reparented child, and checks Section 4.4 containment consistency—rejecting with `CONTAINMENT_INCONSISTENCY` if any unresolved child would reparent under a `done`/`unlocked` grandparent.
 - `"cascade"`: collects the entity and all `PARENT_OF` descendants into `deleted_ids`.
-- For every ID in `deleted_ids`: removes the entity, all incident N:N edges across all 6 edge lists, all `timeline` entries with `entity_id ∈ deleted_ids`, all `reference_specs` owned by it, and all `cancellation_reviews` where `dependent_id` or `canceled_prerequisite_id` is in `deleted_ids`. Surviving entities' historical `SystemTimelineEvent` payloads remain valid audit snapshots (Section 4.1).
+- `Space` deletion additionally enforces `fixtures_policy` (default `"reject"` → `SPACE_HAS_FIXTURES` with sorted `fixture_ids` across all deleted spaces; `"move"` reassigns affected fixtures to `move_fixtures_to`; `"delete"` deletes affected fixtures and removes their `TARGETS` edges), optionally re-points `IN_SPACE` edges to `move_items_to` (deduplicated), unbinds room regions bound to deleted spaces, and clears `FloorPlan.space_id` references. Deleting a `Fixture` removes its `TARGETS` edges and unbinds (keeps) its component region.
+- For every ID in `deleted_ids`: removes the entity, all incident N:N edges across all 7 edge lists, all `timeline` entries with `entity_id ∈ deleted_ids`, all `reference_specs` owned by it, and all `cancellation_reviews` where `dependent_id` or `canceled_prerequisite_id` is in `deleted_ids`. Surviving entities' historical `SystemTimelineEvent` payloads remain valid audit snapshots (Section 4.1).
 
 ### 7.6 Compound Atomic Workflows (`ux-views.md` §6.3 & §6.4)
 #### 7.6.1 `expandDiscoveryTask`

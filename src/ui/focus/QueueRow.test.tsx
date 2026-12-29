@@ -120,6 +120,7 @@ function buildGraphForQueueRow(): CasaOpsGraph {
       in_space: [{ entity_id: "tk_main", space_id: "sp_home" }],
       in_bundle: [{ entity_id: "tk_main", bundle_id: "bn_tile" }],
       has_contact: [],
+      targets: [],
     },
   };
 }

@@ -3,18 +3,22 @@ import {
   buildTestGraph,
   createTestContext,
   DEFAULT_NOW,
+  DEFAULT_TODAY,
   makeBundle,
   makeContact,
   makeDeliverable,
+  makeFixture,
   makeGate,
   makeSpace,
   makeTask,
 } from "../../test/domainFixtures";
+import { deriveGraphState } from "../derive";
 import { createEmptyGraph } from "../graph";
 import type {
   BundleKind,
   DeliverableStatus,
   ExecutionType,
+  FixtureKind,
   GateBallInCourt,
   GateStatus,
   Priority,
@@ -29,11 +33,13 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addTargets,
 } from "./edges";
 import {
   createBundle,
   createContact,
   createDeliverable,
+  createFixture,
   createGate,
   createSpace,
   createTask,
@@ -41,10 +47,12 @@ import {
   updateBundle,
   updateContact,
   updateDeliverable,
+  updateFixture,
   updateGate,
   updateSpace,
   updateTask,
 } from "./entities";
+import { transitionStatus } from "./transition";
 
 const LATER_NOW = "2026-04-16T09:30:00Z";
 
@@ -1460,6 +1468,232 @@ describe("Entity CRUD mutations", () => {
           }),
         );
       }
+    });
+  });
+
+  describe("AC-2: createFixture and updateFixture", () => {
+    it("creates and updates a Fixture, enforces required Space FK, omits undefined notes, and validates cleanly", () => {
+      const base = buildTestGraph({
+        spaces: [makeSpace("S_KITCHEN"), makeSpace("S_LAUNDRY")],
+        deliverables: [makeDeliverable("D_FRIDGE")],
+      });
+
+      const created = createFixture(
+        base,
+        { title: "  Refrigerator  ", kind: "appliance", space_id: "S_KITCHEN" },
+        createTestContext(DEFAULT_NOW, "fx"),
+      );
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+
+      expect(created.value.entity).toEqual({
+        id: "fx_1",
+        title: "Refrigerator",
+        kind: "appliance",
+        space_id: "S_KITCHEN",
+        created_at: DEFAULT_NOW,
+        updated_at: DEFAULT_NOW,
+      });
+      expect(Object.hasOwn(created.value.entity, "notes")).toBe(false);
+      expect(validateGraph(created.value.graph).ok).toBe(true);
+
+      const updated = updateFixture(
+        created.value.graph,
+        "fx_1",
+        {
+          title: "Counter-Depth Fridge",
+          kind: "other",
+          space_id: "S_LAUNDRY",
+          notes: "60cm recessed",
+        },
+        { now: LATER_NOW },
+      );
+      expect(updated.ok).toBe(true);
+      if (!updated.ok) return;
+
+      expect(updated.value.entity).toEqual({
+        id: "fx_1",
+        title: "Counter-Depth Fridge",
+        kind: "other",
+        space_id: "S_LAUNDRY",
+        notes: "60cm recessed",
+        created_at: DEFAULT_NOW,
+        updated_at: LATER_NOW,
+      });
+      expect(validateGraph(updated.value.graph).ok).toBe(true);
+
+      // setParent rejects Fixture
+      const parentRes = setParent(updated.value.graph, "fx_1", "S_KITCHEN", { now: LATER_NOW });
+      expect(parentRes.ok).toBe(false);
+      if (!parentRes.ok) {
+        expect(parentRes.error.code).toBe("INVALID_EDGE_ENDPOINT");
+      }
+    });
+
+    it("rejects invalid Fixture inputs (missing/non-space space_id, empty title, invalid kind, non-string notes, duplicate ID)", () => {
+      const base = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S1")],
+      });
+
+      expect(
+        createFixture(
+          base,
+          { id: "FX2", title: "  ", kind: "appliance", space_id: "S1" },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_FIELD" }),
+        }),
+      );
+
+      expect(
+        createFixture(
+          base,
+          {
+            id: "FX2",
+            title: "Sink",
+            kind: "bad_kind" as unknown as FixtureKind,
+            space_id: "S1",
+          },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_FIELD" }),
+        }),
+      );
+
+      expect(
+        createFixture(
+          base,
+          { id: "FX2", title: "Sink", kind: "plumbing_fixture", space_id: "S_MISSING" },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "S_MISSING" }),
+        }),
+      );
+
+      expect(
+        createFixture(
+          base,
+          { id: "FX2", title: "Sink", kind: "plumbing_fixture", space_id: "D1" },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "D1" }),
+        }),
+      );
+
+      expect(
+        createFixture(
+          base,
+          {
+            id: "FX2",
+            title: "Sink",
+            kind: "plumbing_fixture",
+            space_id: "S1",
+            notes: 123 as unknown as string,
+          },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_FIELD" }),
+        }),
+      );
+
+      expect(
+        createFixture(
+          base,
+          { id: "FX1", title: "Dup", kind: "appliance", space_id: "S1" },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "DUPLICATE_ENTITY_ID", entity_id: "FX1" }),
+        }),
+      );
+
+      expect(updateFixture(base, "FX_MISSING", { title: "Renamed" }, { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "FX_MISSING" }),
+        }),
+      );
+
+      expect(updateFixture(base, "FX1", { space_id: "D1" }, { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "D1" }),
+        }),
+      );
+
+      expect(
+        updateFixture(base, "FX1", { notes: 99 as unknown as string }, { now: LATER_NOW }),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_FIELD" }),
+        }),
+      );
+    });
+
+    it("Fixtures never block Deliverables and survive Deliverable completion and cancellation", () => {
+      const base = buildTestGraph({
+        spaces: [makeSpace("S_KITCHEN")],
+        deliverables: [
+          makeDeliverable("D_INSTALL", { title: "Install Dishwasher" }),
+          makeDeliverable("D_REPAIR", { title: "Adjust Door Seal" }),
+        ],
+        fixtures: [makeFixture("FX_DW", "S_KITCHEN", { title: "Dishwasher" })],
+      });
+
+      const linked1 = addTargets(base, "D_INSTALL", "FX_DW");
+      expect(linked1.ok).toBe(true);
+      if (!linked1.ok) return;
+      const linked2 = addTargets(linked1.value.graph, "D_REPAIR", "FX_DW");
+      expect(linked2.ok).toBe(true);
+      if (!linked2.ok) return;
+
+      const derived = deriveGraphState(linked2.value.graph, DEFAULT_TODAY);
+      expect(derived.ok).toBe(true);
+      if (!derived.ok) return;
+      expect(derived.value.deliverables.D_INSTALL?.is_blocked).toBe(false);
+
+      const doneRes = transitionStatus(
+        linked2.value.graph,
+        "D_INSTALL",
+        "done",
+        createTestContext(LATER_NOW, "tl"),
+        DEFAULT_TODAY,
+      );
+      expect(doneRes.ok).toBe(true);
+      if (!doneRes.ok) return;
+      expect(doneRes.value.graph.fixtures.FX_DW).toBeDefined();
+
+      const cancelRes = transitionStatus(
+        doneRes.value.graph,
+        "D_REPAIR",
+        "canceled",
+        createTestContext(LATER_NOW, "tl2"),
+        DEFAULT_TODAY,
+      );
+      expect(cancelRes.ok).toBe(true);
+      if (!cancelRes.ok) return;
+      expect(cancelRes.value.graph.fixtures.FX_DW).toBeDefined();
+      expect(cancelRes.value.graph.edges.targets).toHaveLength(2);
     });
   });
 });

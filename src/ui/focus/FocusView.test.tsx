@@ -63,6 +63,7 @@ function buildFocusBadgeGraph(): CasaOpsGraph {
       in_space: [],
       in_bundle: [],
       has_contact: [],
+      targets: [],
     },
   };
 }

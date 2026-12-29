@@ -76,6 +76,7 @@ function buildFilterGraph(): CasaOpsGraph {
       in_space: [],
       in_bundle: [],
       has_contact: [{ entity_id: "tk_wait", contact_id: "ct_morgan", role: null }],
+      targets: [],
     },
   };
 }

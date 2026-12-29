@@ -139,6 +139,7 @@ function makeSampleGraph(): CasaOpsGraph {
         updated_at: NOW,
       },
     },
+    fixtures: {},
     edges: {
       depends_on: [{ from_id: "D1", to_id: "G1" }],
       fulfills: [{ task_id: "T1", deliverable_id: "D1" }],
@@ -146,6 +147,7 @@ function makeSampleGraph(): CasaOpsGraph {
       in_space: [{ entity_id: "D1", space_id: "S1" }],
       in_bundle: [{ entity_id: "D1", bundle_id: "B1" }],
       has_contact: [{ entity_id: "B1", contact_id: "C1", role: "candidate" }],
+      targets: [],
     },
     timeline: [],
     reference_specs: [],
@@ -165,6 +167,8 @@ function makeSampleGraph(): CasaOpsGraph {
         dismissed_at: NOW,
       },
     ],
+    floor_plans: [],
+    regions: [],
   };
 }
 
@@ -330,5 +334,48 @@ describe("graph primitives and indexing", () => {
     const found = getEntity(graphWithProtoTask, "toString");
     expect(found?.type).toBe("task");
     expect(isResolvedNode(graphWithProtoTask, "toString")).toBe(true);
+  });
+
+  it("looks up Fixtures and indexes spaceFixtures, deliverableTargets, and fixtureTargetDeliverables", () => {
+    const base = makeSampleGraph();
+    const graph: CasaOpsGraph = {
+      ...base,
+      fixtures: {
+        FX2: {
+          id: "FX2",
+          title: "Vanity",
+          kind: "cabinetry",
+          space_id: "S1",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+        FX1: {
+          id: "FX1",
+          title: "Shower Valve",
+          kind: "plumbing_fixture",
+          space_id: "S1",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      edges: {
+        ...base.edges,
+        targets: [
+          { deliverable_id: "D1", fixture_id: "FX2" },
+          { deliverable_id: "D1", fixture_id: "FX1" },
+        ],
+      },
+    };
+
+    expect(getEntity(graph, "FX1")).toEqual({ type: "fixture", entity: graph.fixtures.FX1 });
+    expect(getEntityType(graph, "FX1")).toBe("fixture");
+    expect(getEntityTitle(graph, "FX1")).toBe("Shower Valve");
+    expect(isResolvedNode(graph, "FX1")).toBe(false);
+
+    const index = buildGraphIndex(graph);
+    expect(index.entityTypeById.get("FX1")).toBe("fixture");
+    expect(index.spaceFixtures.get("S1")).toEqual(["FX1", "FX2"]);
+    expect(index.deliverableTargets.get("D1")).toEqual(["FX1", "FX2"]);
+    expect(index.fixtureTargetDeliverables.get("FX1")).toEqual(["D1"]);
   });
 });

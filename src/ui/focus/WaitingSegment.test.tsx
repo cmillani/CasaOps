@@ -188,6 +188,7 @@ function buildWaitingGraph(): CasaOpsGraph {
         { entity_id: "bn_paint", contact_id: "ct_p1", role: "candidate" },
         { entity_id: "bn_paint", contact_id: "ct_p2", role: "candidate" },
       ],
+      targets: [],
     },
   };
 }

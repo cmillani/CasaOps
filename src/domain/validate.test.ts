@@ -6,12 +6,17 @@ import {
   makeBundle,
   makeContact,
   makeDeliverable,
+  makeFixture,
+  makeFloorPlan,
   makeGate,
+  makeMediaRef,
+  makeRegion,
   makeSpace,
   makeTask,
+  SYNTHETIC_SHA256,
 } from "../test/domainFixtures";
 import { createEmptyGraph } from "./graph";
-import { createSnapshotEnvelope, validateTypedSnapshotEnvelope } from "./snapshot";
+import { createSnapshotEnvelope, SCHEMA_VERSION, validateTypedSnapshotEnvelope } from "./snapshot";
 import type { CasaOpsGraph } from "./types";
 import {
   createGraphPayloadValidator,
@@ -858,7 +863,7 @@ describe("validateGraphSnapshotEnvelope and createGraphPayloadValidator", () => 
     const result = validateGraphSnapshotEnvelope(envelope);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.value.schema_version).toBe(1);
+      expect(result.value.schema_version).toBe(SCHEMA_VERSION);
       expect(result.value.exported_at).toBe("2028-02-29T12:00:00Z");
       expect(result.value.payload).toEqual(graph);
     }
@@ -870,6 +875,16 @@ describe("validateGraphSnapshotEnvelope and createGraphPayloadValidator", () => 
     expect(typedResult.ok).toBe(true);
     if (typedResult.ok) {
       expect(typedResult.value.payload).toEqual(graph);
+    }
+
+    const media = {
+      m1: { mime: "image/png" as const, sha256: SYNTHETIC_SHA256, data_base64: "iVBORw0KGgo=" },
+    };
+    const envelopeWithMedia = createSnapshotEnvelope(graph, "2028-02-29T12:00:00Z", media);
+    const withMediaResult = validateGraphSnapshotEnvelope(envelopeWithMedia);
+    expect(withMediaResult.ok).toBe(true);
+    if (withMediaResult.ok) {
+      expect(withMediaResult.value.media).toEqual(media);
     }
   });
 
@@ -938,6 +953,222 @@ describe("validateGraphSnapshotEnvelope and createGraphPayloadValidator", () => 
       expect(typedResult.error.code).toBe("INVALID_PAYLOAD");
       expect(typedResult.error.message).toContain("gates.G1.unlock_date");
       expect(typedResult.error.message).toContain("edges.in_bundle[0].entity_id");
+    }
+  });
+});
+
+describe("validateGraph v2 blueprint contracts (AC-1 & AC-2)", () => {
+  it("accepts a rich valid v2 graph with fixtures, targets, floor_plans (including optional remote), and regions (including Space bound across different floors and non-blocking fixture-room mismatch)", () => {
+    const graph = buildTestGraph({
+      spaces: [
+        makeSpace("S_MAIN", { title: "Ground Floor" }),
+        makeSpace("S_KITCHEN", { title: "Kitchen", parent_id: "S_MAIN" }),
+        makeSpace("S_DINING", { title: "Dining", parent_id: "S_MAIN" }),
+      ],
+      deliverables: [makeDeliverable("D_FRIDGE", { title: "Install Fridge" })],
+      fixtures: [
+        makeFixture("FX_FRIDGE", "S_KITCHEN", {
+          title: "Fridge",
+          kind: "appliance",
+          notes: "60cm recessed",
+        }),
+      ],
+      edges: {
+        targets: [{ deliverable_id: "D_FRIDGE", fixture_id: "FX_FRIDGE" }],
+      },
+      floor_plans: [
+        makeFloorPlan("FP_1", 0, {
+          label: "Ground Floor",
+          space_id: "S_MAIN",
+          replaced_at: DEFAULT_NOW,
+          media: makeMediaRef("M_1", {
+            remote: {
+              provider: "firebase_storage",
+              path: `households/h1/media/${SYNTHETIC_SHA256}`,
+            },
+          }),
+        }),
+        makeFloorPlan("FP_2", 1, { label: "Upper Floor" }),
+      ],
+      regions: [
+        makeRegion("REG_KITCHEN", "FP_1", {
+          kind: "room",
+          label: "Kitchen",
+          bound_entity_id: "S_KITCHEN",
+          status: "confirmed",
+          needs_review: true,
+          confidence: 0.92,
+          polygon: [
+            [0.0, 0.0],
+            [0.5, 0.0],
+            [0.5, 0.5],
+            [0.0, 0.5],
+          ],
+        }),
+        makeRegion("REG_DINING", "FP_1", {
+          kind: "room",
+          label: "Dining",
+          bound_entity_id: "S_DINING",
+          status: "confirmed",
+          polygon: [
+            [0.5, 0.0],
+            [1.0, 0.0],
+            [1.0, 0.5],
+            [0.5, 0.5],
+          ],
+        }),
+        // Same Space bound on a DIFFERENT floor is allowed (at most one room region per floor)
+        makeRegion("REG_KITCHEN_F2", "FP_2", {
+          kind: "room",
+          label: "Kitchen Double-Height",
+          bound_entity_id: "S_KITCHEN",
+          status: "suggested",
+          confidence: 0.6,
+        }),
+        // Component region placed inside Dining polygon while FX_FRIDGE.space_id === S_KITCHEN:
+        // §2.4 rule 6 FIXTURE_ROOM_MISMATCH is a non-blocking warning, NEVER a validateGraph error!
+        makeRegion("REG_FRIDGE", "FP_1", {
+          kind: "component",
+          label: "Fridge",
+          bound_entity_id: "FX_FRIDGE",
+          status: "confirmed",
+          polygon: [
+            [0.6, 0.1],
+            [0.7, 0.1],
+            [0.7, 0.2],
+            [0.6, 0.2],
+          ],
+        }),
+      ],
+    });
+
+    const result = validateGraph(graph);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value).toEqual(graph);
+    }
+  });
+
+  it("rejects invalid fixtures, Fixture in edges.in_space, invalid targets edges, invalid floor_plans/media, and invalid regions (§2.4 rules 1-5)", () => {
+    const invalid = {
+      ...buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        tasks: [makeTask("T1")],
+        fixtures: [makeFixture("FX1", "S1")],
+      }),
+      fixtures: {
+        FX1: makeFixture("FX1", "S1"),
+        FX_BAD: {
+          id: "FX_BAD",
+          title: "   ",
+          kind: "unknown_kind",
+          space_id: "D1",
+          notes: 42,
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+        FX_MISSING_SPACE: makeFixture("FX_MISSING_SPACE", "S_MISSING"),
+      },
+      edges: {
+        depends_on: [],
+        fulfills: [],
+        advances: [],
+        in_space: [{ entity_id: "FX1", space_id: "S1" }],
+        in_bundle: [],
+        has_contact: [],
+        targets: [
+          "not-an-edge",
+          { deliverable_id: "T1", fixture_id: "S1" },
+          { deliverable_id: "D1", fixture_id: "FX1" },
+          { deliverable_id: "D1", fixture_id: "FX1" },
+        ],
+      },
+      floor_plans: [
+        "not-a-floor",
+        {
+          id: "FP1",
+          label: "Floor FP1",
+          order: 0,
+          space_id: "D1",
+          replaced_at: "not-a-timestamp",
+          media: {
+            id: "M1",
+            sha256: "BAD_HASH",
+            mime: "image/gif",
+            width: 0,
+            height: -10,
+            byte_size: 0,
+            remote: { provider: "s3", path: "  " },
+          },
+        },
+        makeFloorPlan("FP1", 0),
+        makeFloorPlan("FP2", 1.5),
+      ],
+      regions: [
+        "not-a-region",
+        {
+          id: "R1",
+          floor_id: "FP_MISSING",
+          kind: "room",
+          polygon: [
+            [0, 0],
+            [1, 1],
+            [1, 0],
+            [0, 1],
+          ],
+          label: "Bowtie",
+          confidence: 1.5,
+          status: "invalid_status",
+          needs_review: false,
+          bound_entity_id: "FX1",
+        },
+        makeRegion("R2", "FP1", { kind: "room", bound_entity_id: "S1" }),
+        makeRegion("R3", "FP1", { kind: "room", bound_entity_id: "S1" }),
+        makeRegion("R4", "FP1", { kind: "component", bound_entity_id: "FX1" }),
+        makeRegion("R5", "FP1", { kind: "component", bound_entity_id: "FX1" }),
+        makeRegion("R2", "FP1", { kind: "component", bound_entity_id: "S1" }),
+      ],
+    };
+
+    const result = validateGraph(invalid);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const byPath = new Map(result.error.map((issue) => [issue.path, issue.code]));
+      expect(byPath.get("fixtures.FX_BAD.title")).toBe("INVALID_FIELD");
+      expect(byPath.get("fixtures.FX_BAD.kind")).toBe("INVALID_FIELD");
+      expect(byPath.get("fixtures.FX_BAD.space_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("fixtures.FX_BAD.notes")).toBe("INVALID_FIELD");
+      expect(byPath.get("fixtures.FX_MISSING_SPACE.space_id")).toBe("ENTITY_NOT_FOUND");
+      expect(byPath.get("edges.in_space[0].entity_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("edges.targets[0]")).toBe("INVALID_FIELD");
+      expect(byPath.get("edges.targets[1].deliverable_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("edges.targets[1].fixture_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("edges.targets[3]")).toBe("DUPLICATE_EDGE");
+      expect(byPath.get("floor_plans[0]")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].space_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("floor_plans[1].replaced_at")).toBe("INVALID_TIMESTAMP");
+      expect(byPath.get("floor_plans[1].media.sha256")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.mime")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.width")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.height")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.byte_size")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.remote.provider")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[1].media.remote.path")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[2].id")).toBe("DUPLICATE_ENTITY_ID");
+      expect(byPath.get("floor_plans[2].order")).toBe("INVALID_FIELD");
+      expect(byPath.get("floor_plans[3].order")).toBe("INVALID_FIELD");
+      expect(byPath.get("regions[0]")).toBe("INVALID_FIELD");
+      expect(byPath.get("regions[1].floor_id")).toBe("FLOOR_PLAN_NOT_FOUND");
+      expect(byPath.get("regions[1].polygon")).toBe("INVALID_POLYGON");
+      expect(byPath.get("regions[1].confidence")).toBe("INVALID_FIELD");
+      expect(byPath.get("regions[1].status")).toBe("INVALID_FIELD");
+      expect(byPath.get("regions[1].needs_review")).toBe("INVALID_FIELD");
+      expect(byPath.get("regions[1].bound_entity_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("regions[3].bound_entity_id")).toBe("DUPLICATE_SPACE_REGION_BINDING");
+      expect(byPath.get("regions[5].bound_entity_id")).toBe("DUPLICATE_FIXTURE_REGION_BINDING");
+      expect(byPath.get("regions[6].id")).toBe("DUPLICATE_ENTITY_ID");
+      expect(byPath.get("regions[6].bound_entity_id")).toBe("INVALID_EDGE_ENDPOINT");
     }
   });
 });

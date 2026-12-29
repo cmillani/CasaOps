@@ -141,6 +141,7 @@ export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   task: "Task",
   bundle: "Bundle",
   contact: "Contact",
+  fixture: "Fixture",
 };
 
 const NODE_STATUS_LABELS: Record<AnyNodeStatus, string> = {

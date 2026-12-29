@@ -182,6 +182,7 @@ function createV1Adapter(
 ): InMemoryStorageAdapter<DemoPayloadV1, DemoSummary> {
   return new InMemoryStorageAdapter<DemoPayloadV1, DemoSummary>(
     {
+      schemaVersion: 1,
       validatePayload: validateDemoPayloadV1,
       summarizePayload: summarizeDemoV1,
       clock: () => "2026-05-01T12:00:00.000Z",
@@ -215,7 +216,11 @@ function makeV1Snapshot(
   exportedAt = "2026-05-01T10:00:00.000Z",
   notes?: string,
 ): SnapshotEnvelope<DemoPayloadV1> {
-  return createSnapshotEnvelope({ spaces, ...(notes !== undefined ? { notes } : {}) }, exportedAt);
+  return {
+    schema_version: 1,
+    exported_at: exportedAt,
+    payload: { spaces, ...(notes !== undefined ? { notes } : {}) },
+  };
 }
 
 describe("InMemoryStorageAdapter", () => {
@@ -271,7 +276,7 @@ describe("InMemoryStorageAdapter", () => {
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
       expect(loaded.value.snapshot).toEqual({
-        schema_version: SCHEMA_VERSION,
+        schema_version: 1,
         exported_at: "2026-05-01T11:00:00.000Z",
         payload: snapshot.payload,
       });
@@ -1373,7 +1378,7 @@ describe("InMemoryStorageAdapter", () => {
       });
 
       const badEnvelopeSave = await adapter.save({
-        schema_version: 1,
+        schema_version: SCHEMA_VERSION,
         exported_at: "not-a-timestamp",
         payload: { spaces: ["Kitchen"] },
       });
@@ -1394,7 +1399,7 @@ describe("InMemoryStorageAdapter", () => {
       }
 
       const badPayloadSave = await adapter.save({
-        schema_version: 1,
+        schema_version: SCHEMA_VERSION,
         exported_at: "2026-05-01T10:00:00.000Z",
         payload: { spaces: [123] } as unknown as DemoPayloadV1,
       });
@@ -1405,7 +1410,9 @@ describe("InMemoryStorageAdapter", () => {
       }
 
       // Default clocks work seamlessly for save, exportJson, previewImport, commitImport, and raw export
-      const saved = await adapter.save(makeV1Snapshot(["Attic"]));
+      const saved = await adapter.save(
+        createSnapshotEnvelope({ spaces: ["Attic"] }, "2026-05-01T10:00:00.000Z"),
+      );
       expect(saved.ok).toBe(true);
 
       const exported = await adapter.exportJson();

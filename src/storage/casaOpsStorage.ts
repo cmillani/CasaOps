@@ -44,7 +44,8 @@ export function summarizeCasaOpsGraph(graph: CasaOpsGraph): CasaOpsPayloadSummar
     graph.edges.advances.length +
     graph.edges.in_space.length +
     graph.edges.in_bundle.length +
-    graph.edges.has_contact.length;
+    graph.edges.has_contact.length +
+    graph.edges.targets.length;
 
   return {
     spaces: Object.keys(graph.spaces).length,

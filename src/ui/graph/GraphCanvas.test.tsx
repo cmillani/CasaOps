@@ -34,6 +34,9 @@ function createBaseGraph(): CasaOpsGraph {
     cancellation_reviews: [],
     timeline: [],
     reference_specs: [],
+    fixtures: {},
+    floor_plans: [],
+    regions: [],
     spaces: {
       "space-home": {
         id: "space-home",
@@ -165,6 +168,7 @@ function createBaseGraph(): CasaOpsGraph {
       ],
       in_bundle: [{ entity_id: "deliv-shower", bundle_id: "bundle-glazing" }],
       has_contact: [{ entity_id: "gate-permit", contact_id: "contact-glass", role: null }],
+      targets: [],
     },
   };
 }

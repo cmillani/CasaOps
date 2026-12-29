@@ -133,6 +133,7 @@ describe("DoNowSegment", () => {
         in_space: [],
         in_bundle: [],
         has_contact: [],
+        targets: [],
       },
       cancellation_reviews: [
         {
@@ -339,6 +340,7 @@ describe("DoNowSegment", () => {
         in_space: [],
         in_bundle: [],
         has_contact: [],
+        targets: [],
       },
     };
 
@@ -436,6 +438,7 @@ describe("DoNowSegment", () => {
         in_space: [],
         in_bundle: [],
         has_contact: [],
+        targets: [],
       },
     };
     const clearCtx = createMockAppContext({

@@ -71,6 +71,7 @@ import {
   updateBundleContactRole,
   updateContact,
   updateDeliverable,
+  updateFixture,
   updateGate,
   updateReferenceSpec,
   updateSpace,
@@ -2167,6 +2168,8 @@ export function CasaOpsAppProvider({
               return updateBundle(g, entityId, { title: trimmed }, ctx);
             case "contact":
               return updateContact(g, entityId, { name: trimmed }, ctx);
+            case "fixture":
+              return updateFixture(g, entityId, { title: trimmed }, ctx);
           }
         },
         () => ({

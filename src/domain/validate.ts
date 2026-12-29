@@ -1,3 +1,4 @@
+import { validateNormalizedPolygon } from "./blueprintGeometry";
 import {
   buildPrecedenceGraph,
   checkContainmentConsistency,
@@ -28,6 +29,9 @@ import type {
   EntityId,
   EntityType,
   ExecutionType,
+  Fixture,
+  FixtureKind,
+  FloorPlan,
   FulfillsEdge,
   Gate,
   GateBallInCourt,
@@ -40,10 +44,17 @@ import type {
   InSpaceEdge,
   IsoDate,
   IsoTimestamp,
+  MediaMimeType,
+  MediaRef,
+  MediaRemoteRef,
   Priority,
   ReferenceSpec,
+  Region,
+  RegionKind,
+  RegionStatus,
   Space,
   SystemTimelineEvent,
+  TargetsEdge,
   Task,
   TaskBallInCourt,
   TaskStatus,
@@ -100,6 +111,24 @@ const BUNDLE_CONTACT_ROLE_SET: ReadonlySet<string> = new Set<BundleContactRole>(
   "selected",
   "rejected",
 ]);
+const FIXTURE_KIND_SET: ReadonlySet<string> = new Set<FixtureKind>([
+  "appliance",
+  "cabinetry",
+  "furniture",
+  "plumbing_fixture",
+  "lighting",
+  "electrical",
+  "opening",
+  "other",
+]);
+const MEDIA_MIME_SET: ReadonlySet<string> = new Set<MediaMimeType>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+const REGION_KIND_SET: ReadonlySet<string> = new Set<RegionKind>(["room", "component"]);
+const REGION_STATUS_SET: ReadonlySet<string> = new Set<RegionStatus>(["suggested", "confirmed"]);
+const SHA256_LOWER_HEX_RE = /^[0-9a-f]{64}$/;
 
 const BLOCKABLE_TYPES: ReadonlySet<EntityType> = new Set<EntityType>([
   "gate",
@@ -121,6 +150,7 @@ const DELIVERABLE_ONLY_TYPES: ReadonlySet<EntityType> = new Set<EntityType>(["de
 const TASK_ONLY_TYPES: ReadonlySet<EntityType> = new Set<EntityType>(["task"]);
 const BUNDLE_ONLY_TYPES: ReadonlySet<EntityType> = new Set<EntityType>(["bundle"]);
 const CONTACT_ONLY_TYPES: ReadonlySet<EntityType> = new Set<EntityType>(["contact"]);
+const FIXTURE_ONLY_TYPES: ReadonlySet<EntityType> = new Set<EntityType>(["fixture"]);
 
 const ENTITY_MAP_NAME: Readonly<Record<EntityType, string>> = {
   space: "spaces",
@@ -129,6 +159,7 @@ const ENTITY_MAP_NAME: Readonly<Record<EntityType, string>> = {
   task: "tasks",
   bundle: "bundles",
   contact: "contacts",
+  fixture: "fixtures",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1000,6 +1031,58 @@ function validateEdges(
     }
   }
 
+  const targets: TargetsEdge[] = [];
+  if (!Array.isArray(rawEdges.targets)) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: "edges.targets",
+      message: `Field "edges.targets" must be an array.`,
+    });
+  } else {
+    const seen = new Set<string>();
+    for (const [idx, raw] of rawEdges.targets.entries()) {
+      const basePath = `edges.targets[${idx}]`;
+      if (!isRecord(raw)) {
+        issues.push({
+          code: "INVALID_FIELD",
+          path: basePath,
+          message: `Edge at "${basePath}" must be a non-null JSON object.`,
+        });
+        continue;
+      }
+      const deliverable = validateEndpoint(
+        raw.deliverable_id,
+        DELIVERABLE_ONLY_TYPES,
+        "deliverable",
+        `${basePath}.deliverable_id`,
+        entityTypes,
+        issues,
+      );
+      const fixture = validateEndpoint(
+        raw.fixture_id,
+        FIXTURE_ONLY_TYPES,
+        "fixture",
+        `${basePath}.fixture_id`,
+        entityTypes,
+        issues,
+      );
+      if (deliverable.id === null || fixture.id === null) {
+        continue;
+      }
+      const key = `${deliverable.id}\0${fixture.id}`;
+      if (seen.has(key)) {
+        issues.push({
+          code: "DUPLICATE_EDGE",
+          path: basePath,
+          message: `Duplicate targets edge from "${deliverable.id}" to "${fixture.id}".`,
+        });
+        continue;
+      }
+      seen.add(key);
+      targets.push({ deliverable_id: deliverable.id, fixture_id: fixture.id });
+    }
+  }
+
   return {
     depends_on: dependsOn,
     fulfills,
@@ -1007,6 +1090,7 @@ function validateEdges(
     in_space: inSpace,
     in_bundle: inBundle,
     has_contact: hasContact,
+    targets,
   };
 }
 
@@ -1259,6 +1343,429 @@ function validateCancellationReviews(
   return reviews;
 }
 
+function validateFixtureSpaceForeignKeys(
+  fixtures: Readonly<Record<EntityId, Fixture>>,
+  entityTypes: ReadonlyMap<EntityId, EntityType>,
+  issues: GraphValidationIssue[],
+): void {
+  for (const id of Object.keys(fixtures).sort(compareIds)) {
+    const fixture = fixtures[id];
+    if (fixture === undefined || fixture.space_id === "") {
+      continue;
+    }
+    const path = `fixtures.${id}.space_id`;
+    const targetType = entityTypes.get(fixture.space_id);
+    if (targetType === undefined) {
+      issues.push({
+        code: "ENTITY_NOT_FOUND",
+        path,
+        message: `Fixture "${id}" references unknown space "${fixture.space_id}".`,
+      });
+    } else if (targetType !== "space") {
+      issues.push({
+        code: "INVALID_EDGE_ENDPOINT",
+        path,
+        message: `Fixture "${id}" space_id "${fixture.space_id}" has type "${targetType}", expected "space".`,
+      });
+    }
+  }
+}
+
+function validateMediaRef(
+  rawMedia: unknown,
+  path: string,
+  issues: GraphValidationIssue[],
+): MediaRef | null {
+  if (!isRecord(rawMedia)) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path,
+      message: `Field "${path}" must be a non-null JSON object.`,
+    });
+    return null;
+  }
+
+  const startLen = issues.length;
+  const id = validateIdSyntax(rawMedia.id, `${path}.id`, issues);
+
+  let sha256 = "";
+  if (typeof rawMedia.sha256 !== "string" || !SHA256_LOWER_HEX_RE.test(rawMedia.sha256)) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: `${path}.sha256`,
+      message: `Field "${path}.sha256" must be a 64-character lowercase hex string.`,
+    });
+  } else {
+    sha256 = rawMedia.sha256;
+  }
+
+  const mime = validateEnumField<MediaMimeType>(
+    rawMedia.mime,
+    MEDIA_MIME_SET,
+    "image/png",
+    `${path}.mime`,
+    "mime",
+    issues,
+  );
+
+  let width = 0;
+  if (
+    typeof rawMedia.width !== "number" ||
+    !Number.isFinite(rawMedia.width) ||
+    rawMedia.width <= 0
+  ) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: `${path}.width`,
+      message: `Field "${path}.width" must be a finite number greater than 0.`,
+    });
+  } else {
+    width = rawMedia.width;
+  }
+
+  let height = 0;
+  if (
+    typeof rawMedia.height !== "number" ||
+    !Number.isFinite(rawMedia.height) ||
+    rawMedia.height <= 0
+  ) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: `${path}.height`,
+      message: `Field "${path}.height" must be a finite number greater than 0.`,
+    });
+  } else {
+    height = rawMedia.height;
+  }
+
+  let byteSize = 0;
+  if (
+    typeof rawMedia.byte_size !== "number" ||
+    !Number.isSafeInteger(rawMedia.byte_size) ||
+    rawMedia.byte_size <= 0
+  ) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: `${path}.byte_size`,
+      message: `Field "${path}.byte_size" must be a positive safe integer.`,
+    });
+  } else {
+    byteSize = rawMedia.byte_size;
+  }
+
+  let remote: MediaRemoteRef | undefined;
+  if (rawMedia.remote !== undefined) {
+    const remotePath = `${path}.remote`;
+    if (!isRecord(rawMedia.remote)) {
+      issues.push({
+        code: "INVALID_FIELD",
+        path: remotePath,
+        message: `Field "${remotePath}" must be a non-null JSON object.`,
+      });
+    } else {
+      const remoteStart = issues.length;
+      if (rawMedia.remote.provider !== "firebase_storage") {
+        issues.push({
+          code: "INVALID_FIELD",
+          path: `${remotePath}.provider`,
+          message: `Field "${remotePath}.provider" must be "firebase_storage".`,
+        });
+      }
+      const storagePath = validateRequiredText(
+        rawMedia.remote.path,
+        `${remotePath}.path`,
+        "path",
+        issues,
+      );
+      if (issues.length === remoteStart) {
+        remote = {
+          provider: "firebase_storage",
+          path: storagePath,
+        };
+      }
+    }
+  }
+
+  if (issues.length === startLen && id !== null) {
+    return {
+      id,
+      sha256,
+      mime,
+      width,
+      height,
+      byte_size: byteSize,
+      ...(remote !== undefined ? { remote } : {}),
+    };
+  }
+  return null;
+}
+
+function validateFloorPlans(
+  rawFloorPlans: readonly unknown[],
+  entityTypes: ReadonlyMap<EntityId, EntityType>,
+  issues: GraphValidationIssue[],
+): { readonly floorPlans: FloorPlan[]; readonly floorPlanIds: ReadonlySet<EntityId> } {
+  const floorPlans: FloorPlan[] = [];
+  const floorPlanIds = new Set<EntityId>();
+  const seenOrders = new Set<number>();
+
+  for (const [idx, raw] of rawFloorPlans.entries()) {
+    const basePath = `floor_plans[${idx}]`;
+    if (!isRecord(raw)) {
+      issues.push({
+        code: "INVALID_FIELD",
+        path: basePath,
+        message: `Floor plan at "${basePath}" must be a non-null JSON object.`,
+      });
+      continue;
+    }
+
+    const startLen = issues.length;
+    const id = validateIdSyntax(raw.id, `${basePath}.id`, issues);
+    if (id !== null) {
+      if (floorPlanIds.has(id)) {
+        issues.push({
+          code: "DUPLICATE_ENTITY_ID",
+          path: `${basePath}.id`,
+          message: `Duplicate floor plan identifier "${id}".`,
+        });
+      } else {
+        floorPlanIds.add(id);
+      }
+    }
+
+    const label = validateRequiredText(raw.label, `${basePath}.label`, "label", issues);
+
+    let order = 0;
+    if (typeof raw.order !== "number" || !Number.isSafeInteger(raw.order)) {
+      issues.push({
+        code: "INVALID_FIELD",
+        path: `${basePath}.order`,
+        message: `Field "${basePath}.order" must be a safe integer.`,
+      });
+    } else if (seenOrders.has(raw.order)) {
+      issues.push({
+        code: "INVALID_FIELD",
+        path: `${basePath}.order`,
+        message: `Duplicate floor plan order ${raw.order}.`,
+      });
+    } else {
+      seenOrders.add(raw.order);
+      order = raw.order;
+    }
+
+    let spaceId: EntityId | undefined;
+    if (raw.space_id !== undefined) {
+      const spaceEndpoint = validateEndpoint(
+        raw.space_id,
+        SPACE_ONLY_TYPES,
+        "space",
+        `${basePath}.space_id`,
+        entityTypes,
+        issues,
+      );
+      if (spaceEndpoint.id !== null) {
+        spaceId = spaceEndpoint.id;
+      }
+    }
+
+    const media = validateMediaRef(raw.media, `${basePath}.media`, issues);
+
+    let replacedAt: IsoTimestamp | undefined;
+    if (raw.replaced_at !== undefined) {
+      replacedAt = validateTimestampField(raw.replaced_at, `${basePath}.replaced_at`, issues);
+    }
+
+    if (issues.length === startLen && id !== null && media !== null) {
+      floorPlans.push({
+        id,
+        label,
+        order,
+        ...(spaceId !== undefined ? { space_id: spaceId } : {}),
+        media,
+        ...(replacedAt !== undefined ? { replaced_at: replacedAt } : {}),
+      });
+    }
+  }
+
+  return { floorPlans, floorPlanIds };
+}
+
+function validateRegions(
+  rawRegions: readonly unknown[],
+  floorPlanIds: ReadonlySet<EntityId>,
+  entityTypes: ReadonlyMap<EntityId, EntityType>,
+  issues: GraphValidationIssue[],
+): Region[] {
+  const regions: Region[] = [];
+  const seenIds = new Set<EntityId>();
+  const roomBindingsByFloorSpace = new Set<string>();
+  const componentBindingsByFixture = new Set<EntityId>();
+
+  for (const [idx, raw] of rawRegions.entries()) {
+    const basePath = `regions[${idx}]`;
+    if (!isRecord(raw)) {
+      issues.push({
+        code: "INVALID_FIELD",
+        path: basePath,
+        message: `Region at "${basePath}" must be a non-null JSON object.`,
+      });
+      continue;
+    }
+
+    const startLen = issues.length;
+    const id = validateIdSyntax(raw.id, `${basePath}.id`, issues);
+    if (id !== null) {
+      if (seenIds.has(id)) {
+        issues.push({
+          code: "DUPLICATE_ENTITY_ID",
+          path: `${basePath}.id`,
+          message: `Duplicate region identifier "${id}".`,
+        });
+      } else {
+        seenIds.add(id);
+      }
+    }
+
+    const floorId = validateIdSyntax(raw.floor_id, `${basePath}.floor_id`, issues);
+    if (floorId !== null && !floorPlanIds.has(floorId)) {
+      issues.push({
+        code: "FLOOR_PLAN_NOT_FOUND",
+        path: `${basePath}.floor_id`,
+        message: `Region references unknown floor plan "${floorId}".`,
+      });
+    }
+
+    const kindValid = typeof raw.kind === "string" && REGION_KIND_SET.has(raw.kind);
+    const kind = validateEnumField<RegionKind>(
+      raw.kind,
+      REGION_KIND_SET,
+      "room",
+      `${basePath}.kind`,
+      "kind",
+      issues,
+    );
+
+    const polygonRes = validateNormalizedPolygon(raw.polygon, `${basePath}.polygon`);
+    if (!polygonRes.ok) {
+      for (const polyIssue of polygonRes.error) {
+        issues.push(polyIssue);
+      }
+    }
+
+    const label = validateRequiredText(raw.label, `${basePath}.label`, "label", issues);
+
+    let confidence: number | undefined;
+    if (raw.confidence !== undefined) {
+      if (
+        typeof raw.confidence !== "number" ||
+        !Number.isFinite(raw.confidence) ||
+        raw.confidence < 0 ||
+        raw.confidence > 1
+      ) {
+        issues.push({
+          code: "INVALID_FIELD",
+          path: `${basePath}.confidence`,
+          message: `Field "${basePath}.confidence" must be a finite number in [0, 1].`,
+        });
+      } else {
+        confidence = raw.confidence;
+      }
+    }
+
+    const status = validateEnumField<RegionStatus>(
+      raw.status,
+      REGION_STATUS_SET,
+      "confirmed",
+      `${basePath}.status`,
+      "status",
+      issues,
+    );
+
+    let needsReview: true | undefined;
+    if (raw.needs_review !== undefined) {
+      if (raw.needs_review !== true) {
+        issues.push({
+          code: "INVALID_FIELD",
+          path: `${basePath}.needs_review`,
+          message: `Field "${basePath}.needs_review" must be true when present.`,
+        });
+      } else {
+        needsReview = true;
+      }
+    }
+
+    let boundEntityId: EntityId | undefined;
+    if (raw.bound_entity_id !== undefined) {
+      const boundPath = `${basePath}.bound_entity_id`;
+      if (!kindValid) {
+        validateIdSyntax(raw.bound_entity_id, boundPath, issues);
+      } else if (kind === "room") {
+        const endpoint = validateEndpoint(
+          raw.bound_entity_id,
+          SPACE_ONLY_TYPES,
+          "space",
+          boundPath,
+          entityTypes,
+          issues,
+        );
+        if (endpoint.id !== null) {
+          boundEntityId = endpoint.id;
+          if (floorId !== null) {
+            const bindingKey = `${floorId}\0${endpoint.id}`;
+            if (roomBindingsByFloorSpace.has(bindingKey)) {
+              issues.push({
+                code: "DUPLICATE_SPACE_REGION_BINDING",
+                path: boundPath,
+                message: `Space "${endpoint.id}" is already bound to another room region on floor "${floorId}".`,
+              });
+            } else {
+              roomBindingsByFloorSpace.add(bindingKey);
+            }
+          }
+        }
+      } else {
+        const endpoint = validateEndpoint(
+          raw.bound_entity_id,
+          FIXTURE_ONLY_TYPES,
+          "fixture",
+          boundPath,
+          entityTypes,
+          issues,
+        );
+        if (endpoint.id !== null) {
+          boundEntityId = endpoint.id;
+          if (componentBindingsByFixture.has(endpoint.id)) {
+            issues.push({
+              code: "DUPLICATE_FIXTURE_REGION_BINDING",
+              path: boundPath,
+              message: `Fixture "${endpoint.id}" is already bound to another component region.`,
+            });
+          } else {
+            componentBindingsByFixture.add(endpoint.id);
+          }
+        }
+      }
+    }
+
+    if (issues.length === startLen && id !== null && floorId !== null && polygonRes.ok) {
+      regions.push({
+        id,
+        floor_id: floorId,
+        kind,
+        polygon: polygonRes.value,
+        label,
+        ...(confidence !== undefined ? { confidence } : {}),
+        status,
+        ...(needsReview !== undefined ? { needs_review: needsReview } : {}),
+        ...(boundEntityId !== undefined ? { bound_entity_id: boundEntityId } : {}),
+      });
+    }
+  }
+
+  return regions;
+}
+
 function validateEntityMap<T>(
   rawMap: unknown,
   mapName: string,
@@ -1329,6 +1836,7 @@ export function validateGraph(
   const tasks: Record<EntityId, MutableTask> = {};
   const bundles: Record<EntityId, Bundle> = {};
   const contacts: Record<EntityId, Contact> = {};
+  const fixtures: Record<EntityId, Fixture> = {};
 
   // =========================================================================
   // Phase 1: Root shape & Entity Validation
@@ -1555,12 +2063,44 @@ export function validateGraph(
     }),
   );
 
+  validateEntityMap(
+    input.fixtures,
+    "fixtures",
+    "fixture",
+    fixtures,
+    entityTypes,
+    issues,
+    (key, raw, basePath) => {
+      let notes: string | undefined;
+      if (raw.notes !== undefined) {
+        notes = validateOptionalString(raw.notes, `${basePath}.notes`, "notes", issues);
+      }
+      return {
+        id: key,
+        title: validateRequiredText(raw.title, `${basePath}.title`, "title", issues),
+        kind: validateEnumField<FixtureKind>(
+          raw.kind,
+          FIXTURE_KIND_SET,
+          "other",
+          `${basePath}.kind`,
+          "kind",
+          issues,
+        ),
+        space_id: validateIdSyntax(raw.space_id, `${basePath}.space_id`, issues) ?? "",
+        ...(notes !== undefined ? { notes } : {}),
+        created_at: validateTimestampField(raw.created_at, `${basePath}.created_at`, issues),
+        updated_at: validateTimestampField(raw.updated_at, `${basePath}.updated_at`, issues),
+      };
+    },
+  );
+
   // =========================================================================
-  // Phase 2: Parent FKs, Edges, Timeline, Reference Specs & Cancellation Reviews
+  // Phase 2: Parent & Space FKs, Edges, Timeline, Specs, Reviews, Floor Plans & Regions
   // =========================================================================
   validateParentForeignKeys("spaces", "space", spaces, entityTypes, issues);
   validateParentForeignKeys("gates", "gate", gates, entityTypes, issues);
   validateParentForeignKeys("tasks", "task", tasks, entityTypes, issues);
+  validateFixtureSpaceForeignKeys(fixtures, entityTypes, issues);
 
   let edges: GraphEdges = {
     depends_on: [],
@@ -1569,6 +2109,7 @@ export function validateGraph(
     in_space: [],
     in_bundle: [],
     has_contact: [],
+    targets: [],
   };
   if (!isRecord(input.edges)) {
     issues.push({
@@ -1617,6 +2158,31 @@ export function validateGraph(
     );
   }
 
+  let floorPlans: FloorPlan[] = [];
+  let floorPlanIds: ReadonlySet<EntityId> = new Set<EntityId>();
+  if (!Array.isArray(input.floor_plans)) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: "floor_plans",
+      message: `Field "floor_plans" must be an array.`,
+    });
+  } else {
+    const validatedFloors = validateFloorPlans(input.floor_plans, entityTypes, issues);
+    floorPlans = validatedFloors.floorPlans;
+    floorPlanIds = validatedFloors.floorPlanIds;
+  }
+
+  let regions: Region[] = [];
+  if (!Array.isArray(input.regions)) {
+    issues.push({
+      code: "INVALID_FIELD",
+      path: "regions",
+      message: `Field "regions" must be an array.`,
+    });
+  } else {
+    regions = validateRegions(input.regions, floorPlanIds, entityTypes, issues);
+  }
+
   const partialGraph: CasaOpsGraph = {
     spaces,
     gates,
@@ -1624,10 +2190,13 @@ export function validateGraph(
     tasks,
     bundles,
     contacts,
+    fixtures,
     edges,
     timeline,
     reference_specs: referenceSpecs,
     cancellation_reviews: cancellationReviews,
+    floor_plans: floorPlans,
+    regions,
   };
 
   // =========================================================================
@@ -1704,6 +2273,7 @@ export function validateGraphSnapshotEnvelope(
     schema_version: envelopeResult.value.schema_version,
     exported_at: timestampResult.value,
     payload: payloadResult.value,
+    ...(envelopeResult.value.media !== undefined ? { media: envelopeResult.value.media } : {}),
   });
 }
 

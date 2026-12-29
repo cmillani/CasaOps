@@ -178,6 +178,7 @@ function makeFixtureGraph(): CasaOpsGraph {
         updated_at: CREATED_AT,
       },
     },
+    fixtures: {},
     edges: {
       depends_on: [],
       fulfills: [],
@@ -188,6 +189,7 @@ function makeFixtureGraph(): CasaOpsGraph {
         { entity_id: "T_EXT", contact_id: "C1", role: null },
         { entity_id: "G_LOCKED_EXT", contact_id: "C1", role: null },
       ],
+      targets: [],
     },
     timeline: [
       {
@@ -243,6 +245,8 @@ function makeFixtureGraph(): CasaOpsGraph {
         dismissed_at: UPDATED_AT,
       },
     ],
+    floor_plans: [],
+    regions: [],
   };
 }
 

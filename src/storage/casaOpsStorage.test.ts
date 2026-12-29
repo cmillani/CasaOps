@@ -156,6 +156,7 @@ function createFullSyntheticGraph(): CasaOpsGraph {
         updated_at: T0,
       },
     },
+    fixtures: {},
     edges: {
       in_space: [
         { entity_id: "deliv-shower", space_id: "space-bath-1" },
@@ -177,6 +178,7 @@ function createFullSyntheticGraph(): CasaOpsGraph {
         { entity_id: "bundle-glazing", contact_id: "contact-glazier-c", role: "rejected" },
         { entity_id: "task-quote-glazing", contact_id: "contact-glazier-a", role: null },
       ],
+      targets: [],
     },
     timeline: [
       {
@@ -225,6 +227,8 @@ function createFullSyntheticGraph(): CasaOpsGraph {
         dismissed_at: T1,
       },
     ],
+    floor_plans: [],
+    regions: [],
   };
 }
 

@@ -1,11 +1,11 @@
 import { err, ok, type Result } from "./result";
 import { validateIsoTimestamp } from "./temporal";
-import type { IsoTimestamp } from "./types";
+import type { IsoTimestamp, MediaMimeType } from "./types";
 
 /**
  * Current persisted snapshot schema version for JSON export/import and local storage.
  */
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 export type EntityId = string;
 
@@ -14,10 +14,19 @@ export interface EntityIdValidationError {
   readonly message: string;
 }
 
+export interface SnapshotMediaEntry {
+  readonly mime: MediaMimeType;
+  readonly sha256: string;
+  readonly data_base64: string;
+}
+
+export type SnapshotMediaMap = Readonly<Record<EntityId, SnapshotMediaEntry>>;
+
 export interface SnapshotEnvelope<TPayload> {
   readonly schema_version: number;
   readonly exported_at: IsoTimestamp;
   readonly payload: TPayload;
+  readonly media?: SnapshotMediaMap;
 }
 
 export interface SnapshotValidationIssue {
@@ -65,8 +74,22 @@ export interface SnapshotValidationError {
   readonly supported_version?: number;
 }
 
-const ALLOWED_ENVELOPE_FIELDS = ["schema_version", "exported_at", "payload"] as const;
-const ALLOWED_ENVELOPE_FIELD_SET: ReadonlySet<string> = new Set(ALLOWED_ENVELOPE_FIELDS);
+const ALLOWED_V1_ENVELOPE_FIELDS = ["schema_version", "exported_at", "payload"] as const;
+const ALLOWED_V1_ENVELOPE_FIELD_SET: ReadonlySet<string> = new Set(ALLOWED_V1_ENVELOPE_FIELDS);
+
+const ALLOWED_V2_ENVELOPE_FIELDS = ["schema_version", "exported_at", "payload", "media"] as const;
+const ALLOWED_V2_ENVELOPE_FIELD_SET: ReadonlySet<string> = new Set(ALLOWED_V2_ENVELOPE_FIELDS);
+
+const ALLOWED_MEDIA_ENTRY_FIELDS = ["data_base64", "mime", "sha256"] as const;
+const ALLOWED_MEDIA_ENTRY_FIELD_SET: ReadonlySet<string> = new Set(ALLOWED_MEDIA_ENTRY_FIELDS);
+
+const ALLOWED_MEDIA_MIME_SET: ReadonlySet<string> = new Set<MediaMimeType>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+const SHA256_LOWER_HEX_REGEX = /^[0-9a-f]{64}$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -84,6 +107,115 @@ function hasControlCharacter(value: string): boolean {
     }
   }
   return false;
+}
+
+function setOwnEntry<T>(record: Record<EntityId, T>, key: EntityId, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function validateSnapshotMediaMap(
+  rawMedia: unknown,
+): Result<SnapshotMediaMap, readonly SnapshotValidationIssue[]> {
+  if (!isPlainObject(rawMedia)) {
+    return err([
+      {
+        code: "INVALID_ENVELOPE",
+        path: "media",
+        message: "Snapshot media must be a non-null JSON object map.",
+      },
+    ]);
+  }
+
+  const issues: SnapshotValidationIssue[] = [];
+  const validated: Record<EntityId, SnapshotMediaEntry> = {};
+
+  for (const mediaId of Object.keys(rawMedia).sort()) {
+    const basePath = `media.${mediaId}`;
+    const idRes = validateEntityId(mediaId);
+    if (!idRes.ok || idRes.value !== mediaId) {
+      issues.push({
+        code: "INVALID_ENVELOPE",
+        path: basePath,
+        message: !idRes.ok
+          ? idRes.error.message
+          : `Media identifier "${mediaId}" must not have leading or trailing whitespace.`,
+      });
+      continue;
+    }
+
+    const rawEntry = rawMedia[mediaId];
+    if (!isPlainObject(rawEntry)) {
+      issues.push({
+        code: "INVALID_ENVELOPE",
+        path: basePath,
+        message: `Snapshot media entry at "${basePath}" must be a non-null JSON object.`,
+      });
+      continue;
+    }
+
+    const startIssueCount = issues.length;
+    for (const key of Object.keys(rawEntry).sort()) {
+      if (!ALLOWED_MEDIA_ENTRY_FIELD_SET.has(key)) {
+        issues.push({
+          code: "UNKNOWN_ENVELOPE_FIELD",
+          path: `${basePath}.${key}`,
+          allowed_fields: ALLOWED_MEDIA_ENTRY_FIELDS,
+          message: `Unknown media entry field "${key}" at "${basePath}.${key}". Allowed fields: ${ALLOWED_MEDIA_ENTRY_FIELDS.join(", ")}.`,
+        });
+      }
+    }
+
+    const mime = rawEntry.mime;
+    if (typeof mime !== "string" || !ALLOWED_MEDIA_MIME_SET.has(mime)) {
+      issues.push({
+        code: "INVALID_ENVELOPE",
+        path: `${basePath}.mime`,
+        message: `Media entry "${mediaId}" mime must be one of image/png, image/jpeg, or image/webp.`,
+      });
+    }
+
+    const sha256 = rawEntry.sha256;
+    if (typeof sha256 !== "string" || !SHA256_LOWER_HEX_REGEX.test(sha256)) {
+      issues.push({
+        code: "INVALID_ENVELOPE",
+        path: `${basePath}.sha256`,
+        message: `Media entry "${mediaId}" sha256 must be a 64-character lowercase hex string.`,
+      });
+    }
+
+    const dataBase64 = rawEntry.data_base64;
+    if (typeof dataBase64 !== "string" || dataBase64.trim().length === 0) {
+      issues.push({
+        code: "INVALID_ENVELOPE",
+        path: `${basePath}.data_base64`,
+        message: `Media entry "${mediaId}" data_base64 must be a non-empty string.`,
+      });
+    }
+
+    if (
+      issues.length === startIssueCount &&
+      typeof mime === "string" &&
+      typeof sha256 === "string" &&
+      typeof dataBase64 === "string"
+    ) {
+      setOwnEntry(validated, mediaId, {
+        mime: mime as MediaMimeType,
+        sha256,
+        data_base64: dataBase64,
+      });
+    }
+  }
+
+  if (issues.length > 0) {
+    return err(issues);
+  }
+
+  return ok(validated);
 }
 
 export function validateEntityId(value: string): Result<EntityId, EntityIdValidationError> {
@@ -106,11 +238,13 @@ export function validateEntityId(value: string): Result<EntityId, EntityIdValida
 export function createSnapshotEnvelope<TPayload>(
   payload: TPayload,
   exportedAt: IsoTimestamp,
+  media?: SnapshotMediaMap,
 ): SnapshotEnvelope<TPayload> {
   return {
     schema_version: SCHEMA_VERSION,
     exported_at: exportedAt,
     payload,
+    ...(media !== undefined ? { media } : {}),
   };
 }
 
@@ -188,14 +322,17 @@ export function validateSnapshotEnvelope(
     });
   }
 
-  // 4. Strict top-level key allowlist
-  const unknownKeys = Object.keys(input).filter((key) => !ALLOWED_ENVELOPE_FIELD_SET.has(key));
+  // 4. Strict top-level key allowlist (v1 excludes "media"; v2+ accepts optional "media")
+  const allowedFields = version >= 2 ? ALLOWED_V2_ENVELOPE_FIELDS : ALLOWED_V1_ENVELOPE_FIELDS;
+  const allowedFieldSet =
+    version >= 2 ? ALLOWED_V2_ENVELOPE_FIELD_SET : ALLOWED_V1_ENVELOPE_FIELD_SET;
+  const unknownKeys = Object.keys(input).filter((key) => !allowedFieldSet.has(key));
   if (unknownKeys.length > 0) {
     const issues: SnapshotValidationIssue[] = unknownKeys.map((key) => ({
       code: "UNKNOWN_ENVELOPE_FIELD",
       path: key,
-      allowed_fields: ALLOWED_ENVELOPE_FIELDS,
-      message: `Unknown envelope field "${key}". Allowed fields: ${ALLOWED_ENVELOPE_FIELDS.join(", ")}.`,
+      allowed_fields: allowedFields,
+      message: `Unknown envelope field "${key}". Allowed fields: ${allowedFields.join(", ")}.`,
     }));
     return err({
       code: "INVALID_ENVELOPE",
@@ -241,10 +378,26 @@ export function validateSnapshotEnvelope(
     });
   }
 
+  // 7. Optional v2+ media map strict validation
+  let validatedMedia: SnapshotMediaMap | undefined;
+  if (version >= 2 && Object.hasOwn(input, "media") && input.media !== undefined) {
+    const mediaResult = validateSnapshotMediaMap(input.media);
+    if (!mediaResult.ok) {
+      const firstIssue = mediaResult.error[0];
+      return err({
+        code: "INVALID_ENVELOPE",
+        message: firstIssue?.message ?? "Snapshot media failed validation.",
+        issues: mediaResult.error,
+      });
+    }
+    validatedMedia = mediaResult.value;
+  }
+
   return ok({
     schema_version: version,
     exported_at: timestampResult.value,
     payload,
+    ...(validatedMedia !== undefined ? { media: validatedMedia } : {}),
   });
 }
 
@@ -274,6 +427,7 @@ export function validateStructuredSnapshotEnvelope<TPayload>(
     schema_version: envelopeResult.value.schema_version,
     exported_at: envelopeResult.value.exported_at,
     payload: payloadResult.value,
+    ...(envelopeResult.value.media !== undefined ? { media: envelopeResult.value.media } : {}),
   });
 }
 

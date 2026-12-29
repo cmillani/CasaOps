@@ -9,6 +9,7 @@ import {
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
   createSpace,
   createTask,
@@ -127,6 +128,14 @@ function buildAllSixEntitiesGraph(): {
     createContact(graph, { name: "Northstar Plumbing", role_or_trade: "Plumber" }, ctx),
   );
   graph = contact.graph;
+  const fixture = unwrap(
+    createFixture(
+      graph,
+      { title: "Main Sink", kind: "plumbing_fixture", space_id: space.entity.id },
+      ctx,
+    ),
+  );
+  graph = fixture.graph;
 
   return {
     graph,
@@ -137,6 +146,7 @@ function buildAllSixEntitiesGraph(): {
       task: { id: task.entity.id, title: task.entity.title },
       bundle: { id: bundle.entity.id, title: bundle.entity.title },
       contact: { id: contact.entity.id, title: contact.entity.name },
+      fixture: { id: fixture.entity.id, title: fixture.entity.title },
     },
   };
 }

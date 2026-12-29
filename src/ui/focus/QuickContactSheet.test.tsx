@@ -144,6 +144,7 @@ function buildContactGraph(): CasaOpsGraph {
         { entity_id: "bn_plumb", contact_id: "ct_sam", role: "candidate" },
         { entity_id: "tk_no_channel", contact_id: "ct_empty", role: null },
       ],
+      targets: [],
     },
   };
 }

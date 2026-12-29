@@ -6,7 +6,8 @@ export type { EntityId };
 // 2. Primitive, Temporal & Context Types
 // ============================================================================
 
-export type EntityType = "space" | "gate" | "deliverable" | "task" | "bundle" | "contact";
+export type EntityType =
+  "space" | "gate" | "deliverable" | "task" | "bundle" | "contact" | "fixture";
 
 export type BlockableEntityType = "gate" | "deliverable" | "task";
 
@@ -32,6 +33,16 @@ export type TaskBallInCourt = "me" | "external";
 export type BundleKind = "vendor_quote" | "work_window" | "purchase_batch";
 
 export type BundleContactRole = "candidate" | "selected" | "rejected";
+
+export type FixtureKind =
+  | "appliance"
+  | "cabinetry"
+  | "furniture"
+  | "plumbing_fixture"
+  | "lighting"
+  | "electrical"
+  | "opening"
+  | "other";
 
 /** Calendar date formatted as YYYY-MM-DD in the Gregorian calendar. */
 export type IsoDate = string;
@@ -116,7 +127,17 @@ export interface Contact {
   readonly updated_at: IsoTimestamp;
 }
 
-export type CoreEntity = Space | Gate | Deliverable | Task | Bundle | Contact;
+export interface Fixture {
+  readonly id: EntityId;
+  readonly title: string;
+  readonly kind: FixtureKind;
+  readonly space_id: EntityId;
+  readonly notes?: string;
+  readonly created_at: IsoTimestamp;
+  readonly updated_at: IsoTimestamp;
+}
+
+export type CoreEntity = Space | Gate | Deliverable | Task | Bundle | Contact | Fixture;
 
 export type BlockableEntity = Gate | Deliverable | Task;
 
@@ -151,6 +172,11 @@ export interface HasContactEdge {
   readonly role: BundleContactRole | null;
 }
 
+export interface TargetsEdge {
+  readonly deliverable_id: EntityId;
+  readonly fixture_id: EntityId;
+}
+
 export interface GraphEdges {
   readonly depends_on: readonly DependsOnEdge[];
   readonly fulfills: readonly FulfillsEdge[];
@@ -158,6 +184,49 @@ export interface GraphEdges {
   readonly in_space: readonly InSpaceEdge[];
   readonly in_bundle: readonly InBundleEdge[];
   readonly has_contact: readonly HasContactEdge[];
+  readonly targets: readonly TargetsEdge[];
+}
+
+export type MediaMimeType = "image/png" | "image/jpeg" | "image/webp";
+
+export interface MediaRemoteRef {
+  readonly provider: "firebase_storage";
+  readonly path: string;
+}
+
+export interface MediaRef {
+  readonly id: EntityId;
+  readonly sha256: string;
+  readonly mime: MediaMimeType;
+  readonly width: number;
+  readonly height: number;
+  readonly byte_size: number;
+  readonly remote?: MediaRemoteRef;
+}
+
+export interface FloorPlan {
+  readonly id: EntityId;
+  readonly label: string;
+  readonly order: number;
+  readonly space_id?: EntityId;
+  readonly media: MediaRef;
+  readonly replaced_at?: IsoTimestamp;
+}
+
+export type RegionKind = "room" | "component";
+export type RegionStatus = "suggested" | "confirmed";
+export type NormalizedPoint = readonly [x: number, y: number];
+
+export interface Region {
+  readonly id: EntityId;
+  readonly floor_id: EntityId;
+  readonly kind: RegionKind;
+  readonly polygon: readonly NormalizedPoint[];
+  readonly label: string;
+  readonly confidence?: number;
+  readonly status: RegionStatus;
+  readonly needs_review?: true;
+  readonly bound_entity_id?: EntityId;
 }
 
 export type SystemTimelineEvent =
@@ -240,10 +309,13 @@ export interface CasaOpsGraph {
   readonly tasks: Readonly<Record<EntityId, Task>>;
   readonly bundles: Readonly<Record<EntityId, Bundle>>;
   readonly contacts: Readonly<Record<EntityId, Contact>>;
+  readonly fixtures: Readonly<Record<EntityId, Fixture>>;
   readonly edges: GraphEdges;
   readonly timeline: readonly TimelineEntry[];
   readonly reference_specs: readonly ReferenceSpec[];
   readonly cancellation_reviews: readonly CancellationReview[];
+  readonly floor_plans: readonly FloorPlan[];
+  readonly regions: readonly Region[];
 }
 
 // ============================================================================
@@ -606,13 +678,29 @@ export interface BulkWirePreview {
 
 export type DeleteChildrenPolicy = "reject" | "reparent_to_parent" | "cascade";
 
+export type DeleteFixturesPolicy = "reject" | "move" | "delete";
+
+export interface DeleteEntityOptions {
+  readonly children_policy?: DeleteChildrenPolicy;
+  readonly fixtures_policy?: DeleteFixturesPolicy;
+  readonly move_fixtures_to?: EntityId;
+  readonly move_items_to?: EntityId;
+}
+
 export interface DeleteImpact {
   readonly allowed: boolean;
-  readonly blocked_reason: "HAS_CHILDREN_DELETE_REJECTED" | "CONTAINMENT_INCONSISTENCY" | null;
+  readonly blocked_reason:
+    | "HAS_CHILDREN_DELETE_REJECTED"
+    | "CONTAINMENT_INCONSISTENCY"
+    | "SPACE_HAS_FIXTURES"
+    | null;
   readonly deleted_ids: readonly EntityId[];
   readonly direct_child_ids: readonly EntityId[];
   readonly reparented_child_ids: readonly EntityId[];
   readonly affected_dependent_ids: readonly EntityId[];
+  readonly affected_fixture_ids: readonly EntityId[];
+  readonly unbound_region_ids: readonly EntityId[];
+  readonly cleared_floor_ids: readonly EntityId[];
   readonly removed_edge_count: number;
   readonly removed_timeline_count: number;
   readonly removed_spec_count: number;
@@ -727,6 +815,21 @@ export interface UpdateContactPatch {
   readonly role_or_trade?: string;
   readonly phone?: string;
   readonly email?: string;
+  readonly notes?: string;
+}
+
+export interface CreateFixtureInput {
+  readonly id?: EntityId;
+  readonly title: string;
+  readonly kind: FixtureKind;
+  readonly space_id: EntityId;
+  readonly notes?: string;
+}
+
+export interface UpdateFixturePatch {
+  readonly title?: string;
+  readonly kind?: FixtureKind;
+  readonly space_id?: EntityId;
   readonly notes?: string;
 }
 
@@ -853,6 +956,13 @@ export type DomainErrorCode =
   | "CONTAINMENT_INCONSISTENCY"
   | "INVALID_STATUS_TRANSITION"
   | "HAS_CHILDREN_DELETE_REJECTED"
+  | "SPACE_HAS_FIXTURES"
+  | "FIXTURE_ROOM_MISMATCH"
+  | "INVALID_POLYGON"
+  | "REGION_NOT_FOUND"
+  | "FLOOR_PLAN_NOT_FOUND"
+  | "DUPLICATE_SPACE_REGION_BINDING"
+  | "DUPLICATE_FIXTURE_REGION_BINDING"
   | "INVALID_DISCOVERY_EXPANSION"
   | "MISSING_ID_GENERATOR";
 
@@ -862,6 +972,7 @@ export interface DomainError {
   readonly entity_id?: EntityId;
   readonly blocking_ids?: readonly EntityId[];
   readonly child_ids?: readonly EntityId[];
+  readonly fixture_ids?: readonly EntityId[];
   readonly cycle?: CycleDiagnostic;
   readonly cycle_node_ids?: readonly EntityId[];
   readonly expansion_reason?: DiscoveryExpansionReason;
