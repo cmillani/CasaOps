@@ -51,7 +51,12 @@
   cursor: pointer;
 }
 
-.closeButton:hover {
+.closeButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.closeButton:hover:not(:disabled) {
   background: var(--color-surface-subtle);
   color: var(--color-ink);
 }
