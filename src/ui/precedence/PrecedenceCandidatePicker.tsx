@@ -1,8 +1,11 @@
 import { Check, ChevronDown, ChevronRight, Lock, Repeat, Search, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { CandidateEdgeCheck, CasaOpsGraph, EntityId } from "../../domain";
 import { ENTITY_TYPE_LABELS } from "../format/labels";
+import { MultiSelectDirtyGuard, MultiSelectPickerFooter } from "../pickers/MultiSelectPickerChrome";
+import { useLayer5DialogTrap } from "../pickers/useLayer5DialogTrap";
+import { useStagedMultiSelect } from "../pickers/useStagedMultiSelect";
 import { CycleErrorBanner } from "./CycleErrorBanner";
 import {
   type CandidateDimReason,
@@ -31,9 +34,12 @@ export interface PrecedenceCandidatePickerProps {
   readonly parentOfRole?: ParentOfCandidateRole;
   readonly isParentPicker?: boolean;
   readonly multiSelect?: boolean;
+  readonly confirmVerb?: string;
   readonly helperNote?: string;
   readonly emptyText?: string;
+  readonly getImpactPreview?: (stagedIds: readonly EntityId[]) => string | null;
   readonly onToggleOption: (id: EntityId) => void;
+  readonly onConfirmSelection?: (selectedIds: readonly EntityId[]) => void;
   readonly onClose: () => void;
 }
 
@@ -41,9 +47,6 @@ interface PreparedOption {
   readonly option: PrecedenceCandidateOption;
   readonly dimReason: CandidateDimReason | null;
 }
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function PrecedenceCandidatePicker({
   title,
@@ -53,9 +56,12 @@ export function PrecedenceCandidatePicker({
   parentOfRole,
   isParentPicker = false,
   multiSelect = false,
+  confirmVerb = "Link",
   helperNote,
   emptyText = "No matching items found.",
+  getImpactPreview,
   onToggleOption,
+  onConfirmSelection,
   onClose,
 }: PrecedenceCandidatePickerProps): React.JSX.Element {
   const titleId = useId();
@@ -66,18 +72,36 @@ export function PrecedenceCandidatePicker({
   const [expandedId, setExpandedId] = useState<EntityId | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
 
-  // Move focus into Layer 5 sheet on open and restore focus to trigger on close
-  useEffect(() => {
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    searchInputRef.current?.focus();
+  const initialSelectedIds = useMemo(
+    () => options.filter((opt) => opt.isSelected && opt.check.allowed).map((opt) => opt.id),
+    [options],
+  );
 
-    return () => {
-      if (previouslyFocused?.isConnected) {
-        previouslyFocused.focus();
+  const staged = useStagedMultiSelect({
+    initialSelectedIds,
+    confirmVerb,
+    onClose,
+  });
+
+  const handleRequestClose = () => {
+    if (!multiSelect) {
+      onClose();
+      return;
+    }
+    staged.requestClose();
+  };
+
+  useLayer5DialogTrap({
+    dialogRef,
+    initialFocusRef: searchInputRef,
+    onEscape: () => {
+      if (multiSelect && staged.showDirtyPrompt) {
+        staged.cancelDirtyPrompt();
+        return;
       }
-    };
-  }, []);
+      handleRequestClose();
+    },
+  });
 
   const preparedOptions = useMemo((): readonly PreparedOption[] => {
     const result: PreparedOption[] = [];
@@ -123,69 +147,45 @@ export function PrecedenceCandidatePicker({
     return { activeOptions: active, resolvedOptions: resolved };
   }, [preparedOptions, trimmedQuery]);
 
-  // Layer-scoped capture-phase Escape + Tab focus trap (including when focus falls on document.body)
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-        onClose();
-        return;
-      }
-
-      if (event.key === "Tab" && dialogRef.current !== null) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        );
-        if (focusable.length === 0) {
-          event.preventDefault();
-          dialogRef.current.focus();
-          return;
-        }
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        const activeInsideDialog =
-          document.activeElement !== null && dialogRef.current.contains(document.activeElement);
-
-        if (!activeInsideDialog) {
-          event.preventDefault();
-          if (event.shiftKey) {
-            last?.focus();
-          } else {
-            first?.focus();
-          }
-          return;
-        }
-
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [onClose]);
+  const impactPreview = useMemo(() => {
+    if (!multiSelect || getImpactPreview === undefined || !staged.isDirty) {
+      return null;
+    }
+    return getImpactPreview(staged.stagedIds);
+  }, [multiSelect, getImpactPreview, staged.isDirty, staged.stagedIds]);
 
   const handleOptionActivate = (entry: PreparedOption) => {
     if (entry.dimReason !== null) {
       setExpandedId((prev) => (prev === entry.option.id ? null : entry.option.id));
       return;
     }
+    if (multiSelect) {
+      staged.toggleId(entry.option.id);
+      return;
+    }
     onToggleOption(entry.option.id);
+  };
+
+  const handleConfirmMultiSelect = () => {
+    if (onConfirmSelection !== undefined) {
+      onConfirmSelection(staged.stagedIds);
+    } else {
+      for (const id of staged.addedIds) {
+        onToggleOption(id);
+      }
+      for (const id of staged.removedIds) {
+        onToggleOption(id);
+      }
+    }
+    onClose();
   };
 
   const renderOptionItem = (entry: PreparedOption) => {
     const { option, dimReason } = entry;
     const isDimmed = dimReason !== null;
     const isExpanded = isDimmed && expandedId === option.id;
+    const isSelected =
+      !isDimmed && (multiSelect ? staged.stagedSet.has(option.id) : option.isSelected);
     const indentPx = Math.min(option.depth ?? 0, 4) * 14;
     const isCycleDim =
       !option.check.allowed &&
@@ -196,12 +196,12 @@ export function PrecedenceCandidatePicker({
         <button
           type="button"
           className={`${styles.optionButton} ${
-            option.isSelected && !isDimmed ? styles.optionSelected : ""
+            isSelected ? styles.optionSelected : ""
           } ${isDimmed ? styles.optionDimmed : ""}`}
           style={indentPx > 0 ? { paddingLeft: `${12 + indentPx}px` } : undefined}
           aria-disabled={isDimmed ? "true" : undefined}
           aria-expanded={isDimmed ? isExpanded : undefined}
-          aria-pressed={!isDimmed ? option.isSelected : undefined}
+          aria-pressed={!isDimmed ? isSelected : undefined}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => handleOptionActivate(entry)}
         >
@@ -225,7 +225,7 @@ export function PrecedenceCandidatePicker({
             {option.badgeText !== undefined && (
               <span className={styles.badge}>{option.badgeText}</span>
             )}
-            {!isDimmed && option.isSelected && (
+            {isSelected && (
               <span className={styles.selectedCheck} aria-hidden="true">
                 <Check size={16} />
               </span>
@@ -259,7 +259,7 @@ export function PrecedenceCandidatePicker({
         tabIndex={-1}
         aria-hidden="true"
         className={styles.backdropScrim}
-        onClick={onClose}
+        onClick={handleRequestClose}
       />
       <div
         ref={dialogRef}
@@ -276,12 +276,23 @@ export function PrecedenceCandidatePicker({
           <button
             type="button"
             className={styles.closeButton}
-            aria-label={multiSelect ? "Done selecting" : "Close picker"}
-            onClick={onClose}
+            aria-label="Close picker"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={handleRequestClose}
           >
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+
+        {multiSelect && staged.showDirtyPrompt && (
+          <MultiSelectDirtyGuard
+            promptTitle={staged.dirtyPromptTitle}
+            confirmLabel={staged.confirmLabel}
+            onConfirm={handleConfirmMultiSelect}
+            onDiscard={staged.discardAndClose}
+            onKeepSelecting={staged.cancelDirtyPrompt}
+          />
+        )}
 
         {helperNote !== undefined && <p className={styles.helperNote}>{helperNote}</p>}
 
@@ -340,6 +351,16 @@ export function PrecedenceCandidatePicker({
             </>
           )}
         </div>
+
+        {multiSelect && (
+          <MultiSelectPickerFooter
+            confirmLabel={staged.confirmLabel}
+            isDirty={staged.isDirty}
+            impactPreview={impactPreview}
+            onConfirm={handleConfirmMultiSelect}
+            onCancel={handleRequestClose}
+          />
+        )}
       </div>
     </div>
   );

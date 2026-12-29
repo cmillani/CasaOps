@@ -778,11 +778,11 @@ describe("QuickCaptureDrawer", () => {
 
     await user.click(screen.getByRole("button", { name: /^Space/i }));
     await user.click(screen.getByRole("button", { name: "Bath 1" }));
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     await user.click(screen.getByRole("button", { name: /^Bundle/i }));
     await user.click(screen.getByRole("button", { name: "Glass Vendor Batch" }));
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     await user.click(screen.getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {

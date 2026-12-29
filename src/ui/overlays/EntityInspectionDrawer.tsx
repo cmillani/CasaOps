@@ -55,11 +55,16 @@ import {
   EXECUTION_TYPE_LABELS,
   PRIORITY_LABELS,
 } from "../format/labels";
+import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ActivityTimelineSection } from "../timeline/ActivityTimelineSection";
 import styles from "./EntityInspectionDrawer.module.css";
 import { ReferenceSpecsCard } from "./ReferenceSpecsCard";
-import { RelationshipPicker, type RelationshipPickerMode } from "./RelationshipPicker";
+import {
+  RelationshipPicker,
+  type RelationshipPickerCommit,
+  type RelationshipPickerMode,
+} from "./RelationshipPicker";
 
 export interface EntityInspectionDrawerProps {
   readonly extraSectionsSlot?: (entityId: EntityId) => React.ReactNode;
@@ -378,6 +383,7 @@ export function EntityInspectionDrawer({
     removeInSpaceEdge,
     addInBundleEdge,
     removeInBundleEdge,
+    addRelationshipEdges,
     openCapture,
     openDiscoveryExpansion,
     openBulkWireModal,
@@ -616,7 +622,6 @@ export function EntityInspectionDrawer({
         return;
       }
       if (activePicker !== null) {
-        setActivePicker(null);
         return;
       }
       if (isOverflowOpen) {
@@ -1033,6 +1038,107 @@ export function EntityInspectionDrawer({
 
   const togglePicker = (mode: RelationshipPickerMode) => {
     setActivePicker((prev) => (prev === mode ? null : mode));
+  };
+
+  const commitRelationshipPicker = async (
+    mode: Exclude<RelationshipPickerMode, "parent_of">,
+    commit: RelationshipPickerCommit,
+  ): Promise<boolean> => {
+    const edges: BatchRelationshipEdge[] = [];
+    for (const candId of commit.candidateIds) {
+      switch (mode) {
+        case "blocked_by":
+          edges.push({ kind: "depends_on", fromId: entityId, toId: candId });
+          break;
+        case "blocks_unlocks":
+          edges.push({ kind: "depends_on", fromId: candId, toId: entityId });
+          break;
+        case "work_to_deliver":
+          edges.push({ kind: "fulfills", taskId: candId, deliverableId: entityId });
+          break;
+        case "delivers":
+          edges.push({ kind: "fulfills", taskId: entityId, deliverableId: candId });
+          break;
+        case "actions_pushing_gate":
+          edges.push({ kind: "advances", taskId: candId, gateId: entityId });
+          break;
+        case "pushes":
+          edges.push({ kind: "advances", taskId: entityId, gateId: candId });
+          break;
+        case "in_space":
+          edges.push({ kind: "in_space", entityId, spaceId: candId });
+          break;
+        case "in_bundle":
+          edges.push({ kind: "in_bundle", entityId, bundleId: candId });
+          break;
+        case "bundle_members":
+          edges.push({ kind: "in_bundle", entityId: candId, bundleId: entityId });
+          break;
+      }
+    }
+    for (const override of commit.blockedByOverrides) {
+      edges.push({
+        kind: "depends_on",
+        fromId: override.deliverableId,
+        toId: override.taskId,
+      });
+    }
+
+    if (edges.length === 0) {
+      return true;
+    }
+
+    // Preserve single-edge helpers when linking 1 edge (1 storage.save + tailored Undo label)
+    if (edges.length === 1) {
+      const only = edges[0];
+      if (only !== undefined) {
+        let ok = false;
+        switch (only.kind) {
+          case "depends_on":
+            ok = await addDependencyEdge(only.fromId, only.toId);
+            break;
+          case "fulfills":
+            ok = await addFulfillsEdge(only.taskId, only.deliverableId);
+            break;
+          case "advances":
+            ok = await addAdvancesEdge(only.taskId, only.gateId);
+            break;
+          case "in_space":
+            ok = await addInSpaceEdge(only.entityId, only.spaceId);
+            break;
+          case "in_bundle":
+            ok = await addInBundleEdge(only.entityId, only.bundleId);
+            break;
+        }
+        if (ok) setActivePicker(null);
+        return ok;
+      }
+    }
+
+    const count = edges.length;
+    const summaryByMode: Record<Exclude<RelationshipPickerMode, "parent_of">, string> = {
+      blocked_by: `Linked ${count} prerequisites`,
+      blocks_unlocks: `Linked ${count} dependents`,
+      work_to_deliver: `Linked ${count} items`,
+      delivers: `Linked ${count} items`,
+      actions_pushing_gate: `Linked ${count} advancing actions`,
+      pushes: `Linked ${count} gates`,
+      in_space: `Added to ${count} spaces`,
+      in_bundle: `Added to ${count} bundles`,
+      bundle_members: `Added ${count} items to bundle`,
+    };
+    const targetEntityType =
+      lookup.type === "task" || lookup.type === "deliverable" || lookup.type === "gate"
+        ? lookup.type
+        : null;
+    const ok = await addRelationshipEdges(edges, {
+      summary: summaryByMode[mode],
+      undoLabel: `Link ${count} items`,
+      targetEntityId: entityId,
+      targetEntityType,
+    });
+    if (ok) setActivePicker(null);
+    return ok;
   };
 
   // Blockable derived state
@@ -2444,6 +2550,7 @@ export function EntityInspectionDrawer({
                       if (ok) setActivePicker(null);
                       return ok;
                     }}
+                    onConfirmCandidates={(commit) => commitRelationshipPicker("blocked_by", commit)}
                     onClose={() => setActivePicker(null)}
                   />
                 )}
@@ -2489,6 +2596,9 @@ export function EntityInspectionDrawer({
                       if (ok) setActivePicker(null);
                       return ok;
                     }}
+                    onConfirmCandidates={(commit) =>
+                      commitRelationshipPicker("blocks_unlocks", commit)
+                    }
                     onClose={() => setActivePicker(null)}
                   />
                 )}
@@ -2547,6 +2657,9 @@ export function EntityInspectionDrawer({
                             if (ok) setActivePicker(null);
                             return ok;
                           }}
+                          onConfirmCandidates={(commit) =>
+                            commitRelationshipPicker("work_to_deliver", commit)
+                          }
                           onLinkAsBlockedByInstead={async (delivId, taskId) => {
                             const ok = await addDependencyEdge(delivId, taskId);
                             if (ok) setActivePicker(null);
@@ -2608,6 +2721,9 @@ export function EntityInspectionDrawer({
                               if (ok) setActivePicker(null);
                               return ok;
                             }}
+                            onConfirmCandidates={(commit) =>
+                              commitRelationshipPicker("delivers", commit)
+                            }
                             onLinkAsBlockedByInstead={async (delivId, taskId) => {
                               const ok = await addDependencyEdge(delivId, taskId);
                               if (ok) setActivePicker(null);
@@ -2657,6 +2773,9 @@ export function EntityInspectionDrawer({
                               if (ok) setActivePicker(null);
                               return ok;
                             }}
+                            onConfirmCandidates={(commit) =>
+                              commitRelationshipPicker("pushes", commit)
+                            }
                             onClose={() => setActivePicker(null)}
                           />
                         )}
@@ -2902,6 +3021,9 @@ export function EntityInspectionDrawer({
                               if (ok) setActivePicker(null);
                               return ok;
                             }}
+                            onConfirmCandidates={(commit) =>
+                              commitRelationshipPicker("actions_pushing_gate", commit)
+                            }
                             onClose={() => setActivePicker(null)}
                           />
                         )}
@@ -3005,6 +3127,9 @@ export function EntityInspectionDrawer({
                           if (ok) setActivePicker(null);
                           return ok;
                         }}
+                        onConfirmCandidates={(commit) =>
+                          commitRelationshipPicker("in_space", commit)
+                        }
                         onClose={() => setActivePicker(null)}
                       />
                     )}
@@ -3045,6 +3170,9 @@ export function EntityInspectionDrawer({
                           if (ok) setActivePicker(null);
                           return ok;
                         }}
+                        onConfirmCandidates={(commit) =>
+                          commitRelationshipPicker("in_bundle", commit)
+                        }
                         onClose={() => setActivePicker(null)}
                       />
                     )}
@@ -3263,6 +3391,9 @@ export function EntityInspectionDrawer({
                           if (ok) setActivePicker(null);
                           return ok;
                         }}
+                        onConfirmCandidates={(commit) =>
+                          commitRelationshipPicker("bundle_members", commit)
+                        }
                         onClose={() => setActivePicker(null)}
                       />
                     )}

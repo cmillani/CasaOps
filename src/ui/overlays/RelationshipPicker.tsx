@@ -1,6 +1,6 @@
-import { AlertTriangle, Search, X } from "lucide-react";
+import { AlertTriangle, Check, Search, X } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import {
   type CandidateEdgeCheck,
   type CasaOpsGraph,
@@ -12,6 +12,10 @@ import {
   getEntityTitle,
 } from "../../domain";
 import { BUNDLE_KIND_LABELS, ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS } from "../format/labels";
+import { computeBlockingImpactPreview } from "../pickers/blockingImpactPreview";
+import { MultiSelectDirtyGuard, MultiSelectPickerFooter } from "../pickers/MultiSelectPickerChrome";
+import { useLayer5DialogTrap } from "../pickers/useLayer5DialogTrap";
+import { useStagedMultiSelect } from "../pickers/useStagedMultiSelect";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import { getCandidateDimReason } from "../precedence/cycleFormatting";
 import { useCasaOpsApp } from "../state/context";
@@ -29,10 +33,21 @@ export type RelationshipPickerMode =
   | "in_bundle"
   | "bundle_members";
 
+export interface BlockedByOverrideEdge {
+  readonly deliverableId: EntityId;
+  readonly taskId: EntityId;
+}
+
+export interface RelationshipPickerCommit {
+  readonly candidateIds: readonly EntityId[];
+  readonly blockedByOverrides: readonly BlockedByOverrideEdge[];
+}
+
 export interface RelationshipPickerProps {
   readonly entityId: EntityId;
   readonly mode: RelationshipPickerMode;
   readonly onSelectCandidate: (candidateId: EntityId | null) => Promise<boolean | undefined>;
+  readonly onConfirmCandidates?: (commit: RelationshipPickerCommit) => Promise<boolean | undefined>;
   readonly onLinkAsBlockedByInstead?: (
     deliverableId: EntityId,
     taskId: EntityId,
@@ -186,15 +201,56 @@ export function RelationshipPicker({
   entityId,
   mode,
   onSelectCandidate,
+  onConfirmCandidates,
   onLinkAsBlockedByInstead,
   onClose,
 }: RelationshipPickerProps): React.JSX.Element {
-  const { graph, errorNotice, dismissErrorNotice } = useCasaOpsApp();
+  const { graph, derived, today, errorNotice, dismissErrorNotice } = useCasaOpsApp();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const [query, setQuery] = useState("");
   const [expandedDiagnosticId, setExpandedDiagnosticId] = useState<EntityId | null>(null);
   const [pendingAdvisory, setPendingAdvisory] = useState<PendingAdvisory | null>(null);
+  const [blockedByOverrideMap, setBlockedByOverrideMap] = useState<
+    ReadonlyMap<EntityId, BlockedByOverrideEdge>
+  >(() => new Map());
   const [isBusy, setIsBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const isMultiSelect = mode !== "parent_of";
+  const initialEmptyIds = useMemo<readonly EntityId[]>(() => [], []);
+  const staged = useStagedMultiSelect({
+    initialSelectedIds: initialEmptyIds,
+    confirmVerb: "Link",
+    onClose,
+  });
+
+  const handleRequestClose = () => {
+    if (isBusy) return;
+    if (!isMultiSelect) {
+      onClose();
+      return;
+    }
+    staged.requestClose();
+  };
+
+  useLayer5DialogTrap({
+    dialogRef,
+    initialFocusRef: searchInputRef,
+    onEscape: () => {
+      if (pendingAdvisory !== null) {
+        setPendingAdvisory(null);
+        return;
+      }
+      if (isMultiSelect && staged.showDirtyPrompt) {
+        staged.cancelDirtyPrompt();
+        return;
+      }
+      handleRequestClose();
+    },
+  });
 
   const sourceLookup = getEntity(graph, entityId);
 
@@ -605,6 +661,20 @@ export function RelationshipPicker({
     });
   }, [graph, pendingAdvisory]);
 
+  const impactPreview = useMemo(() => {
+    if (mode !== "blocked_by" && mode !== "blocks_unlocks") {
+      return null;
+    }
+    return computeBlockingImpactPreview({
+      graph,
+      derived,
+      today,
+      mode,
+      subjectId: entityId,
+      stagedIds: staged.stagedIds,
+    });
+  }, [graph, derived, today, mode, entityId, staged.stagedIds]);
+
   const handleCandidateClick = async (item: PickerCandidateItem) => {
     if (isBusy) return;
 
@@ -617,18 +687,36 @@ export function RelationshipPicker({
       return;
     }
 
-    if (item.requiresFulfillsAdvisory) {
-      const deliverableId = mode === "work_to_deliver" ? entityId : item.id;
-      const taskId = mode === "work_to_deliver" ? item.id : entityId;
-      setPendingAdvisory({
-        candidateId: item.id,
-        deliverableId,
-        taskId,
-        candidateTitle: item.title,
-      });
+    if (isMultiSelect) {
+      setLocalError(null);
+      if (staged.stagedSet.has(item.id)) {
+        staged.unstageId(item.id);
+        setBlockedByOverrideMap((prev) => {
+          if (!prev.has(item.id)) return prev;
+          const next = new Map(prev);
+          next.delete(item.id);
+          return next;
+        });
+        return;
+      }
+
+      if (item.requiresFulfillsAdvisory) {
+        const deliverableId = mode === "work_to_deliver" ? entityId : item.id;
+        const taskId = mode === "work_to_deliver" ? item.id : entityId;
+        setPendingAdvisory({
+          candidateId: item.id,
+          deliverableId,
+          taskId,
+          candidateTitle: item.title,
+        });
+        return;
+      }
+
+      staged.stageId(item.id);
       return;
     }
 
+    // Single-select mode (parent_of): link and close immediately
     setIsBusy(true);
     setLocalError(null);
     try {
@@ -659,68 +747,98 @@ export function RelationshipPicker({
     }
   };
 
-  const handleLinkAsBlockedByInstead = async () => {
+  const handleLinkAsBlockedByInstead = () => {
     if (
       isBusy ||
       pendingAdvisory === null ||
-      onLinkAsBlockedByInstead === undefined ||
       pendingBlockedByCheck === null ||
       !pendingBlockedByCheck.allowed
     ) {
       return;
     }
-    setIsBusy(true);
-    setLocalError(null);
-    try {
-      const res = await onLinkAsBlockedByInstead(
-        pendingAdvisory.deliverableId,
-        pendingAdvisory.taskId,
-      );
-      if (res === false) {
-        setLocalError("Could not link prerequisite. Please try again.");
-      } else {
-        setPendingAdvisory(null);
-      }
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : "Failed to link prerequisite. Please try again.",
-      );
-    } finally {
-      setIsBusy(false);
-    }
+    const { candidateId, deliverableId, taskId } = pendingAdvisory;
+    setBlockedByOverrideMap((prev) => {
+      const next = new Map(prev);
+      next.set(candidateId, { deliverableId, taskId });
+      return next;
+    });
+    staged.stageId(candidateId);
+    setPendingAdvisory(null);
   };
 
-  const handleKeepAsDeliveryStep = async () => {
+  const handleKeepAsDeliveryStep = () => {
     if (isBusy || pendingAdvisory === null) {
       return;
     }
+    const { candidateId } = pendingAdvisory;
+    setBlockedByOverrideMap((prev) => {
+      if (!prev.has(candidateId)) return prev;
+      const next = new Map(prev);
+      next.delete(candidateId);
+      return next;
+    });
+    staged.stageId(candidateId);
+    setPendingAdvisory(null);
+  };
+
+  const handleConfirmMultiSelect = async () => {
+    if (isBusy || !staged.isDirty) return;
+
+    const normalCandidateIds: EntityId[] = [];
+    const blockedByOverrides: BlockedByOverrideEdge[] = [];
+    for (const id of staged.stagedIds) {
+      const override = blockedByOverrideMap.get(id);
+      if (override !== undefined) {
+        blockedByOverrides.push(override);
+      } else {
+        normalCandidateIds.push(id);
+      }
+    }
+
     setIsBusy(true);
     setLocalError(null);
     try {
-      const res = await onSelectCandidate(pendingAdvisory.candidateId);
-      if (res === false) {
-        setLocalError("Could not link delivery step. Please try again.");
-      } else {
-        setPendingAdvisory(null);
-      }
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : "Failed to link delivery step. Please try again.",
-      );
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      event.preventDefault();
-      if (pendingAdvisory !== null) {
-        setPendingAdvisory(null);
+      if (onConfirmCandidates !== undefined) {
+        const res = await onConfirmCandidates({
+          candidateIds: normalCandidateIds,
+          blockedByOverrides,
+        });
+        if (res === false) {
+          setLocalError("Could not link selected items. Please check requirements or retry.");
+          staged.cancelDirtyPrompt();
+        } else {
+          onClose();
+        }
         return;
       }
+
+      // Backwards-compatible fallback when caller provides only single-item callbacks
+      for (const id of normalCandidateIds) {
+        const res = await onSelectCandidate(id);
+        if (res === false) {
+          setLocalError("Could not link item. Please check requirements or retry.");
+          staged.cancelDirtyPrompt();
+          return;
+        }
+      }
+      for (const override of blockedByOverrides) {
+        if (onLinkAsBlockedByInstead !== undefined) {
+          const res = await onLinkAsBlockedByInstead(override.deliverableId, override.taskId);
+          if (res === false) {
+            setLocalError("Could not link prerequisite. Please try again.");
+            staged.cancelDirtyPrompt();
+            return;
+          }
+        }
+      }
       onClose();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Failed to link selected items. Please try again.",
+      );
+      staged.cancelDirtyPrompt();
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -746,199 +864,257 @@ export function RelationshipPicker({
   const displayedError = localError ?? errorNotice;
 
   return (
-    <section
-      className={styles.picker}
-      aria-label={`${MODE_TITLES[mode]} for ${sourceTitle}`}
-      onKeyDown={handleKeyDown}
-    >
-      <div className={styles.header}>
-        <h4 className={styles.title}>{MODE_TITLES[mode]}</h4>
-        <button
-          type="button"
-          className={styles.closeButton}
-          aria-label="Close picker"
-          onClick={onClose}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-
-      {displayedError !== null && (
-        <div className={styles.errorBanner} role="alert">
-          <AlertTriangle size={15} aria-hidden="true" className={styles.errorIcon} />
-          <span className={styles.errorMessage}>{displayedError}</span>
+    <div className={styles.backdrop}>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-hidden="true"
+        className={styles.backdropScrim}
+        onClick={handleRequestClose}
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-description={`${MODE_TITLES[mode]} for ${sourceTitle}`}
+        tabIndex={-1}
+        className={styles.picker}
+      >
+        <div className={styles.header}>
+          <h4 id={titleId} className={styles.title}>
+            {MODE_TITLES[mode]}
+          </h4>
           <button
             type="button"
-            className={styles.errorDismissButton}
-            aria-label="Dismiss error"
-            onClick={() => {
-              if (localError !== null) setLocalError(null);
-              if (errorNotice !== null) dismissErrorNotice();
-            }}
+            className={styles.closeButton}
+            aria-label="Close picker"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={handleRequestClose}
           >
-            <X size={13} aria-hidden="true" />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
-      )}
 
-      {mode === "actions_pushing_gate" && (
-        <p className={styles.helperNote}>
-          Advancing actions stay unblocked while this gate is locked and won&apos;t auto-unlock it.
-        </p>
-      )}
+        {isMultiSelect && staged.showDirtyPrompt && (
+          <MultiSelectDirtyGuard
+            promptTitle={staged.dirtyPromptTitle}
+            confirmLabel={staged.confirmLabel}
+            isBusy={isBusy}
+            onConfirm={() => void handleConfirmMultiSelect()}
+            onDiscard={staged.discardAndClose}
+            onKeepSelecting={staged.cancelDirtyPrompt}
+          />
+        )}
 
-      {mode === "in_bundle" && (
-        <p className={styles.helperNote}>Bundles group related items without blocking them.</p>
-      )}
-
-      <div className={styles.searchRow}>
-        <Search size={15} aria-hidden="true" className={styles.searchIcon} />
-        <input
-          type="search"
-          aria-label="Filter candidates"
-          className={styles.searchInput}
-          placeholder="Search items..."
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            if (localError !== null) setLocalError(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter") {
-              event.preventDefault();
-              const firstAllowed = filteredCandidates.find((c) => c.statusKind === "allowed");
-              if (firstAllowed !== undefined) {
-                void handleCandidateClick(firstAllowed);
-              }
-            }
-          }}
-        />
-      </div>
-
-      {pendingAdvisory !== null && (
-        <div className={styles.advisoryCard} role="status">
-          <p className={styles.advisoryTitle}>Consider linking as a prerequisite instead</p>
-          <p className={styles.advisoryText}>
-            Research and quote outreach usually run before a deliverable rather than completing it.
-          </p>
-          {advisoryBlockedByCycle !== null && (
-            <CycleErrorBanner cycle={advisoryBlockedByCycle} graph={graph} compact />
-          )}
-          {advisoryBlockedByReason !== null && (
-            <p className={styles.advisoryText}>{advisoryBlockedByReason}</p>
-          )}
-          <div className={styles.advisoryActions}>
+        {displayedError !== null && (
+          <div className={styles.errorBanner} role="alert">
+            <AlertTriangle size={15} aria-hidden="true" className={styles.errorIcon} />
+            <span className={styles.errorMessage}>{displayedError}</span>
             <button
               type="button"
-              className={styles.primaryButton}
-              disabled={
-                isBusy ||
-                onLinkAsBlockedByInstead === undefined ||
-                pendingBlockedByCheck === null ||
-                !pendingBlockedByCheck.allowed
-              }
-              onClick={() => void handleLinkAsBlockedByInstead()}
+              className={styles.errorDismissButton}
+              aria-label="Dismiss error"
+              onClick={() => {
+                if (localError !== null) setLocalError(null);
+                if (errorNotice !== null) dismissErrorNotice();
+              }}
             >
-              Link as Blocked By instead
-            </button>
-            <button
-              type="button"
-              className={styles.secondaryButton}
-              disabled={isBusy}
-              onClick={() => void handleKeepAsDeliveryStep()}
-            >
-              Keep as delivery step
-            </button>
-            <button
-              type="button"
-              className={styles.secondaryButton}
-              onClick={() => setPendingAdvisory(null)}
-            >
-              Cancel
+              <X size={13} aria-hidden="true" />
             </button>
           </div>
+        )}
+
+        {mode === "actions_pushing_gate" && (
+          <p className={styles.helperNote}>
+            Advancing actions stay unblocked while this gate is locked and won&apos;t auto-unlock
+            it.
+          </p>
+        )}
+
+        {mode === "in_bundle" && (
+          <p className={styles.helperNote}>Bundles group related items without blocking them.</p>
+        )}
+
+        <div className={styles.searchRow}>
+          <Search size={15} aria-hidden="true" className={styles.searchIcon} />
+          <input
+            ref={searchInputRef}
+            type="search"
+            aria-label="Filter candidates"
+            className={styles.searchInput}
+            placeholder="Search items..."
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              if (localError !== null) setLocalError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const firstAllowed = filteredCandidates.find((c) => c.statusKind === "allowed");
+                if (firstAllowed !== undefined) {
+                  void handleCandidateClick(firstAllowed);
+                }
+              }
+            }}
+          />
         </div>
-      )}
 
-      {mode === "parent_of" && (
-        <button
-          type="button"
-          className={`${styles.candidateButton} ${currentParentId === null ? styles.candidateDimmed : ""}`}
-          aria-disabled={currentParentId === null ? "true" : undefined}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => void handleSelectTopLevel()}
-        >
-          <span className={styles.candidateMain}>
-            <span className={styles.candidateTitle}>None (Top-level)</span>
-          </span>
-          <span className={styles.candidateMeta}>
-            {currentParentId === null ? (
-              <span className={styles.badge}>Current</span>
-            ) : (
-              <span className={styles.actionBadge}>+ Select</span>
+        {pendingAdvisory !== null && (
+          <div className={styles.advisoryCard} role="status">
+            <p className={styles.advisoryTitle}>Consider linking as a prerequisite instead</p>
+            <p className={styles.advisoryText}>
+              Research and quote outreach usually run before a deliverable rather than completing
+              it.
+            </p>
+            {advisoryBlockedByCycle !== null && (
+              <CycleErrorBanner cycle={advisoryBlockedByCycle} graph={graph} compact />
             )}
-          </span>
-        </button>
-      )}
+            {advisoryBlockedByReason !== null && (
+              <p className={styles.advisoryText}>{advisoryBlockedByReason}</p>
+            )}
+            <div className={styles.advisoryActions}>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                disabled={
+                  isBusy ||
+                  (onConfirmCandidates === undefined && onLinkAsBlockedByInstead === undefined) ||
+                  pendingBlockedByCheck === null ||
+                  !pendingBlockedByCheck.allowed
+                }
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={handleLinkAsBlockedByInstead}
+              >
+                Link as Blocked By instead
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={isBusy}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={handleKeepAsDeliveryStep}
+              >
+                Keep as delivery step
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => setPendingAdvisory(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
-      {filteredCandidates.length === 0 ? (
-        <p className={styles.emptyText}>No matching items found.</p>
-      ) : (
-        <ul className={styles.list}>
-          {filteredCandidates.map((item) => {
-            const isDimmed = item.statusKind !== "allowed";
-            const isExpanded = expandedDiagnosticId === item.id && item.statusKind === "disallowed";
-            const indentPx = Math.min(item.depth, 4) * 14;
+        <div className={styles.scrollArea}>
+          {mode === "parent_of" && (
+            <button
+              type="button"
+              className={`${styles.candidateButton} ${currentParentId === null ? styles.candidateDimmed : ""}`}
+              aria-disabled={currentParentId === null ? "true" : undefined}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => void handleSelectTopLevel()}
+            >
+              <span className={styles.candidateMain}>
+                <span className={styles.candidateTitle}>None (Top-level)</span>
+              </span>
+              <span className={styles.candidateMeta}>
+                {currentParentId === null ? (
+                  <span className={styles.badge}>Current</span>
+                ) : (
+                  <span className={styles.actionBadge}>+ Select</span>
+                )}
+              </span>
+            </button>
+          )}
 
-            return (
-              <li key={item.id} className={styles.listItem}>
-                <button
-                  type="button"
-                  className={`${styles.candidateButton} ${isDimmed ? styles.candidateDimmed : ""}`}
-                  style={indentPx > 0 ? { paddingLeft: `${12 + indentPx}px` } : undefined}
-                  aria-disabled={isDimmed ? "true" : undefined}
-                  aria-expanded={item.statusKind === "disallowed" ? isExpanded : undefined}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => void handleCandidateClick(item)}
-                >
-                  <span className={styles.candidateMain}>
-                    <span className={styles.candidateTitle}>{item.title}</span>
-                    <span className={styles.candidateSub}>{item.subtitle}</span>
-                  </span>
-                  <span className={styles.candidateMeta}>
-                    {item.statusKind === "allowed" && (
-                      <span className={styles.actionBadge}>{actionBadgeLabel}</span>
-                    )}
-                    {item.badgeLabel !== null &&
-                      (item.statusKind === "disallowed" ? (
-                        <span className={styles.warningBadge}>
-                          <AlertTriangle size={12} aria-hidden="true" />
-                          <span>{item.badgeLabel}</span>
-                        </span>
+          {filteredCandidates.length === 0 ? (
+            <p className={styles.emptyText}>No matching items found.</p>
+          ) : (
+            <ul className={styles.list}>
+              {filteredCandidates.map((item) => {
+                const isDimmed = item.statusKind !== "allowed";
+                const isStaged = isMultiSelect && !isDimmed && staged.stagedSet.has(item.id);
+                const isBlockedByOverride = isStaged && blockedByOverrideMap.has(item.id);
+                const isExpanded =
+                  expandedDiagnosticId === item.id && item.statusKind === "disallowed";
+                const indentPx = Math.min(item.depth, 4) * 14;
+
+                return (
+                  <li key={item.id} className={styles.listItem}>
+                    <button
+                      type="button"
+                      className={`${styles.candidateButton} ${
+                        isStaged ? styles.candidateSelected : ""
+                      } ${isDimmed ? styles.candidateDimmed : ""}`}
+                      style={indentPx > 0 ? { paddingLeft: `${12 + indentPx}px` } : undefined}
+                      aria-disabled={isDimmed ? "true" : undefined}
+                      aria-expanded={item.statusKind === "disallowed" ? isExpanded : undefined}
+                      aria-pressed={isMultiSelect && !isDimmed ? isStaged : undefined}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => void handleCandidateClick(item)}
+                    >
+                      <span className={styles.candidateMain}>
+                        <span className={styles.candidateTitle}>{item.title}</span>
+                        <span className={styles.candidateSub}>{item.subtitle}</span>
+                      </span>
+                      <span className={styles.candidateMeta}>
+                        {item.statusKind === "allowed" &&
+                          (isStaged ? (
+                            <span className={styles.selectedBadge}>
+                              <Check size={12} aria-hidden="true" />
+                              <span>{isBlockedByOverride ? "As Blocked By" : "Selected"}</span>
+                            </span>
+                          ) : (
+                            <span className={styles.actionBadge}>{actionBadgeLabel}</span>
+                          ))}
+                        {item.badgeLabel !== null &&
+                          (item.statusKind === "disallowed" ? (
+                            <span className={styles.warningBadge}>
+                              <AlertTriangle size={12} aria-hidden="true" />
+                              <span>{item.badgeLabel}</span>
+                            </span>
+                          ) : (
+                            <span className={styles.badge}>{item.badgeLabel}</span>
+                          ))}
+                      </span>
+                    </button>
+                    {isExpanded &&
+                      (item.cycle !== null ? (
+                        <CycleErrorBanner cycle={item.cycle} graph={graph} compact />
                       ) : (
-                        <span className={styles.badge}>{item.badgeLabel}</span>
+                        item.explanationMessage !== null && (
+                          <div className={styles.diagnosticCard} role="note">
+                            <p className={styles.diagnosticMessage}>{item.explanationMessage}</p>
+                            {item.explanationHint !== null && (
+                              <p className={styles.diagnosticHint}>{item.explanationHint}</p>
+                            )}
+                          </div>
+                        )
                       ))}
-                  </span>
-                </button>
-                {isExpanded &&
-                  (item.cycle !== null ? (
-                    <CycleErrorBanner cycle={item.cycle} graph={graph} compact />
-                  ) : (
-                    item.explanationMessage !== null && (
-                      <div className={styles.diagnosticCard} role="note">
-                        <p className={styles.diagnosticMessage}>{item.explanationMessage}</p>
-                        {item.explanationHint !== null && (
-                          <p className={styles.diagnosticHint}>{item.explanationHint}</p>
-                        )}
-                      </div>
-                    )
-                  ))}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {isMultiSelect && (
+          <MultiSelectPickerFooter
+            confirmLabel={staged.confirmLabel}
+            isDirty={staged.isDirty}
+            isBusy={isBusy}
+            impactPreview={impactPreview}
+            onConfirm={() => void handleConfirmMultiSelect()}
+            onCancel={handleRequestClose}
+          />
+        )}
+      </div>
+    </div>
   );
 }

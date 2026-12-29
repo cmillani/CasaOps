@@ -45,6 +45,7 @@ import type {
 } from "../capture/types";
 import type { ExploreUiSessionState } from "../explore/sessionState";
 import type { FocusUiSessionState } from "../focus/filters";
+import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
 import type {
   AppRoute,
   ExplorePerspective,
@@ -436,6 +437,15 @@ export interface CasaOpsAppContextValue {
   readonly removeInSpaceEdge: (entityId: EntityId, spaceId: EntityId) => Promise<boolean>;
   readonly addInBundleEdge: (entityId: EntityId, bundleId: EntityId) => Promise<boolean>;
   readonly removeInBundleEdge: (entityId: EntityId, bundleId: EntityId) => Promise<boolean>;
+  readonly addRelationshipEdges: (
+    edges: readonly BatchRelationshipEdge[],
+    feedback: {
+      readonly summary: string;
+      readonly undoLabel: string;
+      readonly targetEntityId: EntityId | null;
+      readonly targetEntityType?: "task" | "gate" | "deliverable" | null;
+    },
+  ) => Promise<boolean>;
   readonly addSpaceSpec: (
     spaceId: EntityId,
     input: {

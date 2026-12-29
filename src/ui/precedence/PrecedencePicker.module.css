@@ -99,7 +99,7 @@
   z-index: 1;
   width: 100%;
   max-width: 520px;
-  max-height: min(85vh, 640px);
+  max-height: min(85dvh, 640px);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

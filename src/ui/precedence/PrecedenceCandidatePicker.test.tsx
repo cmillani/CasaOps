@@ -243,11 +243,17 @@ describe("PrecedenceCandidatePicker", () => {
     expect(dimmedBtn).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("alert")).toBeInTheDocument();
 
-    // Clicking allowed option selects it
+    // Clicking allowed option stages it locally without invoking onToggleOption until confirmed
     const allowedBtn = screen.getByRole("button", { name: /city permit/i });
     expect(allowedBtn).not.toHaveAttribute("aria-disabled");
     await user.click(allowedBtn);
+    expect(allowedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(onToggleOption).not.toHaveBeenCalled();
+
+    // Confirming via Link 1 item commits the staged selection
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
     expect(onToggleOption).toHaveBeenCalledWith("g_permit");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("collapses resolved items under 'Show already completed items (N)' and explains CONTAINMENT_INCONSISTENCY on tap", async () => {
@@ -634,5 +640,135 @@ describe("PrecedenceCandidatePicker", () => {
     fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
 
     expect(onToggleOption).not.toHaveBeenCalled();
+  });
+
+  it("stages selections locally in multiSelect mode, commits only on explicit Link N items CTA, and guards dirty backdrop/Escape/X closes", async () => {
+    const user = userEvent.setup();
+    const graph = buildPickerTestGraph();
+    const onToggleOption = vi.fn();
+    const onConfirmSelection = vi.fn();
+    const onClose = vi.fn();
+
+    const options: readonly PrecedenceCandidateOption[] = [
+      {
+        id: "g_permit",
+        entityType: "gate",
+        title: "City Permit",
+        statusLabel: "Gate · Locked",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+      {
+        id: "d_shower",
+        entityType: "deliverable",
+        title: "Shower Enclosure",
+        statusLabel: "Deliverable · Planned",
+        isResolved: false,
+        check: { allowed: true },
+        isSelected: false,
+      },
+    ];
+
+    const { container } = render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={options}
+        multiSelect
+        onToggleOption={onToggleOption}
+        onConfirmSelection={onConfirmSelection}
+        onClose={onClose}
+      />,
+    );
+
+    // Header close button must NOT masquerade as "Done selecting"
+    expect(screen.queryByRole("button", { name: /Done selecting/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close picker" })).toBeInTheDocument();
+
+    // Primary commit button is disabled when 0 changes are staged
+    const initialConfirm = screen.getByRole("button", { name: /^Link items$/i });
+    expect(initialConfirm).toBeDisabled();
+
+    // Tapping candidates stages them locally without invoking parent callbacks yet
+    const permitBtn = screen.getByRole("button", { name: /city permit/i });
+    const showerBtn = screen.getByRole("button", { name: /shower enclosure/i });
+    await user.click(permitBtn);
+    expect(permitBtn).toHaveAttribute("aria-pressed", "true");
+    expect(onToggleOption).not.toHaveBeenCalled();
+    expect(onConfirmSelection).not.toHaveBeenCalled();
+
+    const confirmOne = screen.getByRole("button", { name: /^Link 1 item$/i });
+    expect(confirmOne).toBeEnabled();
+
+    await user.click(showerBtn);
+    expect(showerBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Link 2 items$/i })).toBeEnabled();
+    expect(onToggleOption).not.toHaveBeenCalled();
+    expect(onConfirmSelection).not.toHaveBeenCalled();
+
+    // Pressing Escape when dirty opens "Link 2 items?" / "Discard" prompt (never silently saves or discards)
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onConfirmSelection).not.toHaveBeenCalled();
+    const prompt = screen.getByRole("alertdialog", { name: /unsaved selections/i });
+    expect(within(prompt).getByText(/Link 2 items\?/i)).toBeInTheDocument();
+
+    // Keep selecting returns to staging intact
+    await user.click(within(prompt).getByRole("button", { name: /keep selecting/i }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(permitBtn).toHaveAttribute("aria-pressed", "true");
+    expect(showerBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Backdrop click when dirty also triggers the same prompt
+    const scrim = container.querySelector('button[aria-hidden="true"]');
+    expect(scrim).not.toBeNull();
+    if (scrim !== null) {
+      await user.click(scrim);
+    }
+    const backdropPrompt = screen.getByRole("alertdialog", { name: /unsaved selections/i });
+    expect(within(backdropPrompt).getByText(/Link 2 items\?/i)).toBeInTheDocument();
+
+    // Clicking Link 2 items commits both staged items in one call and closes
+    await user.click(within(backdropPrompt).getByRole("button", { name: /^Link 2 items$/i }));
+    expect(onConfirmSelection).toHaveBeenCalledTimes(1);
+    expect(onConfirmSelection).toHaveBeenCalledWith(["g_permit", "d_shower"]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards staged selections cleanly without mutating when clicking Discard in dirty prompt", async () => {
+    const user = userEvent.setup();
+    const graph = buildPickerTestGraph();
+    const onConfirmSelection = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <PrecedenceCandidatePicker
+        title="Blocked By"
+        graph={graph}
+        options={[
+          {
+            id: "g_permit",
+            entityType: "gate",
+            title: "City Permit",
+            statusLabel: "Gate · Locked",
+            check: { allowed: true },
+            isSelected: false,
+          },
+        ]}
+        multiSelect
+        onToggleOption={vi.fn()}
+        onConfirmSelection={onConfirmSelection}
+        onClose={onClose}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /city permit/i }));
+    await user.click(screen.getByRole("button", { name: "Close picker" }));
+    const prompt = screen.getByRole("alertdialog", { name: /unsaved selections/i });
+    await user.click(within(prompt).getByRole("button", { name: /^Discard$/i }));
+
+    expect(onConfirmSelection).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
