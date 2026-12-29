@@ -1145,17 +1145,42 @@ describe("AppShell", () => {
     expect(requestOpenDataBackupMenu).toHaveBeenCalledTimes(2);
   });
 
-  it("renders returning-device online reconnect failure banner once, stays silent offline, and clears on synced (AC-5)", () => {
+  it("renders returning-device online reconnect failure banner once (including after pre-auth local_only boot), stays silent offline, and clears on synced (AC-5)", () => {
     restoreViewport = mockViewport("desktop");
     const syncNow = vi.fn(async () => true);
+    const signedInUser = { uid: "u-returning", display_name: "Alex", email: "alex@example.test" };
     const populatedCtx = createMockAppContext({
       bootStatus: "ready",
       isEmpty: false,
       isDemoActive: false,
     });
 
-    // Offline on startup -> silent (no reconnect banner)
+    // Real Firebase boot starts in pre-auth local_only (user: null) before subscribeAuth restores user
     const { rerender, unmount } = render(
+      <CasaOpsAppContext.Provider value={populatedCtx}>
+        <CasaOpsSyncContext.Provider
+          value={createMockSyncContext({
+            isConfigured: true,
+            isSignedIn: false,
+            syncNow,
+            sync: {
+              ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+              status: "local_only",
+              user: null,
+              is_online: true,
+            },
+          })}
+        >
+          <AppShell>
+            <div>Focus Workspace</div>
+          </AppShell>
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByText(/Showing saved household — couldn't reach Cloud Sync\./i)).toBeNull();
+
+    // Offline after user restore -> silent (no reconnect banner)
+    rerender(
       <CasaOpsAppContext.Provider value={populatedCtx}>
         <CasaOpsSyncContext.Provider
           value={createMockSyncContext({
@@ -1165,6 +1190,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "offline_pending",
+              user: signedInUser,
               is_online: false,
               last_error: { code: "TIMEOUT", message: "Offline" },
             },
@@ -1178,7 +1204,7 @@ describe("AppShell", () => {
     );
     expect(screen.queryByText(/Showing saved household — couldn't reach Cloud Sync\./i)).toBeNull();
 
-    // Online TIMEOUT before initial reconnect settles -> banner appears
+    // Online TIMEOUT after pre-auth local_only -> connecting -> offline_pending -> banner appears!
     rerender(
       <CasaOpsAppContext.Provider value={populatedCtx}>
         <CasaOpsSyncContext.Provider
@@ -1189,6 +1215,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "offline_pending",
+              user: signedInUser,
               is_online: true,
               last_error: { code: "TIMEOUT", message: "Timed out" },
             },
@@ -1220,6 +1247,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "error",
+              user: signedInUser,
               is_online: true,
               last_error: { code: "NETWORK_ERROR", message: "Network error" },
             },
@@ -1244,6 +1272,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "error",
+              user: signedInUser,
               is_online: true,
             },
           })}
@@ -1267,6 +1296,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "synced",
+              user: signedInUser,
               is_online: true,
             },
           })}
@@ -1289,6 +1319,7 @@ describe("AppShell", () => {
             sync: {
               ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
               status: "error",
+              user: signedInUser,
               is_online: true,
             },
           })}
@@ -1300,5 +1331,149 @@ describe("AppShell", () => {
       </CasaOpsAppContext.Provider>,
     );
     expect(screen.queryByText(/Showing saved household — couldn't reach Cloud Sync\./i)).toBeNull();
+  });
+
+  it("keeps Use Offline for Now latched across automatic retry backoff cycles and distinguishes online vs offline Initial Sync Paused copy (AC-5)", () => {
+    restoreViewport = mockViewport("mobile");
+    const signedInUser = { uid: "u-backoff", display_name: "Alex", email: "alex@example.test" };
+    const openCapture = vi.fn();
+    const emptyCtx = createMockAppContext({
+      bootStatus: "empty",
+      isEmpty: true,
+      isDemoActive: false,
+      openCapture,
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={createMockSyncContext({
+            isConfigured: true,
+            isSignedIn: true,
+            sync: {
+              ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+              status: "syncing",
+              activity_phase: "pulling_household",
+              is_initial_pull_loading: true,
+              user: signedInUser,
+              is_online: true,
+            },
+          })}
+        >
+          <AppShell>
+            <div>Empty Onboarding</div>
+          </AppShell>
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Mobile + FAB is hidden and global C shortcut is suppressed during InitialSyncLoadingCard
+    expect(screen.queryByRole("button", { name: "Capture new item" })).toBeNull();
+    fireEvent.keyDown(window, { key: "c" });
+    expect(openCapture).not.toHaveBeenCalled();
+
+    // Online TIMEOUT -> Initial Sync Paused uses online copy (no "when you're back online")
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={createMockSyncContext({
+            isConfigured: true,
+            isSignedIn: true,
+            sync: {
+              ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+              status: "offline_pending",
+              activity_phase: "idle",
+              is_initial_pull_loading: false,
+              user: signedInUser,
+              is_online: true,
+              last_error: { code: "TIMEOUT", message: "Timed out" },
+            },
+          })}
+        >
+          <AppShell>
+            <div>Empty Onboarding</div>
+          </AppShell>
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.getByText("Initial Sync Paused")).toBeInTheDocument();
+    expect(
+      screen.getByText(/compare both versions first — tap Try Again whenever you're ready\./i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/when you're back online/i)).toBeNull();
+
+    // Click Use Offline for Now inside Initial Sync Paused -> dismisses card & latches dismissal
+    fireEvent.click(screen.getByRole("button", { name: /^Use Offline for Now$/i }));
+    expect(screen.queryByText("Initial Sync Paused")).toBeNull();
+    expect(screen.getByRole("button", { name: "Capture new item" })).toBeInTheDocument();
+
+    // Automatic retry backoff cycles is_initial_pull_loading false -> true -> false:
+    // must NOT re-mount InitialSyncLoadingCard or re-pop Initial Sync Paused
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={createMockSyncContext({
+            isConfigured: true,
+            isSignedIn: true,
+            sync: {
+              ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+              status: "syncing",
+              activity_phase: "pulling_household",
+              is_initial_pull_loading: true,
+              user: signedInUser,
+              is_online: true,
+            },
+          })}
+        >
+          <AppShell>
+            <div>Empty Onboarding</div>
+          </AppShell>
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByRole("heading", { name: /Loading your household/i })).toBeNull();
+    expect(screen.getByText("Empty Onboarding")).toBeInTheDocument();
+
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={createMockSyncContext({
+            isConfigured: true,
+            isSignedIn: true,
+            sync: {
+              ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT.sync,
+              status: "offline_pending",
+              activity_phase: "idle",
+              is_initial_pull_loading: false,
+              user: signedInUser,
+              is_online: false,
+              last_error: { code: "OFFLINE", message: "Offline" },
+            },
+          })}
+        >
+          <AppShell>
+            <div>Empty Onboarding</div>
+          </AppShell>
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByText("Initial Sync Paused")).toBeNull();
+  });
+
+  it("disables desktop Capture button and hides mobile FAB while bootStatus is loading", () => {
+    restoreViewport = mockViewport("desktop");
+    const openCapture = vi.fn();
+    const { unmount } = renderShell({ bootStatus: "loading", openCapture });
+
+    const captureBtn = screen.getByRole("button", { name: /Capture/i }) as HTMLButtonElement;
+    expect(captureBtn.disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "c" });
+    expect(openCapture).not.toHaveBeenCalled();
+    unmount();
+
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+    renderShell({ bootStatus: "loading", openCapture });
+    expect(screen.queryByRole("button", { name: "Capture new item" })).toBeNull();
   });
 });

@@ -172,13 +172,16 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
   const prevIsInitialPullLoadingRef = useRef(sync.is_initial_pull_loading);
   const prevUserUidRef = useRef<string | null>(sync.user?.uid ?? null);
-  const prevPullForDismissRef = useRef(sync.is_initial_pull_loading);
+  const prevReconnectUidRef = useRef<string | null>(sync.user?.uid ?? null);
 
   const isShowingInitialSyncCard =
     bootStatus !== "loading" &&
     sync.is_initial_pull_loading &&
     (isEmptyState || isDemoActive) &&
     !initialSyncDismissedForAttempt;
+
+  const isCaptureSuppressed =
+    databaseVersionChanged || bootStatus === "loading" || isShowingInitialSyncCard;
 
   const showHeaderHairline =
     sync.status !== "unconfigured" &&
@@ -217,18 +220,15 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     };
   }, [isShowingInitialSyncCard, initialSyncStallMs, stallTimerNonce]);
 
-  // Reset initialSyncDismissedForAttempt on user change, fresh initial pull start, or settled household (AC-5)
+  // Reset initialSyncDismissedForAttempt on user change or settled household (AC-5).
+  // Deliberately never resets on automatic retry backoff cycles so Use Offline for Now stays latched.
   useEffect(() => {
     const nextUid = sync.user?.uid ?? null;
     const userChanged = prevUserUidRef.current !== nextUid;
     prevUserUidRef.current = nextUid;
 
-    const startedNewInitialPull = !prevPullForDismissRef.current && sync.is_initial_pull_loading;
-    prevPullForDismissRef.current = sync.is_initial_pull_loading;
-
     if (
       userChanged ||
-      startedNewInitialPull ||
       sync.status === "synced" ||
       sync.status === "local_only" ||
       sync.status === "unconfigured" ||
@@ -236,7 +236,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     ) {
       setInitialSyncDismissedForAttempt(false);
     }
-  }, [sync.user?.uid, sync.is_initial_pull_loading, sync.status, isEmptyState, isDemoActive]);
+  }, [sync.user?.uid, sync.status, isEmptyState, isDemoActive]);
 
   // Latch Initial Sync Paused on undismissed true -> false timeout/failure transition (AC-5)
   useEffect(() => {
@@ -274,15 +274,32 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     initialSyncDismissedForAttempt,
   ]);
 
-  // Track initial reconnect settlement for returning non-empty devices (AC-5)
+  // Track initial reconnect settlement for returning non-empty devices (AC-5).
+  // Pre-auth default snapshots boot as local_only (user === null) before subscribeAuth resolves;
+  // only latch settlement after a signed-in user session has actually started.
   useEffect(() => {
-    if (sync.status === "synced" || sync.status === "conflict" || sync.status === "local_only") {
+    const prevUid = prevReconnectUidRef.current;
+    const nextUid = sync.user?.uid ?? null;
+    prevReconnectUidRef.current = nextUid;
+
+    if (nextUid !== null && prevUid !== nextUid) {
+      setHasSettledInitialReconnect(false);
+      setReconnectBannerDismissed(false);
+    }
+
+    if (sync.status === "synced" || sync.status === "conflict") {
+      setHasSettledInitialReconnect(true);
+      return;
+    }
+
+    if (sync.status === "local_only" && prevUid !== null) {
       setHasSettledInitialReconnect(true);
     }
-  }, [sync.status]);
+  }, [sync.status, sync.user?.uid]);
 
   const showReturningReconnectBanner =
     bootStatus !== "loading" &&
+    sync.user !== null &&
     !isEmptyState &&
     !isDemoActive &&
     !hasSettledInitialReconnect &&
@@ -385,7 +402,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
         return;
       }
 
-      if (event.key.toLowerCase() === "c" && !databaseVersionChanged) {
+      if (event.key.toLowerCase() === "c" && !isCaptureSuppressed) {
         event.preventDefault();
         openCapture(buildShellCaptureContext());
       }
@@ -395,13 +412,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [
-    isModalActive,
-    openQuickSearch,
-    openCapture,
-    buildShellCaptureContext,
-    databaseVersionChanged,
-  ]);
+  }, [isModalActive, openQuickSearch, openCapture, buildShellCaptureContext, isCaptureSuppressed]);
 
   const activePillarLabel =
     route.pillar === "focus" ? "Focus" : route.pillar === "explore" ? "Explore" : "Graph";
@@ -511,7 +522,8 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
           {initialSyncStalled ? (
             <div className={styles.initialSyncStallSection}>
               <p className={styles.initialSyncReassurance}>
-                Work here for now — your Cloud household won&apos;t be overwritten.
+                Work here for now — your Cloud household won&apos;t be overwritten. If you add items
+                before Cloud loads, CasaOps will let you compare both versions first.
               </p>
               <div className={styles.initialSyncActions}>
                 <button
@@ -553,6 +565,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     const pausedReason = initialSyncPaused
       ? getInitialSyncPausedReason(sync.last_error, sync.is_online)
       : null;
+    const isOfflinePause = !sync.is_online || sync.last_error?.code === "OFFLINE";
 
     return (
       <>
@@ -564,8 +577,9 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
               {pausedReason !== null ? ` ${pausedReason}` : ""}
             </p>
             <p className={styles.initialSyncPausedReassurance}>
-              Work here for now — your Cloud household won&apos;t be overwritten, and Cloud Sync
-              will check again automatically when you&apos;re back online.
+              {isOfflinePause
+                ? "Work here for now — your Cloud household won't be overwritten. If you add items before Cloud loads, CasaOps will let you compare both versions first, and Cloud Sync will check again automatically when you're back online."
+                : "Work here for now — your Cloud household won't be overwritten. If you add items before Cloud loads, CasaOps will let you compare both versions first — tap Try Again whenever you're ready."}
             </p>
             <div className={styles.initialSyncActions}>
               <button
@@ -588,6 +602,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                 className={styles.placeholderButton}
                 onClick={() => {
                   setInitialSyncPaused(false);
+                  setInitialSyncDismissedForAttempt(true);
                 }}
               >
                 Use Offline for Now
@@ -615,7 +630,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
           <button
             type="button"
             className={styles.captureRailButton}
-            disabled={databaseVersionChanged}
+            disabled={isCaptureSuppressed}
             onClick={() => openCapture(buildShellCaptureContext())}
           >
             <span className={styles.captureLabel}>
@@ -912,15 +927,17 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
       {!isDesktop && !isRefinementNoteFocused ? (
         <>
-          <button
-            type="button"
-            aria-label="Capture new item"
-            disabled={databaseVersionChanged}
-            className={`${styles.fab} ${refinement !== null ? styles.fabWithRefinement : ""}`}
-            onClick={() => openCapture(buildShellCaptureContext())}
-          >
-            <Plus size={24} aria-hidden="true" />
-          </button>
+          {bootStatus !== "loading" && !isShowingInitialSyncCard ? (
+            <button
+              type="button"
+              aria-label="Capture new item"
+              disabled={databaseVersionChanged}
+              className={`${styles.fab} ${refinement !== null ? styles.fabWithRefinement : ""}`}
+              onClick={() => openCapture(buildShellCaptureContext())}
+            >
+              <Plus size={24} aria-hidden="true" />
+            </button>
+          ) : null}
 
           <nav aria-label="Primary navigation" className={styles.bottomNav}>
             {NAV_ITEMS.map(({ pillar, label, icon: Icon }) => {

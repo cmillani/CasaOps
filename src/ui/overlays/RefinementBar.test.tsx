@@ -587,4 +587,54 @@ describe("RefinementBar", () => {
     expect(document.activeElement).toBe(input);
     expect(clearRestoredRefinementNote).toHaveBeenCalledTimes(1);
   });
+
+  it("hides and pauses auto-dismiss while ImportBackupModal is open, then reappears on close", () => {
+    vi.useFakeTimers();
+    try {
+      const dismissRefinement = vi.fn();
+      const importRefinement = makeRefinement({
+        summary: "Backup imported",
+        showDatePresets: false,
+        showNoteAction: false,
+        canUndo: false,
+        promotions: [{ label: "Restore Previous Data", kind: "restore_pre_import" }],
+      });
+      const baseCtx = createMockAppContext({
+        graph: buildSampleGraph(),
+        today: TODAY,
+        refinement: importRefinement,
+        refinementAutoDismissMs: 5_000,
+        importModalOpen: true,
+        dismissRefinement,
+      });
+
+      const { rerender } = render(
+        <CasaOpsAppContext.Provider value={baseCtx}>
+          <RefinementBar />
+        </CasaOpsAppContext.Provider>,
+      );
+
+      // Hidden while ImportBackupModal is open (e.g., during uploading_cloud)
+      expect(screen.queryByText("Backup imported")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Restore Previous Data/i })).toBeNull();
+
+      // Auto-dismiss timer stays paused while modal remains open
+      vi.advanceTimersByTime(10_000);
+      expect(dismissRefinement).not.toHaveBeenCalled();
+
+      // Reappears cleanly when ImportBackupModal closes (Continue in Background / Done / synced)
+      rerender(
+        <CasaOpsAppContext.Provider value={{ ...baseCtx, importModalOpen: false }}>
+          <RefinementBar />
+        </CasaOpsAppContext.Provider>,
+      );
+      expect(screen.getByText("Backup imported")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Restore Previous Data/i })).toBeInTheDocument();
+
+      vi.advanceTimersByTime(5_000);
+      expect(dismissRefinement).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

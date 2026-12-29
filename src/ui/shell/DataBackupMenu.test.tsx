@@ -866,8 +866,24 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
       unmount();
     }
 
-    // Slow-sync hint updates trigger aria-label and popover StageStatusPanel detail
-    renderMenuWithSync(
+    // Uploading household shows immediate on-device save detail (0ms)
+    const { unmount: unmountUploadImmediate } = renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "syncing",
+        activity_phase: "uploading_household",
+        active_household: { household_id: "home", name: "North House", member_count: 2 },
+      },
+      { graph },
+    );
+
+    const uploadTrigger = screen.getByRole("button", { name: "Uploading household changes" });
+    await user.click(uploadTrigger);
+    expect(screen.getByText("Saved on this device — syncing with your household.")).toBeTruthy();
+    unmountUploadImmediate();
+
+    // Uploading household escalates detail on slowSyncHintMs
+    const { unmount: unmountUploadSlow } = renderMenuWithSync(
       { isConnected: true, isSignedIn: true },
       {
         status: "syncing",
@@ -878,10 +894,33 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
       { slowSyncHintMs: 25 },
     );
 
-    const slowTrigger = await screen.findByRole("button", {
+    const slowUploadTrigger = await screen.findByRole("button", {
       name: "Still syncing household — slow connection",
     });
-    await user.click(slowTrigger);
+    await user.click(slowUploadTrigger);
+    expect(
+      screen.getByText(
+        "Still working — waiting for Cloud Sync. Your changes are saved on this device.",
+      ),
+    ).toBeTruthy();
+    unmountUploadSlow();
+
+    // Non-upload sync phase shows standard slow-sync hint detail
+    renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "syncing",
+        activity_phase: "pulling_household",
+        active_household: { household_id: "home", name: "North House", member_count: 2 },
+      },
+      { graph },
+      { slowSyncHintMs: 25 },
+    );
+
+    const slowPullTrigger = await screen.findByRole("button", {
+      name: "Still syncing household — slow connection",
+    });
+    await user.click(slowPullTrigger);
     expect(screen.getByText("Still working — waiting for Cloud Sync…")).toBeTruthy();
   });
 

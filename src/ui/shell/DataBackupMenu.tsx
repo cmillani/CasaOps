@@ -688,7 +688,13 @@ export function DataBackupMenu({
               <StageStatusPanel
                 compact
                 message={getPopoverStageMessage(sync.activity_phase)}
-                detail={slowSyncDetail}
+                detail={
+                  sync.activity_phase === "uploading_household"
+                    ? showSlowSyncHint
+                      ? "Still working — waiting for Cloud Sync. Your changes are saved on this device."
+                      : "Saved on this device — syncing with your household."
+                    : slowSyncDetail
+                }
               />
             ) : (
               <p className={styles.syncStatusLine}>{statusText}</p>

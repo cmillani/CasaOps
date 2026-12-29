@@ -66,7 +66,10 @@ export function RefinementBar(): React.JSX.Element | null {
 
   const refinementId = refinement?.id ?? null;
   const isLayer4Open =
-    hasLayer4ModalOpen || captureContext !== null || discoveryExpansionTaskId !== null;
+    hasLayer4ModalOpen ||
+    captureContext !== null ||
+    discoveryExpansionTaskId !== null ||
+    importModalOpen;
 
   // Reset local interaction state only when refinement session id changes or clears.
   // Preserves open note drafts if only canUndo flips on the same refinement id (external sync).
