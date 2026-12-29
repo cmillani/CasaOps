@@ -17,6 +17,7 @@ export {
   utf8ByteLength,
   validateBackupMetadata,
 } from "./backupFreshness";
+export * from "./blueprint";
 export {
   isSimplePolygon,
   MIN_POLYGON_AREA,
