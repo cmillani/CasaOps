@@ -217,9 +217,10 @@ describe("FocusView", () => {
     expect(screen.getByRole("heading", { name: "Blocked" })).toBeInTheDocument();
   });
 
-  it("renders Cloud Sync sign-in CTA, inline auth error alert, and initial-pull loader on Empty State", () => {
+  it("renders Cloud Sync sign-in CTA, inline signing-in progress with Cancel, auth error alert, and sample-blocked notice on Empty State", () => {
     restoreViewport = mockViewport("mobile");
     const signInSync = vi.fn(async () => false);
+    const cancelSignIn = vi.fn();
     const emptyCtx = createMockAppContext({
       bootStatus: "empty",
       isEmpty: true,
@@ -239,6 +240,7 @@ describe("FocusView", () => {
       isConfigured: true,
       isSignedIn: false,
       signInSync,
+      cancelSignIn,
     };
 
     const { rerender } = render(
@@ -266,7 +268,59 @@ describe("FocusView", () => {
       /Sign-in popup was blocked — allow popups for CasaOps and try again\./i,
     );
 
-    // Initial pull loading state: shows ONLY calm loading panel and hides capture/import/sample buttons
+    // Signing in: disables CTA, renders ProgressSpinner + "Signing in…", and inline cancelable status row
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "connecting",
+              activity_phase: "signing_in",
+              user: null,
+              last_error: null,
+            },
+            isSignedIn: false,
+          }}
+        >
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const signingInButton = screen.getByRole("button", { name: /Signing in…/i });
+    expect(signingInButton).toBeDisabled();
+    expect(signingInButton.querySelector('[data-size="sm"]')).not.toBeNull();
+    const statusRow = screen.getByRole("status");
+    expect(statusRow).toHaveTextContent(/Waiting for Google sign-in…/i);
+    const cancelButton = screen.getByRole("button", { name: /^Cancel$/i });
+    fireEvent.click(cancelButton);
+    expect(cancelSignIn).toHaveBeenCalledTimes(1);
+
+    // Cancel button is gated on sync.user === null
+    rerender(
+      <CasaOpsAppContext.Provider value={emptyCtx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "connecting",
+              activity_phase: "signing_in",
+              user: { uid: "u_1", display_name: "Alex", email: "alex@example.test" },
+              last_error: null,
+            },
+            isSignedIn: false,
+          }}
+        >
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: /^Cancel$/i })).not.toBeInTheDocument();
+
+    // Initial pull loading is now owned cross-pillar by AppShell, not FocusView
     rerender(
       <CasaOpsAppContext.Provider value={emptyCtx}>
         <CasaOpsSyncContext.Provider
@@ -286,14 +340,8 @@ describe("FocusView", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    expect(screen.getByText(/Loading your household from Cloud Sync/i)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /\+ Capture First Item/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Import JSON Backup/i })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Load Sample Household/i }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("Your household workspace is ready")).toBeInTheDocument();
+    expect(screen.queryByText(/Loading your household from Cloud Sync/i)).not.toBeInTheDocument();
 
     // Signed in (even before connected, e.g. access_pending) -> Load Sample Household is disabled
     rerender(
@@ -321,10 +369,11 @@ describe("FocusView", () => {
     expect(screen.getByText(/unavailable while signed in to Cloud Sync/i)).toBeInTheDocument();
   });
 
-  it("renders Cloud Sync sign-in CTA and inline error in Sample Household banner when signed out", () => {
+  it("renders Cloud Sync sign-in CTA, signing-in progress with Cancel, and inline error in Sample Household banner when signed out", () => {
     restoreViewport = mockViewport("desktop");
     const graph = buildFocusBadgeGraph();
     const signInSync = vi.fn(async () => false);
+    const cancelSignIn = vi.fn();
     const demoCtx = createMockAppContext({
       graph,
       today: "2026-04-10",
@@ -344,9 +393,10 @@ describe("FocusView", () => {
       isConfigured: true,
       isSignedIn: false,
       signInSync,
+      cancelSignIn,
     };
 
-    render(
+    const { rerender } = render(
       <CasaOpsAppContext.Provider value={demoCtx}>
         <CasaOpsSyncContext.Provider value={syncCtx}>
           <FocusView />
@@ -359,5 +409,33 @@ describe("FocusView", () => {
     );
     expect(signInSync).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alert")).toHaveTextContent(/Google sign-in failed\. Please retry\./i);
+
+    // Signing in inside Sample Household demo banner
+    rerender(
+      <CasaOpsAppContext.Provider value={demoCtx}>
+        <CasaOpsSyncContext.Provider
+          value={{
+            ...syncCtx,
+            sync: {
+              ...syncCtx.sync,
+              status: "connecting",
+              activity_phase: "signing_in",
+              user: null,
+              last_error: null,
+            },
+            isSignedIn: false,
+          }}
+        >
+          <FocusView />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const signingInButton = screen.getByRole("button", { name: /Signing in…/i });
+    expect(signingInButton).toBeDisabled();
+    expect(signingInButton.querySelector('[data-size="sm"]')).not.toBeNull();
+    expect(screen.getByText(/Waiting for Google sign-in…/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(cancelSignIn).toHaveBeenCalledTimes(1);
   });
 });

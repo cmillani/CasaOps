@@ -836,7 +836,10 @@ test.describe("UI Invariants: Real-Browser IndexedDB Silent Hang Recovery", () =
 
     // 3. Reload and confirm skeleton transitions cleanly to non-destructive recovery (never volatile empty)
     await page.reload();
-    await expect(page.getByRole("status", { name: /Loading household data/i })).toBeVisible();
+    await expect(page.getByRole("region", { name: /Loading household data/i })).toBeVisible();
+    await expect(
+      page.getByRole("status").filter({ hasText: /Opening your household…/i }),
+    ).toBeVisible();
 
     const recoveryHeading = page.getByRole("heading", { name: /Local Storage Not Responding/i });
     await expect(recoveryHeading).toBeVisible({ timeout: 10_000 });
