@@ -162,7 +162,7 @@ describe("FocusView", () => {
     expect(tablist).toBeInTheDocument();
     const doNowTab = screen.getByRole("tab", { name: "Do Now" });
     const waitingTab = screen.getByRole("tab", { name: "Waiting, 1 overdue" });
-    const blockedTab = screen.getByRole("tab", { name: "Blocked and Parked, 1 conflicts" });
+    const blockedTab = screen.getByRole("tab", { name: "Blocked and Parked, 1 conflict" });
 
     expect(doNowTab).toHaveAttribute("aria-selected", "true");
     fireEvent.click(waitingTab);

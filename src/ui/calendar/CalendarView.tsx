@@ -1,3 +1,4 @@
+import { Bell, SlidersHorizontal } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -72,6 +73,14 @@ function getIsoDayNumber(date: IsoDate): number {
 }
 
 function formatDateRange(start: IsoDate, end: IsoDate, today: IsoDate): string {
+  const todayYear = Number(today.slice(0, 4));
+  const startYear = Number(start.slice(0, 4));
+  const endYear = Number(end.slice(0, 4));
+  const isNearCurrentYear =
+    Math.abs(startYear - todayYear) <= 1 && Math.abs(endYear - todayYear) <= 1;
+  if (isNearCurrentYear) {
+    return `${formatShortDate(start, start)} – ${formatShortDate(end, end)}`;
+  }
   return `${formatShortDate(start, today)} – ${formatShortDate(end, today)}`;
 }
 
@@ -390,7 +399,7 @@ export function CalendarView({
     });
   };
 
-  const renderCard = (card: CalendarCard, showDateBadge = false) => (
+  const renderCard = (card: CalendarCard, showDateBadge = false, compact = false) => (
     <CalendarDayCard
       key={card.card_id}
       card={card}
@@ -418,8 +427,16 @@ export function CalendarView({
       onClearCheckIn={onClearCheckIn}
       onViewInGraph={(id) => navigateToGraph({ focusId: id })}
       showDateBadge={showDateBadge}
+      compact={compact}
     />
   );
+
+  const hasPinnedZeroRelated =
+    pinnedFocus !== null &&
+    activeRelated !== null &&
+    activeRelated.upstream_ids.length === 0 &&
+    activeRelated.downstream_ids.length === 0 &&
+    activeRelated.same_entity_card_ids.length === 0;
 
   // Empty Household Calendar state
   if (vm.total_unfiltered_dated_count === 0) {
@@ -435,7 +452,7 @@ export function CalendarView({
               aria-label="Reminder settings"
               onClick={() => onOpenReminders(bellRef)}
             >
-              <span aria-hidden="true">🔔</span>
+              <Bell size={16} aria-hidden="true" />
               <span className={styles.toolbarButtonLabel}>Reminders</span>
               {hasActiveBrowserAlerts && <span className={styles.bellDot} aria-hidden="true" />}
             </button>
@@ -695,7 +712,7 @@ export function CalendarView({
                 aria-expanded={filterOpen}
                 onClick={() => setFilterOpen((prev) => !prev)}
               >
-                <span aria-hidden="true">⚙</span>
+                <SlidersHorizontal size={16} aria-hidden="true" />
                 <span className={styles.toolbarButtonLabel}>Filter</span>
                 {secondaryFilterCount > 0 && (
                   <span className={styles.badgeCount}>{secondaryFilterCount}</span>
@@ -720,7 +737,7 @@ export function CalendarView({
               aria-label="Reminder settings"
               onClick={() => onOpenReminders(bellRef)}
             >
-              <span aria-hidden="true">🔔</span>
+              <Bell size={16} aria-hidden="true" />
               <span className={styles.toolbarButtonLabel}>Reminders</span>
               {hasActiveBrowserAlerts && <span className={styles.bellDot} aria-hidden="true" />}
             </button>
@@ -844,11 +861,35 @@ export function CalendarView({
                 )}
               </div>
               <div className={styles.overdueGrid}>
-                {visibleOverdueCards.map((card) => renderCard(card, true))}
+                {visibleOverdueCards.map((card) => renderCard(card, true, isDesktop))}
               </div>
             </>
           )}
         </section>
+      )}
+
+      {hasPinnedZeroRelated && pinnedFocus !== null && (
+        <div className={styles.pinnedCueBanner} role="status">
+          <span className={styles.pinnedCueText}>
+            No related items in this 7-day window — open Graph for full chain
+          </span>
+          <div className={styles.pinnedCueActions}>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => navigateToGraph({ focusId: pinnedFocus.entityId })}
+            >
+              Open Graph
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setPinnedFocus(null)}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
       )}
 
       {isWeekEmpty ? (

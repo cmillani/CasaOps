@@ -1,3 +1,4 @@
+import { GitBranch, Link2 } from "lucide-react";
 import type React from "react";
 import { useRef, useState } from "react";
 import type { EntityId, IsoDate, Priority } from "../../domain";
@@ -31,6 +32,7 @@ export interface CalendarDayCardProps {
   readonly onClearCheckIn: (card: CalendarCard) => Promise<boolean>;
   readonly onViewInGraph: (entityId: EntityId) => void;
   readonly showDateBadge?: boolean;
+  readonly compact?: boolean;
 }
 
 function formatKindLabel(card: CalendarCard): string {
@@ -127,12 +129,14 @@ export function CalendarDayCard({
   onClearCheckIn,
   onViewInGraph,
   showDateBadge = false,
+  compact = false,
 }: CalendarDayCardProps): React.JSX.Element {
   const rescheduleContainerRef = useRef<HTMLDivElement | null>(null);
   const rescheduleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [isActionBusy, setIsActionBusy] = useState(false);
 
   const isCheckInOnly = card.kinds.length === 1 && card.primary_kind === "follow_up";
+  const isFollowUpCard = card.kinds.includes("follow_up");
   const canDoneTask =
     !card.is_completed &&
     !isCheckInOnly &&
@@ -146,7 +150,14 @@ export function CalendarDayCard({
 
   const contextItems: { readonly key: string; readonly label: string; readonly ready?: boolean }[] =
     [];
-  if (spaceLabel !== null) {
+  if (isFollowUpCard) {
+    if (contactLabel !== null) {
+      contextItems.push({ key: "contact", label: contactLabel });
+    }
+    if (spaceLabel !== null) {
+      contextItems.push({ key: "space", label: spaceLabel });
+    }
+  } else if (spaceLabel !== null) {
     contextItems.push({ key: "space", label: spaceLabel });
   } else if (contactLabel !== null) {
     contextItems.push({ key: "contact", label: contactLabel });
@@ -200,6 +211,7 @@ export function CalendarDayCard({
 
   const cardClassName = [
     styles.card,
+    compact ? styles.cardCompact : "",
     card.is_completed ? styles.cardCompleted : "",
     !card.is_completed && card.is_overdue ? styles.cardOverdue : "",
     !card.is_completed && card.conflict !== null ? styles.cardConflict : "",
@@ -373,28 +385,32 @@ export function CalendarDayCard({
             </button>
           )}
 
-          <button
-            type="button"
-            className={`${styles.iconButton} ${isPinned ? styles.iconButtonActive : ""}`}
-            aria-pressed={isPinned}
-            aria-label={
-              isPinned
-                ? `Unpin related items for ${card.title}`
-                : `Highlight related items for ${card.title}`
-            }
-            onClick={() => onTogglePin(card)}
-          >
-            Link
-          </button>
+          <div className={styles.iconActions}>
+            <button
+              type="button"
+              className={`${styles.iconButton} ${isPinned ? styles.iconButtonActive : ""}`}
+              aria-pressed={isPinned}
+              title={isPinned ? "Unpin related items" : "Highlight related items"}
+              aria-label={
+                isPinned
+                  ? `Unpin related items for ${card.title}`
+                  : `Highlight related items for ${card.title}`
+              }
+              onClick={() => onTogglePin(card)}
+            >
+              <Link2 size={15} aria-hidden="true" />
+            </button>
 
-          <button
-            type="button"
-            className={styles.iconButton}
-            aria-label={`View ${card.title} in Graph`}
-            onClick={() => onViewInGraph(card.entity_id)}
-          >
-            Graph
-          </button>
+            <button
+              type="button"
+              className={styles.iconButton}
+              title="View in Graph"
+              aria-label={`View ${card.title} in Graph`}
+              onClick={() => onViewInGraph(card.entity_id)}
+            >
+              <GitBranch size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
     </article>

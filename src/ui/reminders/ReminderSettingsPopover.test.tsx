@@ -74,7 +74,7 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
 
     expect(
       screen.getByText(
-        "Fires locally on this device only while CasaOps is open, refocused, or left open past midnight — never while closed. For critical contractor visits or infrequent maintenance, keep a backup reminder in your phone's calendar or clock.",
+        "Pop-up browser notifications on this device. Only works while CasaOps is open — never while closed. Keep a backup reminder in your phone's calendar or clock for critical visits.",
       ),
     ).toBeInTheDocument();
   });

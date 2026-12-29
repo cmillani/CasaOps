@@ -1070,24 +1070,6 @@ function QuickCaptureDrawerContent({
         }
       }
 
-      if (draft.scheduledDate !== null) {
-        const scheduledIso = draft.scheduledDate;
-        chips.push({
-          key: `scheduled:${scheduledIso}`,
-          label: `Scheduled: ${formatShortDate(scheduledIso, today)}`,
-          onRemove: () => {
-            setDraft((prev) => ({
-              ...prev,
-              scheduledDate: null,
-              removedInheritedKeys:
-                captureContext.initialScheduledDate === scheduledIso
-                  ? [...prev.removedInheritedKeys, makeInheritedKey("scheduledDate", scheduledIso)]
-                  : prev.removedInheritedKeys,
-            }));
-          },
-        });
-      }
-
       if (draft.parentTaskId !== null) {
         const parentId = draft.parentTaskId;
         const title = getEntityTitle(graph, parentId);
@@ -2001,7 +1983,9 @@ function QuickCaptureDrawerContent({
                       setInlinePopover((prev) => (prev === "scheduled" ? null : "scheduled"))
                     }
                   >
-                    Scheduled
+                    {draft.scheduledDate !== null
+                      ? `Scheduled: ${formatShortDate(draft.scheduledDate, today)}`
+                      : "Scheduled"}
                   </button>
                   <button
                     type="button"

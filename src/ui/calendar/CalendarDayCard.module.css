@@ -20,6 +20,11 @@
   border-color: var(--color-border-strong);
 }
 
+.cardCompact {
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
 .cardCompleted {
   background: var(--color-surface-subtle);
   border-color: var(--color-border);
@@ -255,17 +260,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   padding-top: var(--space-1);
   border-top: 1px solid var(--color-border);
+  min-width: 0;
 }
 
 .rescheduleAnchor {
   position: relative;
   display: inline-flex;
+  flex: 0 0 auto;
 }
 
 .actionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   min-height: var(--touch-target-min);
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
@@ -273,8 +284,9 @@
   background: var(--color-surface);
   color: var(--color-ink);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -294,18 +306,28 @@
   border-color: var(--color-status-ready-border);
 }
 
+.iconActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 .iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: var(--touch-target-min);
   min-height: var(--touch-target-min);
-  padding: 0 var(--space-2);
+  padding: 0;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-ink);
   font: inherit;
-  font-size: 0.75rem;
-  font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .iconButton:hover {
@@ -316,4 +338,17 @@
   border-color: var(--color-accent);
   background: var(--color-calendar-today-bg);
   color: var(--color-ink);
+}
+
+@media (min-width: 768px) {
+  .actionButton {
+    min-height: 32px;
+    padding: 0 6px;
+    font-size: 0.72rem;
+  }
+
+  .iconButton {
+    min-width: 28px;
+    min-height: 32px;
+  }
 }

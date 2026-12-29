@@ -1026,6 +1026,7 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
       openReminderSettings,
     });
     await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(screen.getByText("Preferences")).toBeTruthy();
     const inAppRow = screen.getByRole("button", { name: /Reminders.*In-app active/i });
     expect(inAppRow).toBeTruthy();
     await user.click(inAppRow);
@@ -1050,11 +1051,23 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     u2();
 
     // Denied: Browser alerts blocked
-    renderMenu({
+    const { unmount: u3 } = renderMenu({
       graph,
       reminderPermission: "denied",
     });
     await user.click(screen.getByRole("button", { name: /Backup/i }));
     expect(screen.getByRole("button", { name: /Reminders.*Browser alerts blocked/i })).toBeTruthy();
+    u3();
+
+    // Regression (PR #123): clicking Backup trigger while ReminderSettingsPopover is open closes reminder settings without stacking DataBackupMenu
+    const closeReminderSettings = vi.fn();
+    renderMenu({
+      graph,
+      reminderSettingsOpen: true,
+      closeReminderSettings,
+    });
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(closeReminderSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: /Data and Backup/i })).toBeNull();
   });
 });

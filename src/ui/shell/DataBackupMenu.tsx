@@ -324,7 +324,9 @@ export function DataBackupMenu({
     requestClearLocalData,
     reminderPrefs,
     reminderPermission,
+    reminderSettingsOpen,
     openReminderSettings,
+    closeReminderSettings,
   } = useCasaOpsApp();
 
   const {
@@ -1084,27 +1086,6 @@ export function DataBackupMenu({
           <Upload size={16} aria-hidden="true" />
           <span>Import Backup File</span>
         </button>
-
-        <button
-          type="button"
-          className={styles.remindersRowButton}
-          onClick={() => {
-            setOpen(false);
-            openReminderSettings(triggerRef);
-          }}
-        >
-          <span className={styles.remindersRowLabel}>
-            <Bell size={16} aria-hidden="true" />
-            <span>Reminders</span>
-          </span>
-          <span className={styles.remindersStatusText}>
-            {reminderPermission === "denied"
-              ? "Browser alerts blocked"
-              : reminderPermission === "granted" && reminderPrefs.browser_notifications_enabled
-                ? "Browser alerts on"
-                : "In-app active"}
-          </span>
-        </button>
       </div>
 
       {preImportBackup !== null ? (
@@ -1141,6 +1122,30 @@ export function DataBackupMenu({
           </button>
         </div>
       ) : null}
+
+      <div className={styles.preferencesSection}>
+        <p className={styles.sectionLabel}>Preferences</p>
+        <button
+          type="button"
+          className={styles.remindersRowButton}
+          onClick={() => {
+            setOpen(false);
+            openReminderSettings(triggerRef);
+          }}
+        >
+          <span className={styles.remindersRowLabel}>
+            <Bell size={16} aria-hidden="true" />
+            <span>Reminders</span>
+          </span>
+          <span className={styles.remindersStatusText}>
+            {reminderPermission === "denied"
+              ? "Browser alerts blocked"
+              : reminderPermission === "granted" && reminderPrefs.browser_notifications_enabled
+                ? "Browser alerts on"
+                : "In-app active"}
+          </span>
+        </button>
+      </div>
 
       {isDemoActive || !isEmpty ? <div className={styles.divider} /> : null}
 
@@ -1189,7 +1194,13 @@ export function DataBackupMenu({
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         aria-haspopup="dialog"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (reminderSettingsOpen) {
+            closeReminderSettings();
+            return;
+          }
+          setOpen((prev) => !prev);
+        }}
       >
         {isUnsaved ? (
           <>

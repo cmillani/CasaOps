@@ -61,20 +61,37 @@
 
 .header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.headerText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .heading {
   margin: 0;
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--color-ink);
-  min-width: 0;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .closeButton {
@@ -137,6 +154,24 @@
   font-weight: 600;
 }
 
+.conflictBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.conflictNote {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-status-nudge-border);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .conflictFixButton {
   width: 100%;
   min-height: var(--touch-target-min);
@@ -179,6 +214,13 @@
   font-weight: 500;
   cursor: pointer;
   text-align: center;
+}
+
+.presetButtonCurrent {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-accent);
+  color: var(--color-ink-muted);
+  font-weight: 600;
 }
 
 .presetButton:disabled {

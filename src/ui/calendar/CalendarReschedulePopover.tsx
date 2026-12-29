@@ -184,13 +184,27 @@ export function CalendarReschedulePopover({
   };
 
   const primaryFieldLabel = card.entity_type === "task" ? "Scheduled date" : "Unlock date";
+  const clearButtonLabel = isCoalesced
+    ? activeTarget === "both"
+      ? "Clear both dates"
+      : activeTarget === "follow_up"
+        ? "Clear check-in date"
+        : card.entity_type === "task"
+          ? "Clear scheduled date"
+          : "Clear unlock date"
+    : "Clear date";
 
   const content = (
     <>
       <div className={styles.header}>
-        <h3 id={headingId} className={styles.heading} title={card.title}>
-          Reschedule
-        </h3>
+        <div className={styles.headerText}>
+          <h3 id={headingId} className={styles.heading}>
+            Reschedule
+          </h3>
+          <p className={styles.cardTitle} title={card.title}>
+            {card.title}
+          </p>
+        </div>
         <button
           type="button"
           className={styles.closeButton}
@@ -233,34 +247,46 @@ export function CalendarReschedulePopover({
       )}
 
       {card.conflict !== null && (
-        <button
-          type="button"
-          className={styles.conflictFixButton}
-          disabled={isSubmitting}
-          onClick={() => {
-            if (card.conflict !== null) {
-              void handleCommit("primary", card.conflict.recommended_clear_date);
-            }
-          }}
-        >
-          Move after blocker ({formatShortDate(card.conflict.recommended_clear_date, today)})
-        </button>
+        <div className={styles.conflictBlock}>
+          <p className={styles.conflictNote}>
+            Blocked by: {card.conflict.blocker_title} (
+            {formatShortDate(card.conflict.blocker_date, today)})
+          </p>
+          <button
+            type="button"
+            className={styles.conflictFixButton}
+            disabled={isSubmitting}
+            onClick={() => {
+              if (card.conflict !== null) {
+                void handleCommit("primary", card.conflict.recommended_clear_date);
+              }
+            }}
+          >
+            Move after blocker ({formatShortDate(card.conflict.recommended_clear_date, today)})
+          </button>
+        </div>
       )}
 
       <div className={styles.presetGrid}>
-        {presets.map((preset) => (
-          <button
-            key={preset.date}
-            type="button"
-            className={styles.presetButton}
-            disabled={isSubmitting}
-            onClick={() => {
-              void handleCommit(activeTarget, preset.date);
-            }}
-          >
-            {preset.label}
-          </button>
-        ))}
+        {presets.map((preset) => {
+          const isCurrentDate = preset.date === card.date;
+          return (
+            <button
+              key={preset.date}
+              type="button"
+              aria-current={isCurrentDate ? "date" : undefined}
+              className={`${styles.presetButton} ${
+                isCurrentDate ? styles.presetButtonCurrent : ""
+              }`}
+              disabled={isSubmitting}
+              onClick={() => {
+                void handleCommit(activeTarget, preset.date);
+              }}
+            >
+              {isCurrentDate ? `${preset.label} (Current)` : preset.label}
+            </button>
+          );
+        })}
       </div>
 
       <form className={styles.customForm} onSubmit={handleCustomSubmit}>
@@ -296,7 +322,7 @@ export function CalendarReschedulePopover({
               void handleCommit(activeTarget, null);
             }}
           >
-            Clear date
+            {clearButtonLabel}
           </button>
           {onViewInGraph !== undefined && (
             <button

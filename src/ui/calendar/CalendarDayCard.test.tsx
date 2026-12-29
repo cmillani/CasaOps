@@ -159,18 +159,19 @@ describe("CalendarDayCard", () => {
     expect(props.onInspectBlocker).toHaveBeenCalledWith("gate-wait");
   });
 
-  it("shows Clear check-in (never Done or Unlock) for Check-in-only cards", () => {
+  it("shows Clear check-in (never Done or Unlock) and surfaces Contact alongside Space for Check-in-only cards", () => {
     const { props } = renderCard({
       card: makeCard({
         primary_kind: "follow_up",
         kinds: ["follow_up"],
       }),
-      spaceLabel: null,
+      spaceLabel: "Kitchen",
       contactLabel: "Acme Electric",
     });
 
     expect(screen.getByText("Check-in")).toBeInTheDocument();
     expect(screen.getByText("Acme Electric")).toBeInTheDocument();
+    expect(screen.getByText("Kitchen")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Mark .* done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Unlock/ })).not.toBeInTheDocument();
 

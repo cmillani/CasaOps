@@ -33,7 +33,7 @@ const UNSUPPORTED_PERMISSION_NOTE =
   "Browser alerts aren't available in this browser. In-app reminders remain active.";
 
 const LOCAL_LIMITS_DISCLOSURE =
-  "Fires locally on this device only while CasaOps is open, refocused, or left open past midnight — never while closed. For critical contractor visits or infrequent maintenance, keep a backup reminder in your phone's calendar or clock.";
+  "Pop-up browser notifications on this device. Only works while CasaOps is open — never while closed. Keep a backup reminder in your phone's calendar or clock for critical visits.";
 
 export function ReminderSettingsPopover({
   open,
@@ -69,19 +69,26 @@ export function ReminderSettingsPopover({
     const triggerEl = triggerRef.current;
     const viewportWidth = window.innerWidth || 1280;
     const viewportHeight = window.innerHeight || 800;
+    const margin = 12;
+    const measuredPanelHeight = panelRef.current?.scrollHeight ?? 0;
+    const estimatedHeight = measuredPanelHeight > 0 ? measuredPanelHeight : 540;
+
     if (triggerEl === null) {
+      const top = Math.max(margin, Math.min(64, viewportHeight - estimatedHeight - margin));
       setDesktopGeometry({
-        top: 64,
+        top,
         right: 16,
-        maxHeight: Math.max(240, viewportHeight - 80),
+        maxHeight: Math.max(240, viewportHeight - top - margin),
       });
       return;
     }
     const rect = triggerEl.getBoundingClientRect();
     const hasRect = rect.width > 0 || rect.height > 0;
-    const top = hasRect ? Math.max(8, Math.round(rect.bottom + 8)) : 64;
-    const right = hasRect ? Math.max(12, Math.round(viewportWidth - rect.right)) : 16;
-    const maxHeight = Math.max(240, Math.round(viewportHeight - top - 16));
+    const preferredTop = hasRect ? Math.round(rect.bottom + 8) : 64;
+    const maxTop = Math.max(margin, viewportHeight - estimatedHeight - margin);
+    const top = Math.max(margin, Math.min(preferredTop, maxTop));
+    const right = hasRect ? Math.max(margin, Math.round(viewportWidth - rect.right)) : 16;
+    const maxHeight = Math.max(240, Math.round(viewportHeight - top - margin));
     setDesktopGeometry({ top, right, maxHeight });
   }, [isDesktop, triggerRef]);
 
@@ -242,10 +249,20 @@ export function ReminderSettingsPopover({
               <p className={styles.categoryHint}>Applies once Browser alerts are enabled</p>
             ) : null}
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_scheduled}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_scheduled: event.target.checked })
@@ -254,10 +271,20 @@ export function ReminderSettingsPopover({
               <span>Scheduled tasks</span>
             </label>
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_follow_ups}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_follow_ups: event.target.checked })
@@ -266,10 +293,20 @@ export function ReminderSettingsPopover({
               <span>Follow-up check-ins</span>
             </label>
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_gate_unlocks}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_gate_unlocks: event.target.checked })

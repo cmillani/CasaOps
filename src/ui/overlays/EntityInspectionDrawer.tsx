@@ -1387,7 +1387,10 @@ export function EntityInspectionDrawer({
   };
 
   const scheduleConflict =
-    lookup.type === "task" && !isResolved && !isDirectlyDeferred
+    lookup.type === "task" &&
+    (lookup.entity.status === "todo" || lookup.entity.status === "in_progress") &&
+    derivedNode !== null &&
+    !derivedNode.is_effectively_deferred
       ? computeScheduleConflict(graph, derived, entityId)
       : null;
 

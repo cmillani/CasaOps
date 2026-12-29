@@ -203,5 +203,162 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
       return { ok: true, reason: "ok" };
     });
     expect(hitTestOk, hitTestOk.reason).toEqual({ ok: true, reason: "ok" });
+
+    // Verify master switch, all 3 category checkboxes, and Test browser alert are 100% unclipped on 360x800 mobile
+    const mobileControlsUnclipped = await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) return ["Missing Reminder settings dialog"];
+      const dialogRect = dialog.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const failures: string[] = [];
+      if (dialogRect.top < 0 || dialogRect.bottom > vh + 1) {
+        failures.push(
+          `Dialog outside viewport: [${dialogRect.top}, ${dialogRect.bottom}] vs ${vh}`,
+        );
+      }
+      const controls: { label: string; el: HTMLElement | null }[] = [
+        { label: "Browser alerts switch", el: dialog.querySelector('[role="switch"]') },
+        ...Array.from(
+          dialog.querySelectorAll<HTMLElement>('input[type="checkbox"]:not([role="switch"])'),
+        ).map((el, idx) => ({ label: `Category checkbox #${idx + 1}`, el })),
+        {
+          label: "Test browser alert",
+          el:
+            Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+              /Test browser alert/i.test(b.textContent ?? ""),
+            ) ?? null,
+        },
+      ];
+      if (controls.length !== 5) {
+        failures.push(
+          `Expected 5 controls (1 switch + 3 checkboxes + 1 test button), found ${controls.length}`,
+        );
+      }
+      for (const item of controls) {
+        if (!item.el) {
+          failures.push(`Missing control: ${item.label}`);
+          continue;
+        }
+        const rect = item.el.getBoundingClientRect();
+        if (
+          rect.top < dialogRect.top - 1 ||
+          rect.bottom > dialogRect.bottom + 1 ||
+          rect.top < 0 ||
+          rect.bottom > vh + 1 ||
+          rect.left < 0 ||
+          rect.right > vw + 1
+        ) {
+          failures.push(
+            `${item.label} clipped: rect=[${rect.top.toFixed(1)}, ${rect.bottom.toFixed(1)}] dialog=[${dialogRect.top.toFixed(1)}, ${dialogRect.bottom.toFixed(1)}] vh=${vh}`,
+          );
+        }
+      }
+      return failures;
+    });
+    expect(mobileControlsUnclipped).toEqual([]);
+  });
+
+  test("[desktop:light] ReminderSettingsPopover renders master toggle, all 3 category checkboxes, and Test browser alert 100% unclipped inside 1280x800 viewport", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /Load Sample Household/i }).click();
+    await page.getByRole("tablist", { name: /Focus queues/i }).waitFor({ state: "visible" });
+
+    await page.getByRole("tab", { name: /^Calendar/i }).click();
+
+    // Verify zero button overlap inside every Calendar card footer on 1280x800 desktop
+    const cardFooterOverlaps = await page.evaluate(() => {
+      const overlaps: string[] = [];
+      for (const article of Array.from(
+        document.querySelectorAll<HTMLElement>("article[data-card-id]"),
+      )) {
+        const cardId = article.getAttribute("data-card-id") ?? "unknown";
+        const buttons = Array.from(
+          article.querySelectorAll<HTMLButtonElement>(
+            'button[data-testid="calendar-reschedule-btn"], button[aria-label^="Mark "], button[aria-label^="Clear check-in"], button[aria-label^="Unlock "], button[aria-label^="Highlight related"], button[aria-label^="View "]',
+          ),
+        ).map((btn) => ({
+          label: btn.getAttribute("aria-label") ?? btn.textContent ?? "",
+          rect: btn.getBoundingClientRect(),
+        }));
+        for (let i = 0; i < buttons.length; i += 1) {
+          for (let j = i + 1; j < buttons.length; j += 1) {
+            const a = buttons[i];
+            const b = buttons[j];
+            if (!a || !b) continue;
+            const horizOverlap = a.rect.left < b.rect.right - 1 && b.rect.left < a.rect.right - 1;
+            const vertOverlap = a.rect.top < b.rect.bottom - 1 && b.rect.top < a.rect.bottom - 1;
+            if (horizOverlap && vertOverlap) {
+              overlaps.push(`${cardId}: "${a.label}" overlaps "${b.label}"`);
+            }
+          }
+        }
+      }
+      return overlaps;
+    });
+    expect(cardFooterOverlaps).toEqual([]);
+
+    await page.getByRole("button", { name: /Reminder settings/i }).click();
+
+    const reminderDialog = page.getByRole("dialog", { name: /Reminder settings/i });
+    await expect(reminderDialog).toBeVisible();
+
+    const desktopControlsUnclipped = await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) return ["Missing Reminder settings dialog"];
+      const dialogRect = dialog.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const failures: string[] = [];
+      if (dialogRect.top < 0 || dialogRect.bottom > vh + 1) {
+        failures.push(
+          `Dialog outside viewport: [${dialogRect.top}, ${dialogRect.bottom}] vs ${vh}`,
+        );
+      }
+      const controls: { label: string; el: HTMLElement | null }[] = [
+        { label: "Browser alerts switch", el: dialog.querySelector('[role="switch"]') },
+        ...Array.from(
+          dialog.querySelectorAll<HTMLElement>('input[type="checkbox"]:not([role="switch"])'),
+        ).map((el, idx) => ({ label: `Category checkbox #${idx + 1}`, el })),
+        {
+          label: "Test browser alert",
+          el:
+            Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+              /Test browser alert/i.test(b.textContent ?? ""),
+            ) ?? null,
+        },
+      ];
+      if (controls.length !== 5) {
+        failures.push(
+          `Expected 5 controls (1 switch + 3 checkboxes + 1 test button), found ${controls.length}`,
+        );
+      }
+      for (const item of controls) {
+        if (!item.el) {
+          failures.push(`Missing control: ${item.label}`);
+          continue;
+        }
+        const rect = item.el.getBoundingClientRect();
+        if (
+          rect.top < dialogRect.top - 1 ||
+          rect.bottom > dialogRect.bottom + 1 ||
+          rect.top < 0 ||
+          rect.bottom > vh + 1 ||
+          rect.left < 0 ||
+          rect.right > vw + 1
+        ) {
+          failures.push(
+            `${item.label} clipped: rect=[${rect.top.toFixed(1)}, ${rect.bottom.toFixed(1)}] dialog=[${dialogRect.top.toFixed(1)}, ${dialogRect.bottom.toFixed(1)}] vh=${vh}`,
+          );
+        }
+      }
+      return failures;
+    });
+    expect(desktopControlsUnclipped).toEqual([]);
   });
 });

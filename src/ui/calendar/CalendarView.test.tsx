@@ -479,7 +479,7 @@ describe("CalendarView", () => {
     if (gateCard) {
       fireEvent.click(within(gateCard).getByTestId("calendar-reschedule-btn"));
     }
-    fireEvent.click(screen.getByRole("button", { name: "Tomorrow (May 13)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow (May 13) (Current)" }));
 
     await waitFor(() => {
       expect(props.onRescheduleCard).toHaveBeenCalledWith(
@@ -489,6 +489,22 @@ describe("CalendarView", () => {
         }),
       );
     });
+
+    // Pinning an unrelated card with zero visible relations renders a calm 1-line cue
+    const unrelatedCard = cards.find(
+      (el) => el.getAttribute("data-card-id") === "tUnrelated:2026-05-15",
+    );
+    expect(unrelatedCard).toBeDefined();
+    if (unrelatedCard) {
+      fireEvent.click(
+        within(unrelatedCard).getByRole("button", {
+          name: "Highlight related items for Trim hedges",
+        }),
+      );
+    }
+    expect(
+      screen.getByText("No related items in this 7-day window — open Graph for full chain"),
+    ).toBeInTheDocument();
   });
 
   it("counts only active cards in day column headers when Show completed is enabled", () => {

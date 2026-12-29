@@ -330,7 +330,7 @@ export function FocusView(): React.JSX.Element {
               aria-selected={activeSegment === "blocked"}
               aria-label={
                 deferredConflicts > 0
-                  ? `Blocked and Parked, ${deferredConflicts} conflicts`
+                  ? `Blocked and Parked, ${deferredConflicts} ${deferredConflicts === 1 ? "conflict" : "conflicts"}`
                   : "Blocked & Parked"
               }
               className={`${styles.tab} ${activeSegment === "blocked" ? (styles.tabSelected ?? "") : ""}`}
@@ -338,7 +338,9 @@ export function FocusView(): React.JSX.Element {
             >
               <span>Blocked &amp; Parked</span>
               {deferredConflicts > 0 ? (
-                <span className={styles.alertBadge}>{deferredConflicts} conflicts</span>
+                <span className={styles.alertBadge}>
+                  {deferredConflicts} {deferredConflicts === 1 ? "conflict" : "conflicts"}
+                </span>
               ) : null}
             </button>
           </div>

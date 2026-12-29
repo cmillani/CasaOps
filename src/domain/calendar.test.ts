@@ -1107,6 +1107,37 @@ describe("computeScheduleConflict & blocked_context", () => {
     // Candidates: g-sub (May 16), t-adv (May 17), t-blocker-child (May 18), t-fulfill (May 19), g-upstream-of-parent (May 23)
     expect(conflict?.additional_dated_conflict_count).toBe(4);
   });
+
+  it("returns null for done, canceled, directly deferred, and effectively deferred tasks even when scheduled before an upstream blocker", () => {
+    const graph = makeGraph({
+      gates: [makeGate("g-future", { title: "Future Gate", unlock_date: "2026-05-20" })],
+      tasks: [
+        makeTask("t-done", { status: "done", scheduled_date: "2026-05-12" }),
+        makeTask("t-canceled", { status: "canceled", scheduled_date: "2026-05-12" }),
+        makeTask("t-deferred", { status: "deferred", scheduled_date: "2026-05-12" }),
+        makeTask("t-parent-def", { status: "deferred" }),
+        makeTask("t-eff-def", {
+          status: "todo",
+          parent_id: "t-parent-def",
+          scheduled_date: "2026-05-12",
+        }),
+      ],
+      edges: {
+        depends_on: [
+          { from_id: "t-done", to_id: "g-future" },
+          { from_id: "t-canceled", to_id: "g-future" },
+          { from_id: "t-deferred", to_id: "g-future" },
+          { from_id: "t-eff-def", to_id: "g-future" },
+        ],
+      },
+    });
+    const derived = deriveOrThrow(graph, TODAY);
+
+    expect(computeScheduleConflict(graph, derived, "t-done")).toBeNull();
+    expect(computeScheduleConflict(graph, derived, "t-canceled")).toBeNull();
+    expect(computeScheduleConflict(graph, derived, "t-deferred")).toBeNull();
+    expect(computeScheduleConflict(graph, derived, "t-eff-def")).toBeNull();
+  });
 });
 
 describe("getRelatedCalendarEntityIds", () => {

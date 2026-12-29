@@ -378,7 +378,9 @@ export function RefinementBar(): React.JSX.Element | null {
           break;
         case "jump_calendar_date":
           if (promo.calendarDate !== undefined) {
-            navigateFocusCalendar({ start: promo.calendarDate });
+            navigateFocusCalendar({
+              start: promo.calendarDate === today ? null : promo.calendarDate,
+            });
           }
           break;
       }

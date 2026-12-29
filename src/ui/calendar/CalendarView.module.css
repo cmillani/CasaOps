@@ -481,8 +481,33 @@
 
 @media (min-width: 768px) {
   .overdueGrid {
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
   }
+}
+
+.pinnedCueBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.pinnedCueText {
+  font-size: 0.8125rem;
+  color: var(--color-ink-muted);
+}
+
+.pinnedCueActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
 }
 
 .mobileRibbon {
@@ -578,15 +603,10 @@
 
 .desktopGrid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(180px, 1fr));
+  grid-template-columns: repeat(7, minmax(224px, 1fr));
   gap: var(--space-2);
   align-items: start;
-}
-
-@media (min-width: 1025px) {
-  .desktopGrid {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
+  padding-bottom: var(--space-2);
 }
 
 .dayColumn {
@@ -602,7 +622,7 @@
 }
 
 .dayColumnMobile {
-  flex: 0 0 264px;
+  flex: 0 0 292px;
   scroll-snap-align: start;
 }
 
