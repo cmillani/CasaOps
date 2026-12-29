@@ -3427,5 +3427,144 @@ describe("CasaOpsAppProvider", () => {
       // Undo from before remote_sync must be invalidated
       expect(await act(async () => result.current.undoLastAction())).toBe(false);
     });
+
+    it("emits onStageChange stages in strict order for commitImportJson when exportCurrentFirst is true or false (AC-3)", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(createEmptyGraph(), { id: "tk_seed", title: "Seed Task" }, { now: FIXED_NOW }),
+      ).graph;
+      await seedStorage(inner, initialGraph, FIXED_NOW);
+
+      const events: string[] = [];
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+        exportJson: async (options) => {
+          events.push("adapter.exportJson");
+          return inner.exportJson(options);
+        },
+        commitImport: async (rawJson, options) => {
+          events.push("adapter.commitImport");
+          return inner.commitImport(rawJson, options);
+        },
+      });
+      const downloadFile = vi.fn();
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          downloadFile,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("ready"));
+
+      const incomingGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_imported_1", title: "Imported One" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      const incomingJson = JSON.stringify(createSnapshotEnvelope(incomingGraph, FIXED_NOW));
+
+      // Case 1: exportCurrentFirst: true -> exporting_safety_copy before exportJson, saving_local before commitImport
+      await act(async () => {
+        const res = await result.current.commitImportJson(incomingJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: true,
+          onStageChange: (stage) => {
+            events.push(`stage:${stage}`);
+          },
+        });
+        expect(res.ok).toBe(true);
+      });
+
+      expect(events).toEqual([
+        "stage:exporting_safety_copy",
+        "adapter.exportJson",
+        "stage:saving_local",
+        "adapter.commitImport",
+      ]);
+      expect(downloadFile).toHaveBeenCalledTimes(1);
+
+      // Case 2: exportCurrentFirst: false -> only saving_local before commitImport
+      events.length = 0;
+      const secondGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_imported_2", title: "Imported Two" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      const secondJson = JSON.stringify(createSnapshotEnvelope(secondGraph, FIXED_NOW));
+
+      await act(async () => {
+        const res = await result.current.commitImportJson(secondJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: false,
+          onStageChange: (stage) => {
+            events.push(`stage:${stage}`);
+          },
+        });
+        expect(res.ok).toBe(true);
+      });
+
+      expect(events).toEqual(["stage:saving_local", "adapter.commitImport"]);
+    });
+
+    it("does not emit saving_local stage when safety-copy export fails during commitImportJson (AC-3)", async () => {
+      const inner = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      const initialGraph = unwrap(
+        createTask(
+          createEmptyGraph(),
+          { id: "tk_seed_fail", title: "Seed Task" },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      await seedStorage(inner, initialGraph, FIXED_NOW);
+
+      const { adapter } = createSubscribableAdapterWrapper(inner, {
+        persistence_mode: "persistent",
+        exportJson: async () =>
+          err({
+            code: "STORAGE_UNAVAILABLE",
+            message: "Export failed",
+          }),
+      });
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("ready"));
+
+      const stages: string[] = [];
+      const incomingJson = JSON.stringify(createSnapshotEnvelope(initialGraph, FIXED_NOW));
+
+      await act(async () => {
+        const res = await result.current.commitImportJson(incomingJson, {
+          expectedRevision: result.current.revision,
+          exportCurrentFirst: true,
+          onStageChange: (stage) => {
+            stages.push(stage);
+          },
+        });
+        expect(res.ok).toBe(false);
+      });
+
+      expect(stages).toEqual(["exporting_safety_copy"]);
+    });
   });
 });

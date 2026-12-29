@@ -78,6 +78,7 @@ export type {
   PushRemoteResult,
   RemoteChangeNotification,
   RemoteHouseholdDocument,
+  SyncActivityPhase,
   SyncAdapter,
   SyncComparisonSide,
   SyncConflictState,

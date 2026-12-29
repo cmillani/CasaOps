@@ -104,6 +104,14 @@ export interface SyncConflictState {
   readonly remote_schema_unsupported: boolean;
 }
 
+export type SyncActivityPhase =
+  | "idle"
+  | "signing_in"
+  | "checking_access"
+  | "pulling_household"
+  | "applying_local"
+  | "uploading_household";
+
 export interface SyncStateSnapshot {
   readonly status: SyncStatus;
   readonly user: SyncUser | null;
@@ -118,4 +126,5 @@ export interface SyncStateSnapshot {
   readonly queued_sync_completed_seq: number;
   readonly last_error: SyncError | null;
   readonly is_online: boolean;
+  readonly activity_phase: SyncActivityPhase;
 }

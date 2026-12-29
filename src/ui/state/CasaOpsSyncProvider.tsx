@@ -11,6 +11,7 @@ import { type BootStatus, useCasaOpsApp } from "./context";
 import {
   CasaOpsSyncContext,
   type CasaOpsSyncContextValue,
+  DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
   DEFAULT_UNCONFIGURED_SYNC_STATE,
   type SyncModalMode,
 } from "./syncContext";
@@ -387,6 +388,7 @@ export function CasaOpsSyncProvider({
 
   const contextValue = useMemo<CasaOpsSyncContextValue>(
     () => ({
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
       sync,
       isConfigured,
       isConnected,

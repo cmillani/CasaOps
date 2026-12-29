@@ -234,6 +234,7 @@ export class SyncCoordinator {
       queued_sync_completed_seq: 0,
       last_error: null,
       is_online: readNavigatorOnline(),
+      activity_phase: "idle",
     };
   }
 
