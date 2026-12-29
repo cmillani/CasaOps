@@ -8,6 +8,7 @@ import {
   isResolvedTask,
   rankPriority,
 } from "./graph";
+import { addIsoDays } from "./temporal";
 import type {
   BlockableEntityType,
   CalendarEntryKind,
@@ -139,6 +140,9 @@ interface FilterAdjacency {
   readonly inBundle: ReadonlyMap<EntityId, ReadonlySet<EntityId>>;
   readonly hasContact: ReadonlyMap<EntityId, ReadonlySet<EntityId>>;
   readonly fulfillsDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly dependsOnDependents: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly advancesTasks: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly gateChildren: ReadonlyMap<EntityId, readonly EntityId[]>;
 }
 
 interface DatedBlockerCandidate {
@@ -152,42 +156,6 @@ interface DatedBlockerCandidate {
 
 const DEFAULT_WINDOW_DAYS = 7;
 const MAX_BOUNDARY_PREVIEWS = 3;
-
-function daysFromCivil(year: number, month: number, day: number): number {
-  const y = year - (month <= 2 ? 1 : 0);
-  const era = Math.floor(y / 400);
-  const yoe = y - era * 400;
-  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
-  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
-  return era * 146097 + doe - 719468;
-}
-
-function civilFromDays(daysSinceEpoch: number): { year: number; month: number; day: number } {
-  const shifted = daysSinceEpoch + 719468;
-  const era = Math.floor(shifted / 146097);
-  const doe = shifted - era * 146097;
-  const yoe = Math.floor(
-    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365,
-  );
-  const y = yoe + era * 400;
-  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
-  const mp = Math.floor((5 * doy + 2) / 153);
-  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
-  const month = mp + (mp < 10 ? 3 : -9);
-  const year = y + (month <= 2 ? 1 : 0);
-  return { year, month, day };
-}
-
-function addIsoDays(date: IsoDate, deltaDays: number): IsoDate {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  const next = civilFromDays(daysFromCivil(year, month, day) + deltaDays);
-  const yyyy = String(next.year).padStart(4, "0");
-  const mm = String(next.month).padStart(2, "0");
-  const dd = String(next.day).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function pushMapArray<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const existing = map.get(key);
@@ -205,6 +173,28 @@ function addMapSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
   } else {
     map.set(key, new Set([value]));
   }
+}
+
+function expandSpaceSubtree(rootSpaceId: EntityId, graph: CasaOpsGraph): ReadonlySet<EntityId> {
+  const expanded = new Set<EntityId>([rootSpaceId]);
+  const childrenByParent = new Map<EntityId, EntityId[]>();
+  for (const space of Object.values(graph.spaces)) {
+    if (space.parent_id !== null) {
+      pushMapArray(childrenByParent, space.parent_id, space.id);
+    }
+  }
+
+  const queue: EntityId[] = [rootSpaceId];
+  for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!expanded.has(childId)) {
+        expanded.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+
+  return expanded;
 }
 
 function buildConflictAdjacency(graph: CasaOpsGraph): ConflictAdjacency {
@@ -251,7 +241,7 @@ function buildConflictAdjacency(graph: CasaOpsGraph): ConflictAdjacency {
 
 function buildFilterAdjacency(
   graph: CasaOpsGraph,
-  fulfillsDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>,
+  conflictAdj: ConflictAdjacency,
 ): FilterAdjacency {
   const inSpace = new Map<EntityId, Set<EntityId>>();
   for (const edge of graph.edges.in_space) {
@@ -265,10 +255,26 @@ function buildFilterAdjacency(
 
   const hasContact = new Map<EntityId, Set<EntityId>>();
   for (const edge of graph.edges.has_contact) {
+    if (edge.role === "rejected") {
+      continue;
+    }
     addMapSet(hasContact, edge.entity_id, edge.contact_id);
   }
 
-  return { inSpace, inBundle, hasContact, fulfillsDeliverables };
+  const dependsOnDependents = new Map<EntityId, EntityId[]>();
+  for (const edge of graph.edges.depends_on) {
+    pushMapArray(dependsOnDependents, edge.to_id, edge.from_id);
+  }
+
+  return {
+    inSpace,
+    inBundle,
+    hasContact,
+    fulfillsDeliverables: conflictAdj.fulfillsDeliverables,
+    dependsOnDependents,
+    advancesTasks: conflictAdj.advancesTasks,
+    gateChildren: conflictAdj.gateChildren,
+  };
 }
 
 function isBlockableId(graph: CasaOpsGraph, id: EntityId): boolean {
@@ -523,11 +529,47 @@ function computeScheduleConflictWithAdjacency(
   };
 }
 
+function isEligibleForScheduleConflict(
+  graph: CasaOpsGraph,
+  derived: DerivedGraphState,
+  taskId: EntityId,
+): boolean {
+  const task = getOwnRecordValue(graph.tasks, taskId);
+  const derivedTask = getOwnRecordValue(derived.tasks, taskId);
+  return (
+    task !== undefined &&
+    derivedTask !== undefined &&
+    isActiveTaskStatus(task.status) &&
+    !derivedTask.is_effectively_deferred &&
+    task.scheduled_date !== null &&
+    derivedTask.is_blocked
+  );
+}
+
+export function createScheduleConflictEvaluator(
+  graph: CasaOpsGraph,
+  derived: DerivedGraphState,
+): (taskId: EntityId) => ScheduleDateConflict | null {
+  let cachedAdjacency: ConflictAdjacency | null = null;
+  return (taskId: EntityId): ScheduleDateConflict | null => {
+    if (!isEligibleForScheduleConflict(graph, derived, taskId)) {
+      return null;
+    }
+    if (cachedAdjacency === null) {
+      cachedAdjacency = buildConflictAdjacency(graph);
+    }
+    return computeScheduleConflictWithAdjacency(graph, derived, cachedAdjacency, taskId);
+  };
+}
+
 export function computeScheduleConflict(
   graph: CasaOpsGraph,
   derived: DerivedGraphState,
   taskId: EntityId,
 ): ScheduleDateConflict | null {
+  if (!isEligibleForScheduleConflict(graph, derived, taskId)) {
+    return null;
+  }
   const adjacency = buildConflictAdjacency(graph);
   return computeScheduleConflictWithAdjacency(graph, derived, adjacency, taskId);
 }
@@ -652,65 +694,134 @@ function matchesContactFallback(
   }
 }
 
-function entityMatchesSpace(
+function hasAnySpaceInSet(
+  spaces: ReadonlySet<EntityId> | undefined,
+  expandedSpaces: ReadonlySet<EntityId>,
+): boolean {
+  if (spaces === undefined) {
+    return false;
+  }
+  for (const spaceId of spaces) {
+    if (expandedSpaces.has(spaceId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function entityIdMatchesSpaceSet(
   graph: CasaOpsGraph,
   filterAdj: FilterAdjacency,
-  card: CalendarCard,
-  spaceId: EntityId,
+  entityId: EntityId,
+  expandedSpaces: ReadonlySet<EntityId>,
+  visited: Set<EntityId>,
 ): boolean {
-  if (filterAdj.inSpace.get(card.entity_id)?.has(spaceId) === true) {
+  if (visited.has(entityId)) {
+    return false;
+  }
+  visited.add(entityId);
+
+  if (hasAnySpaceInSet(filterAdj.inSpace.get(entityId), expandedSpaces)) {
     return true;
   }
-  if (card.entity_type !== "task") {
+
+  if (Object.hasOwn(graph.deliverables, entityId)) {
     return false;
   }
 
-  const visited = new Set<EntityId>();
-  let currentTaskId: EntityId | null = card.entity_id;
-  while (currentTaskId !== null && !visited.has(currentTaskId)) {
-    visited.add(currentTaskId);
-    if (currentTaskId !== card.entity_id && filterAdj.inSpace.get(currentTaskId)?.has(spaceId)) {
-      return true;
-    }
-    for (const delivId of filterAdj.fulfillsDeliverables.get(currentTaskId) ?? []) {
-      const deliverable = getOwnRecordValue(graph.deliverables, delivId);
+  const task = getOwnRecordValue(graph.tasks, entityId);
+  if (task !== undefined) {
+    const seenAncestors = new Set<EntityId>();
+    let currentTaskId: EntityId | null = entityId;
+    while (currentTaskId !== null && !seenAncestors.has(currentTaskId)) {
+      seenAncestors.add(currentTaskId);
       if (
-        deliverable !== undefined &&
-        deliverable.status !== "canceled" &&
-        filterAdj.inSpace.get(delivId)?.has(spaceId)
+        currentTaskId !== entityId &&
+        hasAnySpaceInSet(filterAdj.inSpace.get(currentTaskId), expandedSpaces)
       ) {
         return true;
       }
+      for (const delivId of filterAdj.fulfillsDeliverables.get(currentTaskId) ?? []) {
+        const deliverable = getOwnRecordValue(graph.deliverables, delivId);
+        if (
+          deliverable !== undefined &&
+          deliverable.status !== "canceled" &&
+          entityIdMatchesSpaceSet(graph, filterAdj, delivId, expandedSpaces, visited)
+        ) {
+          return true;
+        }
+      }
+      const ancestorTask: Task | undefined = getOwnRecordValue(graph.tasks, currentTaskId);
+      currentTaskId = ancestorTask?.parent_id ?? null;
     }
-    const task: Task | undefined = getOwnRecordValue(graph.tasks, currentTaskId);
-    currentTaskId = task?.parent_id ?? null;
+    return false;
+  }
+
+  if (Object.hasOwn(graph.gates, entityId)) {
+    for (const dependentId of filterAdj.dependsOnDependents.get(entityId) ?? []) {
+      if (entityIdMatchesSpaceSet(graph, filterAdj, dependentId, expandedSpaces, visited)) {
+        return true;
+      }
+    }
+    for (const advTaskId of filterAdj.advancesTasks.get(entityId) ?? []) {
+      if (entityIdMatchesSpaceSet(graph, filterAdj, advTaskId, expandedSpaces, visited)) {
+        return true;
+      }
+    }
+    for (const subGateId of filterAdj.gateChildren.get(entityId) ?? []) {
+      if (entityIdMatchesSpaceSet(graph, filterAdj, subGateId, expandedSpaces, visited)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   return false;
 }
 
-function entityMatchesBundle(
+function entityIdMatchesBundle(
   graph: CasaOpsGraph,
   filterAdj: FilterAdjacency,
-  card: CalendarCard,
+  entityId: EntityId,
   bundleId: EntityId,
+  visited: Set<EntityId>,
 ): boolean {
-  if (filterAdj.inBundle.get(card.entity_id)?.has(bundleId) === true) {
-    return true;
-  }
-  if (card.entity_type !== "task") {
+  if (visited.has(entityId)) {
     return false;
   }
-  for (const delivId of filterAdj.fulfillsDeliverables.get(card.entity_id) ?? []) {
-    const deliverable = getOwnRecordValue(graph.deliverables, delivId);
-    if (
-      deliverable !== undefined &&
-      deliverable.status !== "canceled" &&
-      filterAdj.inBundle.get(delivId)?.has(bundleId)
-    ) {
-      return true;
-    }
+  visited.add(entityId);
+
+  if (filterAdj.inBundle.get(entityId)?.has(bundleId) === true) {
+    return true;
   }
+
+  if (Object.hasOwn(graph.deliverables, entityId)) {
+    return false;
+  }
+
+  if (Object.hasOwn(graph.tasks, entityId)) {
+    for (const delivId of filterAdj.fulfillsDeliverables.get(entityId) ?? []) {
+      const deliverable = getOwnRecordValue(graph.deliverables, delivId);
+      if (
+        deliverable !== undefined &&
+        deliverable.status !== "canceled" &&
+        entityIdMatchesBundle(graph, filterAdj, delivId, bundleId, visited)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (Object.hasOwn(graph.gates, entityId)) {
+    for (const dependentId of filterAdj.dependsOnDependents.get(entityId) ?? []) {
+      if (entityIdMatchesBundle(graph, filterAdj, dependentId, bundleId, visited)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   return false;
 }
 
@@ -734,6 +845,7 @@ function matchesCalendarFilters(
   graph: CasaOpsGraph,
   derived: DerivedGraphState,
   filterAdj: FilterAdjacency,
+  expandedSpaces: ReadonlySet<EntityId> | null,
   card: CalendarCard,
   filters: CalendarFilters,
 ): boolean {
@@ -741,16 +853,15 @@ function matchesCalendarFilters(
     return false;
   }
   if (
-    filters.space_id !== undefined &&
-    filters.space_id !== null &&
-    !entityMatchesSpace(graph, filterAdj, card, filters.space_id)
+    expandedSpaces !== null &&
+    !entityIdMatchesSpaceSet(graph, filterAdj, card.entity_id, expandedSpaces, new Set())
   ) {
     return false;
   }
   if (
     filters.bundle_id !== undefined &&
     filters.bundle_id !== null &&
-    !entityMatchesBundle(graph, filterAdj, card, filters.bundle_id)
+    !entityIdMatchesBundle(graph, filterAdj, card.entity_id, filters.bundle_id, new Set())
   ) {
     return false;
   }
@@ -957,7 +1068,11 @@ export function buildCalendarViewModel(
   const includeCompleted = filters.include_completed === true;
 
   const conflictAdj = buildConflictAdjacency(graph);
-  const filterAdj = buildFilterAdjacency(graph, conflictAdj.fulfillsDeliverables);
+  const filterAdj = buildFilterAdjacency(graph, conflictAdj);
+  const expandedSpaces =
+    filters.space_id !== undefined && filters.space_id !== null
+      ? expandSpaceSubtree(filters.space_id, graph)
+      : null;
 
   const allCards: CalendarCard[] = [];
   let activeUndatedTaskCount = 0;
@@ -1004,7 +1119,7 @@ export function buildCalendarViewModel(
   }
 
   const matchingCards = allCards.filter((card) =>
-    matchesCalendarFilters(graph, derived, filterAdj, card, filters),
+    matchesCalendarFilters(graph, derived, filterAdj, expandedSpaces, card, filters),
   );
 
   const overdue: CalendarCard[] = [];

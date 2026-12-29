@@ -18,6 +18,7 @@ import type {
   Space,
   Task,
 } from "./types";
+import { validateGraph } from "./validate";
 
 const NOW = "2026-05-10T10:00:00Z";
 const TODAY: IsoDate = "2026-05-10";
@@ -536,9 +537,13 @@ describe("buildCalendarViewModel", () => {
     expect(readyCard?.is_delegated_gate).toBe(false);
   });
 
-  it("applies all CalendarFilters including inherited space, deliverable bundle, and bundle contact fallbacks", () => {
+  it("applies all CalendarFilters on a valid graph including Space subtree, Gate space/bundle inheritance, and rejected contact exclusion", () => {
     const graph = makeGraph({
-      spaces: [makeSpace("sp-kitchen"), makeSpace("sp-yard")],
+      spaces: [
+        makeSpace("sp-house", { title: "Main House" }),
+        makeSpace("sp-kitchen", { title: "Kitchen", parent_id: "sp-house" }),
+        makeSpace("sp-yard", { title: "Yard" }),
+      ],
       bundles: [
         makeBundle("b-plumbing"),
         makeBundle("b-roof"),
@@ -550,16 +555,31 @@ describe("buildCalendarViewModel", () => {
         makeContact("c-roofer"),
         makeContact("c-cand-a"),
         makeContact("c-cand-b"),
+        makeContact("c-rejected"),
       ],
       deliverables: [
         makeDeliverable("d-sink", { status: "in_progress" }),
         makeDeliverable("d-canceled", { status: "canceled" }),
+        makeDeliverable("d-roof", { status: "planned" }),
       ],
       gates: [
         makeGate("g-roof", {
           title: "Roof permit",
           unlock_date: "2026-05-15",
           priority: "P0",
+        }),
+        makeGate("g-umbrella", {
+          title: "Kitchen Umbrella Gate",
+          unlock_date: "2026-05-16",
+        }),
+        makeGate("g-sub-kitchen", {
+          title: "Kitchen Sub Gate",
+          parent_id: "g-umbrella",
+          unlock_date: "2026-05-15",
+        }),
+        makeGate("g-adv-kitchen", {
+          title: "Gate advanced by kitchen task",
+          unlock_date: "2026-05-16",
         }),
       ],
       tasks: [
@@ -593,6 +613,9 @@ describe("buildCalendarViewModel", () => {
           title: "Multiple candidate bundle task",
           scheduled_date: "2026-05-14",
         }),
+        makeTask("t-adv-kitchen", {
+          title: "Kitchen advancer task",
+        }),
       ],
       edges: {
         in_space: [
@@ -600,6 +623,8 @@ describe("buildCalendarViewModel", () => {
           { entity_id: "d-sink", space_id: "sp-kitchen" },
           { entity_id: "d-canceled", space_id: "sp-kitchen" },
           { entity_id: "t-yard-clash", space_id: "sp-yard" },
+          { entity_id: "d-roof", space_id: "sp-yard" },
+          { entity_id: "t-adv-kitchen", space_id: "sp-kitchen" },
         ],
         fulfills: [
           { task_id: "t-via-deliv", deliverable_id: "d-sink" },
@@ -608,38 +633,61 @@ describe("buildCalendarViewModel", () => {
         in_bundle: [
           { entity_id: "d-sink", bundle_id: "b-plumbing" },
           { entity_id: "t-via-deliv", bundle_id: "b-plumbing" },
-          { entity_id: "g-roof", bundle_id: "b-roof" },
+          { entity_id: "d-roof", bundle_id: "b-roof" },
           { entity_id: "t-single-cand", bundle_id: "b-single-cand" },
           { entity_id: "t-multi-cand", bundle_id: "b-multi-cand" },
         ],
         has_contact: [
           { entity_id: "b-plumbing", contact_id: "c-plumber", role: "selected" },
+          { entity_id: "b-plumbing", contact_id: "c-rejected", role: "rejected" },
           { entity_id: "g-roof", contact_id: "c-roofer", role: null },
           { entity_id: "b-single-cand", contact_id: "c-cand-a", role: "candidate" },
           { entity_id: "b-multi-cand", contact_id: "c-cand-a", role: "candidate" },
           { entity_id: "b-multi-cand", contact_id: "c-cand-b", role: "candidate" },
         ],
-        depends_on: [{ from_id: "t-yard-clash", to_id: "g-roof" }],
+        depends_on: [
+          { from_id: "t-yard-clash", to_id: "g-roof" },
+          { from_id: "d-roof", to_id: "g-roof" },
+          { from_id: "t-via-deliv", to_id: "g-sub-kitchen" },
+        ],
+        advances: [{ task_id: "t-adv-kitchen", gate_id: "g-adv-kitchen" }],
       },
     });
+    expect(validateGraph(graph).ok).toBe(true);
     const derived = deriveOrThrow(graph, TODAY);
 
-    // space_id: inherits via parent task & non-canceled deliverable, skips canceled deliverable
-    const bySpace = buildCalendarViewModel(graph, derived, {
+    // space_id: expands parent Space subtree (sp-house -> sp-kitchen), inherits via parent task,
+    // non-canceled deliverable, Gate DEPENDS_ON dependents (including sub-gates), and Gate ADVANCES tasks
+    const byParentSpace = buildCalendarViewModel(graph, derived, {
       today: TODAY,
-      filters: { space_id: "sp-kitchen" },
+      filters: { space_id: "sp-house" },
     });
-    expect(bySpace.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+    expect(byParentSpace.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+      "g-adv-kitchen",
+      "g-sub-kitchen",
+      "g-umbrella",
       "t-child-space",
       "t-via-deliv",
     ]);
 
-    // bundle_id: matches fulfilled deliverable's bundle and direct gate bundle
+    const byYardSpace = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      filters: { space_id: "sp-yard" },
+    });
+    expect(byYardSpace.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+      "g-roof",
+      "t-yard-clash",
+    ]);
+
+    // bundle_id: matches fulfilled deliverable's bundle and Gate via DEPENDS_ON dependent (d-roof -> g-roof)
     const byBundle = buildCalendarViewModel(graph, derived, {
       today: TODAY,
       filters: { bundle_id: "b-plumbing" },
     });
-    expect(byBundle.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual(["t-via-deliv"]);
+    expect(byBundle.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+      "g-sub-kitchen",
+      "t-via-deliv",
+    ]);
 
     const byRoofBundle = buildCalendarViewModel(graph, derived, {
       today: TODAY,
@@ -647,12 +695,18 @@ describe("buildCalendarViewModel", () => {
     });
     expect(byRoofBundle.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual(["g-roof"]);
 
-    // contact_id: inherited_selected, inherited_single_candidate, multiple_candidates, and direct gate
+    // contact_id: inherited_selected, inherited_single_candidate, multiple_candidates, direct gate, and excludes rejected
     const byPlumber = buildCalendarViewModel(graph, derived, {
       today: TODAY,
       filters: { contact_id: "c-plumber" },
     });
     expect(byPlumber.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual(["t-via-deliv"]);
+
+    const byRejected = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      filters: { contact_id: "c-rejected" },
+    });
+    expect(byRejected.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual([]);
 
     const byCandA = buildCalendarViewModel(graph, derived, {
       today: TODAY,
@@ -696,12 +750,29 @@ describe("buildCalendarViewModel", () => {
       today: TODAY,
       filters: { conflicts_only: true },
     });
-    expect(byConflicts.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual([
+    expect(byConflicts.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+      "t-via-deliv",
       "t-yard-clash",
     ]);
-    expect(byConflicts.total_conflict_count).toBe(1);
-    expect(byConflicts.total_unfiltered_dated_count).toBe(7);
-    expect(byConflicts.total_matching_dated_count).toBe(1);
+    expect(byConflicts.total_conflict_count).toBe(2);
+    expect(byConflicts.total_unfiltered_dated_count).toBe(10);
+    expect(byConflicts.total_matching_dated_count).toBe(2);
+  });
+
+  it("excludes direct has_contact edges with role 'rejected' from contact_id filtering", () => {
+    const graph = makeGraph({
+      contacts: [makeContact("c-rej")],
+      gates: [makeGate("g-rej", { unlock_date: "2026-05-12" })],
+      edges: {
+        has_contact: [{ entity_id: "g-rej", contact_id: "c-rej", role: "rejected" }],
+      },
+    });
+    const derived = deriveOrThrow(graph, TODAY);
+    const vm = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      filters: { contact_id: "c-rej" },
+    });
+    expect(vm.total_matching_dated_count).toBe(0);
   });
 
   it("handles leap year and year-boundary date arithmetic accurately", () => {

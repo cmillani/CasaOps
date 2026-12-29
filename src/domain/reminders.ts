@@ -1,5 +1,6 @@
-import { computeScheduleConflict } from "./calendar";
+import { createScheduleConflictEvaluator } from "./calendar";
 import { compareIds, getOwnRecordValue, rankPriority } from "./graph";
+import { addIsoDays } from "./temporal";
 import type {
   BrowserNotificationBatch,
   CalendarEntryKind,
@@ -29,42 +30,6 @@ export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
   notify_gate_unlocks: true,
   scheduled_lead_days: 1,
 };
-
-function daysFromCivil(year: number, month: number, day: number): number {
-  const y = year - (month <= 2 ? 1 : 0);
-  const era = Math.floor(y / 400);
-  const yoe = y - era * 400;
-  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
-  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
-  return era * 146097 + doe - 719468;
-}
-
-function civilFromDays(daysSinceEpoch: number): { year: number; month: number; day: number } {
-  const shifted = daysSinceEpoch + 719468;
-  const era = Math.floor(shifted / 146097);
-  const doe = shifted - era * 146097;
-  const yoe = Math.floor(
-    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365,
-  );
-  const y = yoe + era * 400;
-  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
-  const mp = Math.floor((5 * doy + 2) / 153);
-  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
-  const month = mp + (mp < 10 ? 3 : -9);
-  const year = y + (month <= 2 ? 1 : 0);
-  return { year, month, day };
-}
-
-function addIsoDays(date: IsoDate, deltaDays: number): IsoDate {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  const next = civilFromDays(daysFromCivil(year, month, day) + deltaDays);
-  const yyyy = String(next.year).padStart(4, "0");
-  const mm = String(next.month).padStart(2, "0");
-  const dd = String(next.day).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function rankUrgency(urgency: ReminderUrgency): number {
   switch (urgency) {
@@ -223,6 +188,7 @@ export function evaluateReminders(
   const allowTomorrowScheduled = prefs.scheduled_lead_days === 1;
 
   const inAppItems: ReminderItem[] = [];
+  const evaluateConflict = createScheduleConflictEvaluator(graph, derived);
   let scheduleConflictCount = 0;
 
   for (const task of Object.values(graph.tasks)) {
@@ -236,7 +202,7 @@ export function evaluateReminders(
     }
 
     const hasConflict =
-      task.scheduled_date !== null && computeScheduleConflict(graph, derived, task.id) !== null;
+      task.scheduled_date !== null && derivedTask.is_blocked && evaluateConflict(task.id) !== null;
     if (hasConflict) {
       scheduleConflictCount += 1;
     }
