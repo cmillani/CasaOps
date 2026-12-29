@@ -17,6 +17,9 @@ import {
   validateNormalizedPolygon,
 } from "../../domain";
 import styles from "./BlueprintEditOverlay.module.css";
+import { formatTransformCss, type ViewportTransform } from "./viewportEngine";
+
+const DEFAULT_TRANSFORM: ViewportTransform = { tx: 0, ty: 0, scale: 1 };
 
 export interface BlueprintEditOverlayProps {
   readonly graph: CasaOpsGraph;
@@ -25,6 +28,7 @@ export interface BlueprintEditOverlayProps {
   readonly selectedRegionId: EntityId | null;
   readonly planWidth: number;
   readonly planHeight: number;
+  readonly transform?: ViewportTransform;
   readonly screenToNormalized: (clientX: number, clientY: number) => NormalizedPoint;
   readonly onCommitGeometry: (regionId: EntityId, polygon: readonly NormalizedPoint[]) => void;
   readonly onCreateDrawnRoom: (
@@ -119,6 +123,7 @@ export function BlueprintEditOverlay({
   selectedRegionId,
   planWidth,
   planHeight,
+  transform,
   screenToNormalized,
   onCommitGeometry,
   onCreateDrawnRoom,
@@ -127,6 +132,18 @@ export function BlueprintEditOverlay({
   onDeleteRegion,
   onSelectRegion,
 }: BlueprintEditOverlayProps): React.JSX.Element {
+  const effectiveTransform = transform ?? DEFAULT_TRANSFORM;
+  const safeScale = Math.max(effectiveTransform.scale, 0.01);
+  const invScale = 1 / safeScale;
+  const vertexHitRadius = 22 * invScale;
+  const vertexHandleRadius = 7 * invScale;
+  const draftFirstHandleRadius = 9 * invScale;
+  const draftHandleRadius = 6 * invScale;
+  const regionStrokeWidth = 2 * invScale;
+  const selectedStrokeWidth = 3 * invScale;
+  const draftStrokeWidth = 2.5 * invScale;
+  const draftDashArray = `${6 * invScale} ${4 * invScale}`;
+
   const editLabelId = useId();
   const editKindId = useId();
   const editBindId = useId();
@@ -220,7 +237,22 @@ export function BlueprintEditOverlay({
     };
   }, [drawMode, draftVertices, finishDrawing]);
 
-  // Global window pointer move/up handlers for single-commit drag
+  // Escape dismissal for post-draw room/component chooser modal
+  useEffect(() => {
+    if (pendingFinish === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPendingFinish(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [pendingFinish]);
+
+  // Global window pointer move/up/cancel handlers for single-commit drag
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
       const session = dragRef.current;
@@ -263,11 +295,22 @@ export function BlueprintEditOverlay({
       onCommitGeometry(session.regionId, latest.polygon);
     };
 
+    const handlePointerCancel = (event: PointerEvent) => {
+      const session = dragRef.current;
+      if (session === null || session.pointerId !== event.pointerId) return;
+
+      dragRef.current = null;
+      draftEditPolygonRef.current = null;
+      setDraftEditPolygon(null);
+    };
+
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
     };
   }, [screenToNormalized, onCommitGeometry]);
 
@@ -296,11 +339,12 @@ export function BlueprintEditOverlay({
 
     const pt = clampPoint(screenToNormalized(event.clientX, event.clientY));
 
-    // Close polygon if tapping near first vertex when >= 3 vertices exist
+    // Close polygon if tapping near first vertex (within 22 screen px) when >= 3 vertices exist
     const first = draftVertices[0];
     if (draftVertices.length >= 3 && first !== undefined) {
-      const distPx = Math.hypot((pt[0] - first[0]) * planWidth, (pt[1] - first[1]) * planHeight);
-      if (distPx <= 22) {
+      const distScreenPx =
+        Math.hypot((pt[0] - first[0]) * planWidth, (pt[1] - first[1]) * planHeight) * safeScale;
+      if (distScreenPx <= 22) {
         finishDrawing(draftVertices, drawMode);
         return;
       }
@@ -375,225 +419,250 @@ export function BlueprintEditOverlay({
 
   return (
     <div className={styles.overlayRoot}>
-      <div className={styles.toolbar} role="toolbar" aria-label="Edit regions tools">
-        {drawMode === null ? (
-          <>
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              onClick={() => {
-                setInlineError(null);
-                setDraftVertices([]);
-                setDrawMode("room");
-              }}
-            >
-              Draw room
-            </button>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              onClick={() => {
-                setInlineError(null);
-                setDraftVertices([]);
-                setDrawMode("component");
-              }}
-            >
-              Draw component
-            </button>
-            <span className={styles.hintText}>
-              Select a region to move or drag its corner handles.
-            </span>
-          </>
-        ) : (
-          <>
-            <span className={styles.hintText}>
-              Drawing {drawMode}: {draftVertices.length} point
-              {draftVertices.length === 1 ? "" : "s"} (tap first point or press Enter to finish)
-            </span>
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              onClick={() => finishDrawing(draftVertices, drawMode)}
-            >
-              Finish
-            </button>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              onClick={() => {
-                setDrawMode(null);
-                setDraftVertices([]);
-                setInlineError(null);
-              }}
-            >
-              Cancel
-            </button>
-          </>
-        )}
+      <div className={styles.stageContainer}>
+        <div
+          data-testid="blueprint-edit-stage"
+          className={styles.editStage}
+          style={{
+            width: planWidth,
+            height: planHeight,
+            transform: formatTransformCss(effectiveTransform),
+          }}
+        >
+          <svg
+            data-testid="blueprint-edit-svg"
+            className={
+              drawMode !== null ? `${styles.svgLayer} ${styles.svgLayerDrawing}` : styles.svgLayer
+            }
+            viewBox={`0 0 ${planWidth} ${planHeight}`}
+            width={planWidth}
+            height={planHeight}
+            onPointerDown={handleSvgPointerDown}
+            onPointerUp={handleSvgPointerUp}
+            onPointerCancel={handleSvgPointerCancel}
+          >
+            <title>Blueprint region editor overlay</title>
+            {regions.map((region) => {
+              const isSelected = region.id === selectedRegionId && drawMode === null;
+              const activePoly =
+                draftEditPolygon?.regionId === region.id
+                  ? draftEditPolygon.polygon
+                  : region.polygon;
+
+              return (
+                <g key={region.id}>
+                  <polygon
+                    data-testid={`edit-region-${region.id}`}
+                    points={toSvgPoints(activePoly, planWidth, planHeight)}
+                    className={isSelected ? styles.regionPolygonSelected : styles.regionPolygon}
+                    strokeWidth={isSelected ? selectedStrokeWidth : regionStrokeWidth}
+                    onPointerDown={
+                      drawMode === null ? (event) => startBodyDrag(event, region) : undefined
+                    }
+                  />
+                  {isSelected &&
+                    activePoly.map((vertex, idx) => {
+                      const cx = vertex[0] * planWidth;
+                      const cy = vertex[1] * planHeight;
+                      return (
+                        <g key={`${region.id}-v-${idx}`}>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={vertexHitRadius}
+                            className={styles.vertexHitArea}
+                            data-testid={`vertex-handle-${idx}`}
+                            onPointerDown={(event) => startVertexDrag(event, region, idx)}
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={vertexHandleRadius}
+                            strokeWidth={draftStrokeWidth}
+                            className={styles.vertexHandle}
+                            pointerEvents="none"
+                          />
+                        </g>
+                      );
+                    })}
+                </g>
+              );
+            })}
+
+            {drawMode !== null && draftVertices.length > 0 && (
+              <g>
+                <polyline
+                  points={toSvgPoints(draftVertices, planWidth, planHeight)}
+                  className={styles.draftPolyline}
+                  strokeWidth={draftStrokeWidth}
+                  strokeDasharray={draftDashArray}
+                />
+                {draftVertices.map((vertex, idx) => (
+                  <circle
+                    key={`draft-v-${idx}`}
+                    cx={vertex[0] * planWidth}
+                    cy={vertex[1] * planHeight}
+                    r={idx === 0 ? draftFirstHandleRadius : draftHandleRadius}
+                    strokeWidth={draftStrokeWidth}
+                    className={styles.vertexHandle}
+                  />
+                ))}
+              </g>
+            )}
+          </svg>
+        </div>
       </div>
 
-      {inlineError !== null && (
-        <p className={styles.errorAlert} role="alert">
-          {inlineError}
-        </p>
-      )}
+      <div className={styles.chromeLayer}>
+        <div className={styles.topChrome}>
+          <div className={styles.toolbar} role="toolbar" aria-label="Edit regions tools">
+            {drawMode === null ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  onClick={() => {
+                    setInlineError(null);
+                    setDraftVertices([]);
+                    setDrawMode("room");
+                  }}
+                >
+                  Draw room
+                </button>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={() => {
+                    setInlineError(null);
+                    setDraftVertices([]);
+                    setDrawMode("component");
+                  }}
+                >
+                  Draw component
+                </button>
+                <span className={styles.hintText}>
+                  Select a region to move or drag its corner handles.
+                </span>
+              </>
+            ) : (
+              <>
+                <span className={styles.hintText}>
+                  Drawing {drawMode}: {draftVertices.length} point
+                  {draftVertices.length === 1 ? "" : "s"} (tap first point or press Enter to finish)
+                </span>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  onClick={() => finishDrawing(draftVertices, drawMode)}
+                >
+                  Finish
+                </button>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={() => {
+                    setDrawMode(null);
+                    setDraftVertices([]);
+                    setInlineError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
 
-      <svg
-        data-testid="blueprint-edit-svg"
-        className={styles.svgLayer}
-        viewBox={`0 0 ${planWidth} ${planHeight}`}
-        width={planWidth}
-        height={planHeight}
-        onPointerDown={handleSvgPointerDown}
-        onPointerUp={handleSvgPointerUp}
-        onPointerCancel={handleSvgPointerCancel}
-      >
-        <title>Blueprint region editor overlay</title>
-        {regions.map((region) => {
-          const isSelected = region.id === selectedRegionId && drawMode === null;
-          const activePoly =
-            draftEditPolygon?.regionId === region.id ? draftEditPolygon.polygon : region.polygon;
+          {inlineError !== null && (
+            <p className={styles.errorAlert} role="alert">
+              {inlineError}
+            </p>
+          )}
+        </div>
 
-          return (
-            <g key={region.id}>
-              <polygon
-                data-testid={`edit-region-${region.id}`}
-                points={toSvgPoints(activePoly, planWidth, planHeight)}
-                className={isSelected ? styles.regionPolygonSelected : styles.regionPolygon}
-                onPointerDown={
-                  drawMode === null ? (event) => startBodyDrag(event, region) : undefined
-                }
+        {selectedRegion !== undefined && drawMode === null && (
+          <section className={styles.inspectorBar} aria-label="Selected region properties">
+            <div className={styles.fieldGroup}>
+              <label htmlFor={editLabelId} className={styles.fieldLabel}>
+                Region label
+              </label>
+              <input
+                id={editLabelId}
+                type="text"
+                className={styles.textInput}
+                value={metaLabel}
+                onChange={(event) => setMetaLabel(event.target.value)}
               />
-              {isSelected &&
-                activePoly.map((vertex, idx) => {
-                  const cx = vertex[0] * planWidth;
-                  const cy = vertex[1] * planHeight;
-                  return (
-                    <g key={`${region.id}-v-${idx}`}>
-                      <circle
-                        cx={cx}
-                        cy={cy}
-                        r={22}
-                        className={styles.vertexHitArea}
-                        data-testid={`vertex-handle-${idx}`}
-                        onPointerDown={(event) => startVertexDrag(event, region, idx)}
-                      />
-                      <circle
-                        cx={cx}
-                        cy={cy}
-                        r={7}
-                        className={styles.vertexHandle}
-                        pointerEvents="none"
-                      />
-                    </g>
-                  );
-                })}
-            </g>
-          );
-        })}
+            </div>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={metaLabel.trim().length === 0}
+              onClick={() => onUpdateRegionMeta(selectedRegion.id, { label: metaLabel.trim() })}
+            >
+              Save label
+            </button>
 
-        {drawMode !== null && draftVertices.length > 0 && (
-          <g>
-            <polyline
-              points={toSvgPoints(draftVertices, planWidth, planHeight)}
-              className={styles.draftPolyline}
-            />
-            {draftVertices.map((vertex, idx) => (
-              <circle
-                key={`draft-v-${idx}`}
-                cx={vertex[0] * planWidth}
-                cy={vertex[1] * planHeight}
-                r={idx === 0 ? 9 : 6}
-                className={styles.vertexHandle}
-              />
-            ))}
-          </g>
+            <div className={styles.fieldGroup}>
+              <label htmlFor={editKindId} className={styles.fieldLabel}>
+                Region type
+              </label>
+              <select
+                id={editKindId}
+                className={styles.selectInput}
+                value={selectedRegion.kind}
+                onChange={(event) => {
+                  const nextKind = event.target.value as RegionKind;
+                  onUpdateRegionMeta(selectedRegion.id, {
+                    kind: nextKind,
+                    bound_entity_id: null,
+                  });
+                }}
+              >
+                <option value="room">Room</option>
+                <option value="component">Component</option>
+              </select>
+            </div>
+
+            <div className={styles.fieldGroup}>
+              <label htmlFor={editBindId} className={styles.fieldLabel}>
+                {selectedRegion.kind === "room" ? "Bound Space" : "Bound Fixture"}
+              </label>
+              <select
+                id={editBindId}
+                className={styles.selectInput}
+                value={selectedRegion.bound_entity_id ?? ""}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  onUpdateRegionMeta(selectedRegion.id, {
+                    bound_entity_id: val === "" ? null : val,
+                  });
+                }}
+              >
+                <option value="">Unbound</option>
+                {selectedRegion.kind === "room"
+                  ? Object.values(graph.spaces).map((space) => (
+                      <option key={space.id} value={space.id}>
+                        {space.title}
+                      </option>
+                    ))
+                  : allFixtures.map((fixture) => (
+                      <option key={fixture.id} value={fixture.id}>
+                        {fixture.title}
+                      </option>
+                    ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              className={styles.dangerBtn}
+              onClick={() => onDeleteRegion(selectedRegion.id)}
+            >
+              Delete region
+            </button>
+          </section>
         )}
-      </svg>
-
-      {selectedRegion !== undefined && drawMode === null && (
-        <section className={styles.inspectorBar} aria-label="Selected region properties">
-          <div className={styles.fieldGroup}>
-            <label htmlFor={editLabelId} className={styles.fieldLabel}>
-              Region label
-            </label>
-            <input
-              id={editLabelId}
-              type="text"
-              className={styles.textInput}
-              value={metaLabel}
-              onChange={(event) => setMetaLabel(event.target.value)}
-            />
-          </div>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            disabled={metaLabel.trim().length === 0}
-            onClick={() => onUpdateRegionMeta(selectedRegion.id, { label: metaLabel.trim() })}
-          >
-            Save label
-          </button>
-
-          <div className={styles.fieldGroup}>
-            <label htmlFor={editKindId} className={styles.fieldLabel}>
-              Region type
-            </label>
-            <select
-              id={editKindId}
-              className={styles.selectInput}
-              value={selectedRegion.kind}
-              onChange={(event) => {
-                const nextKind = event.target.value as RegionKind;
-                onUpdateRegionMeta(selectedRegion.id, {
-                  kind: nextKind,
-                  bound_entity_id: null,
-                });
-              }}
-            >
-              <option value="room">Room</option>
-              <option value="component">Component</option>
-            </select>
-          </div>
-
-          <div className={styles.fieldGroup}>
-            <label htmlFor={editBindId} className={styles.fieldLabel}>
-              {selectedRegion.kind === "room" ? "Bound Space" : "Bound Fixture"}
-            </label>
-            <select
-              id={editBindId}
-              className={styles.selectInput}
-              value={selectedRegion.bound_entity_id ?? ""}
-              onChange={(event) => {
-                const val = event.target.value;
-                onUpdateRegionMeta(selectedRegion.id, {
-                  bound_entity_id: val === "" ? null : val,
-                });
-              }}
-            >
-              <option value="">Unbound</option>
-              {selectedRegion.kind === "room"
-                ? Object.values(graph.spaces).map((space) => (
-                    <option key={space.id} value={space.id}>
-                      {space.title}
-                    </option>
-                  ))
-                : allFixtures.map((fixture) => (
-                    <option key={fixture.id} value={fixture.id}>
-                      {fixture.title}
-                    </option>
-                  ))}
-            </select>
-          </div>
-
-          <button
-            type="button"
-            className={styles.dangerBtn}
-            onClick={() => onDeleteRegion(selectedRegion.id)}
-          >
-            Delete region
-          </button>
-        </section>
-      )}
+      </div>
 
       {pendingFinish !== null && pendingFinish.kind === "room" && (
         <div className={styles.pickerBackdrop} role="presentation">

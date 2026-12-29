@@ -14,7 +14,12 @@
   z-index: var(--z-sheet);
   left: var(--space-3);
   right: var(--space-3);
-  bottom: calc(var(--mobile-bottom-clearance) + var(--touch-target-min) + var(--space-4));
+  bottom: calc(
+    var(--mobile-bottom-clearance) +
+    var(--touch-target-min) +
+    var(--space-4) +
+    var(--space-2)
+  );
   max-height: 38dvh;
   display: flex;
   flex-direction: column;

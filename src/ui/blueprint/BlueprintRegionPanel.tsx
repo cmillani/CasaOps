@@ -143,6 +143,24 @@ export function BlueprintRegionPanel({
     }
   }, [selectedRegion?.id, selectedRegion?.label]);
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      if (activePicker !== null) {
+        setActivePicker(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activePicker, onClose]);
+
   const unmappedItems = useMemo(() => getUnmappedOpenItems(graph, derived), [graph, derived]);
   const unroomedFixtures = useMemo(
     () => getFloorUnroomedFixtures(graph, floorId),

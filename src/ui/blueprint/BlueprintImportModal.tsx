@@ -75,6 +75,44 @@ function encodeUmbrellaValue(choice: UmbrellaSpaceChoice): string {
   return "none";
 }
 
+function extractFloorKeys(parsed: unknown): readonly string[] {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return [];
+  }
+  const floors = (parsed as { readonly floors?: unknown }).floors;
+  if (!Array.isArray(floors)) {
+    return [];
+  }
+  const keys: string[] = [];
+  for (const entry of floors) {
+    if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+      const rawKey = (entry as { readonly key?: unknown }).key;
+      if (typeof rawKey === "string" && rawKey.trim().length > 0) {
+        keys.push(rawKey.trim());
+      }
+    }
+  }
+  return keys;
+}
+
+function extractFirstFloorLabel(parsed: unknown): string | null {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const floors = (parsed as { readonly floors?: unknown }).floors;
+  if (!Array.isArray(floors) || floors.length === 0) {
+    return null;
+  }
+  const first = floors[0];
+  if (typeof first === "object" && first !== null && !Array.isArray(first)) {
+    const rawLabel = (first as { readonly label?: unknown }).label;
+    if (typeof rawLabel === "string" && rawLabel.trim().length > 0) {
+      return rawLabel.trim();
+    }
+  }
+  return null;
+}
+
 export function BlueprintImportModal({
   open,
   mode,
@@ -101,22 +139,31 @@ export function BlueprintImportModal({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
 
-  // PDF picker state
+  // PDF picker state & monotonic async request guards
   const pdfHandleRef = useRef<PdfDocumentHandle | null>(null);
+  const pdfLoadReqIdRef = useRef(0);
+  const pdfPageReqIdRef = useRef(0);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [pdfSelectedPage, setPdfSelectedPage] = useState(1);
   const [pdfThumbnails, setPdfThumbnails] = useState<Readonly<Record<number, string>>>({});
 
-  // Detection document & manual room overrides
-  const [detectionDoc, setDetectionDoc] = useState<BlueprintImportDocument | null>(null);
-  const [detectionErrors, setDetectionErrors] = useState<readonly BlueprintImportDiagnostic[]>([]);
-  const [detectionWarnings, setDetectionWarnings] = useState<readonly BlueprintImportDiagnostic[]>(
-    [],
+  // Detection document raw input, hash-mismatch override & manual room overrides
+  const [rawDetectionInput, setRawDetectionInput] = useState<{ readonly parsed: unknown } | null>(
+    null,
   );
+  const [detectionReadError, setDetectionReadError] = useState<BlueprintImportDiagnostic | null>(
+    null,
+  );
+  const [allowHashMismatchOverride, setAllowHashMismatchOverride] = useState(false);
   const [roomChoicesByFloor, setRoomChoicesByFloor] = useState<
     Readonly<Record<string, Readonly<Record<string, RoomBindingChoice>>>>
   >({});
+
+  const invalidateAsyncMediaRequests = useCallback(() => {
+    pdfLoadReqIdRef.current += 1;
+    pdfPageReqIdRef.current += 1;
+  }, []);
 
   const disposePdfHandle = useCallback(() => {
     if (pdfHandleRef.current !== null) {
@@ -125,20 +172,34 @@ export function BlueprintImportModal({
     }
   }, []);
 
-  const selectPdfPage = useCallback(async (handle: PdfDocumentHandle, pageNumber: number) => {
-    setPdfSelectedPage(pageNumber);
-    setLoadingMedia(true);
-    setMediaError(null);
-    try {
-      const rendered = await handle.renderPage(pageNumber, MAX_PDF_RASTER_LONGEST_SIDE);
-      setLoadedImage(rendered);
-    } catch {
-      setLoadedImage(null);
-      setMediaError("Could not render the selected PDF page.");
-    } finally {
-      setLoadingMedia(false);
-    }
-  }, []);
+  const selectPdfPage = useCallback(
+    async (handle: PdfDocumentHandle, pageNumber: number, expectedLoadReqId?: number) => {
+      const loadReqId = expectedLoadReqId ?? pdfLoadReqIdRef.current;
+      const pageReqId = ++pdfPageReqIdRef.current;
+
+      setPdfSelectedPage(pageNumber);
+      setLoadingMedia(true);
+      setMediaError(null);
+      setAllowHashMismatchOverride(false);
+
+      try {
+        const rendered = await handle.renderPage(pageNumber, MAX_PDF_RASTER_LONGEST_SIDE);
+        if (pdfLoadReqIdRef.current !== loadReqId || pdfPageReqIdRef.current !== pageReqId) {
+          return;
+        }
+        setLoadedImage(rendered);
+        setLoadingMedia(false);
+      } catch {
+        if (pdfLoadReqIdRef.current !== loadReqId || pdfPageReqIdRef.current !== pageReqId) {
+          return;
+        }
+        setLoadedImage(null);
+        setMediaError("Could not render the selected PDF page.");
+        setLoadingMedia(false);
+      }
+    },
+    [],
+  );
 
   const openPdfFile = useCallback(
     async (file: File, initialPage: number) => {
@@ -147,31 +208,55 @@ export function BlueprintImportModal({
         return;
       }
 
+      const loadReqId = ++pdfLoadReqIdRef.current;
+      pdfPageReqIdRef.current += 1;
+
       disposePdfHandle();
       setLoadingMedia(true);
       setMediaError(null);
+      setAllowHashMismatchOverride(false);
       setPdfFile(file);
       setPdfThumbnails({});
 
       try {
         const rasterizer = pdfRasterizer ?? createDefaultPdfRasterizer();
         const handle = await rasterizer.openPdf(file);
+        if (pdfLoadReqIdRef.current !== loadReqId) {
+          handle.dispose();
+          return;
+        }
         pdfHandleRef.current = handle;
         setPdfPageCount(handle.pageCount);
         const clampedPage = Math.max(1, Math.min(initialPage, handle.pageCount));
-        await selectPdfPage(handle, clampedPage);
+        await selectPdfPage(handle, clampedPage, loadReqId);
+
+        if (pdfLoadReqIdRef.current !== loadReqId) {
+          return;
+        }
 
         // Render thumbnails best-effort
         const thumbs: Record<number, string> = {};
         for (let p = 1; p <= handle.pageCount; p += 1) {
+          if (pdfLoadReqIdRef.current !== loadReqId) {
+            return;
+          }
           try {
-            thumbs[p] = await handle.renderThumbnail(p, 160);
+            const thumb = await handle.renderThumbnail(p, 160);
+            if (pdfLoadReqIdRef.current !== loadReqId) {
+              return;
+            }
+            thumbs[p] = thumb;
           } catch {
             // Skip thumbnail error
           }
         }
-        setPdfThumbnails(thumbs);
+        if (pdfLoadReqIdRef.current === loadReqId) {
+          setPdfThumbnails(thumbs);
+        }
       } catch {
+        if (pdfLoadReqIdRef.current !== loadReqId) {
+          return;
+        }
         setMediaError("Could not open this PDF file.");
         setPdfFile(null);
         setPdfPageCount(0);
@@ -181,13 +266,30 @@ export function BlueprintImportModal({
     [disposePdfHandle, pdfRasterizer, selectPdfPage],
   );
 
+  // Escape dismissal when modal is open
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, onClose]);
+
   // Reset state whenever modal opens or mode changes
   useEffect(() => {
     if (!open) {
+      invalidateAsyncMediaRequests();
       disposePdfHandle();
       return;
     }
 
+    invalidateAsyncMediaRequests();
     setLoadedImage(null);
     setMediaError(null);
     setLoadingMedia(false);
@@ -195,9 +297,9 @@ export function BlueprintImportModal({
     setPdfPageCount(0);
     setPdfSelectedPage(1);
     setPdfThumbnails({});
-    setDetectionDoc(null);
-    setDetectionErrors([]);
-    setDetectionWarnings([]);
+    setRawDetectionInput(null);
+    setDetectionReadError(null);
+    setAllowHashMismatchOverride(false);
     setRoomChoicesByFloor({});
 
     if (mode.kind === "add_floor") {
@@ -221,9 +323,10 @@ export function BlueprintImportModal({
     }
 
     return () => {
+      invalidateAsyncMediaRequests();
       disposePdfHandle();
     };
-  }, [open, mode, disposePdfHandle, openPdfFile]);
+  }, [open, mode, invalidateAsyncMediaRequests, disposePdfHandle, openPdfFile]);
 
   const sortedSpaces = useMemo(() => {
     const list = Object.values(graph.spaces);
@@ -233,6 +336,63 @@ export function BlueprintImportModal({
     });
     return list;
   }, [graph.spaces]);
+
+  // Reactive detection validation including Spec §3.2 rule 4 IMAGE_HASH_MISMATCH check & override
+  const detectionValidation = useMemo(() => {
+    if (detectionReadError !== null) {
+      return {
+        document: null as BlueprintImportDocument | null,
+        errors: [detectionReadError] as readonly BlueprintImportDiagnostic[],
+        warnings: [] as readonly BlueprintImportDiagnostic[],
+      };
+    }
+    if (rawDetectionInput === null) {
+      return {
+        document: null as BlueprintImportDocument | null,
+        errors: [] as readonly BlueprintImportDiagnostic[],
+        warnings: [] as readonly BlueprintImportDiagnostic[],
+      };
+    }
+
+    const expectedSha =
+      mode.kind === "apply_detection" ? mode.floor.media.sha256 : loadedImage?.media.sha256;
+    let expectedImageSha256ByFloorKey: Record<string, string> | undefined;
+    if (expectedSha !== undefined) {
+      const keys = extractFloorKeys(rawDetectionInput.parsed);
+      if (keys.length > 0) {
+        expectedImageSha256ByFloorKey = {};
+        for (const key of keys) {
+          expectedImageSha256ByFloorKey[key] = expectedSha;
+        }
+      }
+    }
+
+    const validated = validateBlueprintImport(rawDetectionInput.parsed, {
+      ...(expectedImageSha256ByFloorKey !== undefined ? { expectedImageSha256ByFloorKey } : {}),
+      allowHashMismatchOverride,
+    });
+
+    if (isErr(validated)) {
+      return {
+        document: null as BlueprintImportDocument | null,
+        errors: validated.error,
+        warnings: [] as readonly BlueprintImportDiagnostic[],
+      };
+    }
+
+    return {
+      document: validated.value.document,
+      errors: [] as readonly BlueprintImportDiagnostic[],
+      warnings: validated.value.warnings,
+    };
+  }, [detectionReadError, rawDetectionInput, mode, loadedImage, allowHashMismatchOverride]);
+
+  const detectionDoc = detectionValidation.document;
+  const detectionErrors = detectionValidation.errors;
+  const detectionWarnings = detectionValidation.warnings;
+  const hasHashMismatchIssue =
+    detectionErrors.some((issue) => issue.code === "IMAGE_HASH_MISMATCH") ||
+    detectionWarnings.some((warn) => warn.code === "IMAGE_HASH_MISMATCH");
 
   // Live re-plan on every preview choice (AC-4)
   const importPlan: PlannedBlueprintImport | null = useMemo(() => {
@@ -276,6 +436,23 @@ export function BlueprintImportModal({
     graph,
   ]);
 
+  // Direct add-floor validation when no detection file is attached
+  const addFloorValidationErrors = useMemo(() => {
+    if (mode.kind !== "add_floor" || importPlan !== null) {
+      return [] as readonly string[];
+    }
+    const errs: string[] = [];
+    if (!Number.isSafeInteger(floorOrder) || floorOrder < 0) {
+      errs.push("Floor order must be a non-negative integer.");
+    } else if (graph.floor_plans.some((f) => f.order === floorOrder)) {
+      errs.push(`Floor order ${floorOrder} is already used by another floor.`);
+    }
+    if (umbrellaSpace.mode === "create_space" && umbrellaSpace.title.trim().length === 0) {
+      errs.push("New umbrella Space title cannot be blank.");
+    }
+    return errs;
+  }, [mode.kind, importPlan, floorOrder, graph.floor_plans, umbrellaSpace]);
+
   if (!open) {
     return null;
   }
@@ -289,12 +466,19 @@ export function BlueprintImportModal({
       return;
     }
 
+    const imageReqId = ++pdfLoadReqIdRef.current;
+    pdfPageReqIdRef.current += 1;
+
     disposePdfHandle();
     setPdfFile(null);
     setPdfPageCount(0);
     setLoadingMedia(true);
     setMediaError(null);
+    setAllowHashMismatchOverride(false);
     const result = await loadPlanImageFile(file);
+    if (pdfLoadReqIdRef.current !== imageReqId) {
+      return;
+    }
     setLoadingMedia(false);
     if (isErr(result)) {
       setLoadedImage(null);
@@ -308,22 +492,21 @@ export function BlueprintImportModal({
     const file = event.target.files?.[0];
     if (file === undefined) return;
 
-    setDetectionErrors([]);
-    setDetectionWarnings([]);
+    setAllowHashMismatchOverride(false);
+    setDetectionReadError(null);
+    setRoomChoicesByFloor({});
 
     let text: string;
     try {
       text = typeof file.text === "function" ? await file.text() : await new Response(file).text();
     } catch {
-      setDetectionDoc(null);
-      setDetectionErrors([
-        {
-          code: "INVALID_BLUEPRINT_IMPORT",
-          severity: "error",
-          path: "$",
-          message: "Could not read detection JSON file.",
-        },
-      ]);
+      setRawDetectionInput(null);
+      setDetectionReadError({
+        code: "INVALID_BLUEPRINT_IMPORT",
+        severity: "error",
+        path: "$",
+        message: "Could not read detection JSON file.",
+      });
       return;
     }
 
@@ -331,31 +514,20 @@ export function BlueprintImportModal({
     try {
       parsed = JSON.parse(text);
     } catch {
-      setDetectionDoc(null);
-      setDetectionErrors([
-        {
-          code: "INVALID_BLUEPRINT_IMPORT",
-          severity: "error",
-          path: "$",
-          message: "Detection file is not valid JSON.",
-        },
-      ]);
+      setRawDetectionInput(null);
+      setDetectionReadError({
+        code: "INVALID_BLUEPRINT_IMPORT",
+        severity: "error",
+        path: "$",
+        message: "Detection file is not valid JSON.",
+      });
       return;
     }
 
-    const validated = validateBlueprintImport(parsed);
-    if (isErr(validated)) {
-      setDetectionDoc(null);
-      setDetectionErrors(validated.error);
-      return;
-    }
-
-    setDetectionDoc(validated.value.document);
-    setDetectionWarnings(validated.value.warnings);
-    setRoomChoicesByFloor({});
+    setRawDetectionInput({ parsed });
     if (mode.kind === "add_floor") {
-      const firstFloorLabel = validated.value.document.floors[0]?.label;
-      if (firstFloorLabel !== undefined && firstFloorLabel.trim().length > 0) {
+      const firstFloorLabel = extractFirstFloorLabel(parsed);
+      if (firstFloorLabel !== null) {
         setFloorLabel(firstFloorLabel);
       }
     }
@@ -409,6 +581,7 @@ export function BlueprintImportModal({
     !loadingMedia &&
     floorLabel.trim().length > 0 &&
     detectionErrors.length === 0 &&
+    addFloorValidationErrors.length === 0 &&
     (importPlan === null || importPlan.can_commit);
 
   const canCommitReplace = loadedImage !== null && !loadingMedia;
@@ -534,10 +707,10 @@ export function BlueprintImportModal({
                   id={floorOrderInputId}
                   type="number"
                   className={styles.textInput}
-                  value={floorOrder}
+                  value={Number.isNaN(floorOrder) ? "" : floorOrder}
                   onChange={(event) => {
-                    const parsed = Number.parseInt(event.target.value, 10);
-                    setFloorOrder(Number.isNaN(parsed) ? 0 : parsed);
+                    const raw = event.target.value.trim();
+                    setFloorOrder(raw === "" ? Number.NaN : Number(raw));
                   }}
                 />
               </div>
@@ -580,6 +753,14 @@ export function BlueprintImportModal({
                 />
               </div>
             )}
+
+            {addFloorValidationErrors.length > 0 && (
+              <div className={styles.errorList} role="alert">
+                {addFloorValidationErrors.map((errMsg, idx) => (
+                  <span key={`add-floor-err-${idx}`}>{errMsg}</span>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -612,8 +793,19 @@ export function BlueprintImportModal({
               </div>
             )}
 
+            {hasHashMismatchIssue && (
+              <label className={styles.overrideCheckbox}>
+                <input
+                  type="checkbox"
+                  checked={allowHashMismatchOverride}
+                  onChange={(event) => setAllowHashMismatchOverride(event.target.checked)}
+                />
+                <span>Override image hash mismatch and proceed with warning</span>
+              </label>
+            )}
+
             {detectionWarnings.length > 0 && (
-              <div className={styles.infoBanner}>
+              <div className={styles.infoBanner} role="status">
                 {detectionWarnings.map((warn, idx) => (
                   <div key={`${warn.path}-${idx}`}>{warn.message}</div>
                 ))}

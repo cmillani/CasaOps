@@ -410,4 +410,41 @@ describe("BlueprintReviewQueue (AC-11)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Confirm accept all/i }));
     expect(onAcceptAll).toHaveBeenCalledTimes(1);
   });
+
+  it("dismisses Accept all and Space picker dialogs on Escape", () => {
+    const graph = buildLinkAndReviewGraph();
+    const reviewRegions = graph.regions.filter((r) => r.status === "suggested" || r.needs_review);
+
+    render(
+      <BlueprintReviewQueue
+        graph={graph}
+        floorId="floor_1"
+        reviewRegions={reviewRegions}
+        activeRegionId="reg_sugg_no_room"
+        planReplacedBannerCount={0}
+        onDismissPlanReplacedBanner={vi.fn()}
+        onOpenApplyDetection={vi.fn()}
+        onFocusRegion={vi.fn()}
+        onConfirmSuggested={vi.fn()}
+        onRejectSuggested={vi.fn()}
+        onKeepReviewed={vi.fn()}
+        onEditRegion={vi.fn()}
+        onDeleteReviewedRegion={vi.fn()}
+        onAcceptAll={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Open Accept all dialog and close via Escape
+    fireEvent.click(screen.getByRole("button", { name: /Accept all/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Open Space picker dialog and close via Escape
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm$/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

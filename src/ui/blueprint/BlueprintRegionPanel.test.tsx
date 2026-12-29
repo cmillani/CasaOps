@@ -529,4 +529,23 @@ describe("BlueprintRegionPanel (AC-6, AC-7, AC-10)", () => {
       "sp_hall",
     );
   });
+
+  it("dismisses an open Space picker modal on Escape before dismissing the panel", () => {
+    const graph = buildBlueprintTestGraph();
+    const props = makeDefaultProps(graph, { selectedRegionId: "reg_dining_unbound" });
+    render(<BlueprintRegionPanel {...props} />);
+
+    // Open Bind to Space picker modal
+    fireEvent.click(screen.getByRole("button", { name: /Bind to Space/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // First Escape closes picker modal without closing panel
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(props.onClose).not.toHaveBeenCalled();
+
+    // Second Escape dismisses the panel
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,5 +1,5 @@
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type CasaOpsGraph,
   compareIds,
@@ -49,6 +49,27 @@ export function BlueprintReviewQueue({
   const [showAcceptAllDialog, setShowAcceptAllDialog] = useState(false);
   const [spacePickerRegion, setSpacePickerRegion] = useState<Region | null>(null);
   const [spaceQuery, setSpaceQuery] = useState("");
+
+  useEffect(() => {
+    if (!showAcceptAllDialog && spacePickerRegion === null) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      if (spacePickerRegion !== null) {
+        setSpacePickerRegion(null);
+      } else if (showAcceptAllDialog) {
+        setShowAcceptAllDialog(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showAcceptAllDialog, spacePickerRegion]);
 
   const activeIndex = useMemo(() => {
     if (reviewRegions.length === 0) {
