@@ -20,7 +20,7 @@
     var(--space-4) +
     var(--space-2)
   );
-  max-height: 38dvh;
+  max-height: 36dvh;
   display: flex;
   flex-direction: column;
   background: var(--color-surface-elevated);
@@ -32,14 +32,14 @@
 }
 
 .panelMobileExpanded {
-  max-height: 70dvh;
+  max-height: 74dvh;
 }
 
 .topBar {
   display: flex;
   align-items: stretch;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1);
+  padding: var(--space-2);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
 }
@@ -53,7 +53,7 @@
 }
 
 .tabBtn {
-  flex: 1;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -68,6 +68,10 @@
   font-weight: 600;
   cursor: pointer;
   min-width: 0;
+}
+
+.tabBtn:last-child {
+  flex: 1 1 auto;
 }
 
 .tabBtnActive {
@@ -119,6 +123,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.panelMobile .scrollBody {
+  padding: var(--space-3);
+  gap: var(--space-2);
 }
 
 .headerBlock {
@@ -203,14 +212,21 @@
 
 .itemRow {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+.itemRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .itemMainBtn {
@@ -220,7 +236,7 @@
   min-width: 0;
   flex: 1;
   min-height: var(--touch-target-min);
-  padding: 0;
+  padding: var(--space-1) 0;
   border: none;
   background: transparent;
   color: var(--color-ink);
@@ -230,18 +246,27 @@
 
 .itemTitle {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .pillGroup {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  flex-shrink: 0;
+  min-width: 0;
+}
+
+.viaLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
 }
 
 .priorityP0 {
@@ -290,6 +315,58 @@
   font-weight: 600;
 }
 
+.statusBlocked {
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  border-color: var(--color-status-blocked-border);
+}
+
+.statusWaiting {
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  border-color: var(--color-status-nudge-border);
+}
+
+.statusPaused {
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+  border-color: var(--color-status-calendar-border);
+}
+
+.filterChipsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.filterChip {
+  min-height: 32px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterChipActive {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.statusReady {
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  border-color: var(--color-status-ready-border);
+}
+
 .subList {
   display: flex;
   flex-direction: column;
@@ -301,9 +378,9 @@
 
 .subRow {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
 }
 
 .mismatchCallout {
@@ -373,20 +450,22 @@
   background: var(--color-surface-subtle);
 }
 
-.unlinkBtn {
+.unlinkIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target-min);
   min-height: var(--touch-target-min);
-  padding: 0 var(--space-2);
+  padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
   color: var(--color-ink-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.unlinkBtn:hover {
+.unlinkIconBtn:hover {
   color: var(--color-danger-ink);
   background: var(--color-danger-bg);
   border-color: var(--color-danger);
@@ -494,4 +573,29 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.panelMobile .actionRow > button {
+  padding: 0 var(--space-2);
+  font-size: 0.8125rem;
+}
+
+.panelMobile .headerBlock {
+  gap: var(--space-1);
+}
+
+.panelMobile .statsLine {
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.panelMobile .filterChipsRow {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.panelMobile .filterChip {
+  white-space: nowrap;
+  flex-shrink: 0;
 }

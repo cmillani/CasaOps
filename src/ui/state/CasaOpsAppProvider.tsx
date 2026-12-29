@@ -540,6 +540,12 @@ export function CasaOpsAppProvider({
         retainedIds.add(id);
       }
     }
+    const rollbackMediaIds = preImportBackupRef.current?.summary?.referenced_media_ids;
+    if (rollbackMediaIds !== undefined) {
+      for (const id of rollbackMediaIds) {
+        retainedIds.add(id);
+      }
+    }
     const res = await cleanupOrphanedMedia(
       mediaStoreRef.current,
       referencedMediaIds(targetGraph),
@@ -4699,6 +4705,10 @@ export function CasaOpsAppProvider({
     setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
     pruneForGraph(nextGraph);
     await refreshPreImportSummary(adapter);
+    if (mountedRef.current) {
+      bumpMediaRevision();
+      void sweepOrphanedMedia();
+    }
 
     const notice: RefinementState = {
       id: nextRefinementId(),
@@ -4717,7 +4727,14 @@ export function CasaOpsAppProvider({
     refinementRef.current = notice;
     setRefinement(notice);
     return true;
-  }, [loadFromAdapter, nextRefinementId, pruneForGraph, refreshPreImportSummary]);
+  }, [
+    bumpMediaRevision,
+    loadFromAdapter,
+    nextRefinementId,
+    pruneForGraph,
+    refreshPreImportSummary,
+    sweepOrphanedMedia,
+  ]);
 
   const requestRestorePreImportBackup = useCallback(
     async (options?: { readonly forceConfirm?: boolean }): Promise<boolean> => {

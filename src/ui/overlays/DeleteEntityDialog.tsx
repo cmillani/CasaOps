@@ -30,29 +30,36 @@ function getEntityParentId(entity: CoreEntity): EntityId | null {
   return null;
 }
 
-function getDirectSpaceUnassignedItemIds(
+function getSpaceLinkedItemImpact(
   graph: CasaOpsGraph,
-  spaceId: EntityId,
-  excludedDeletedIds: ReadonlySet<EntityId>,
-): readonly EntityId[] {
-  const otherSpaceCounts = new Map<EntityId, number>();
-  const directIds = new Set<EntityId>();
+  deletedSpaceIds: ReadonlySet<EntityId>,
+): {
+  readonly affectedItemIds: readonly EntityId[];
+  readonly unassignedItemIds: readonly EntityId[];
+} {
+  const remainingSpaceCounts = new Map<EntityId, number>();
+  const linkedToDeleted = new Set<EntityId>();
 
   for (const edge of graph.edges.in_space) {
-    if (edge.space_id === spaceId) {
-      directIds.add(edge.entity_id);
-    } else if (!excludedDeletedIds.has(edge.space_id)) {
-      otherSpaceCounts.set(edge.entity_id, (otherSpaceCounts.get(edge.entity_id) ?? 0) + 1);
+    if (deletedSpaceIds.has(edge.space_id)) {
+      linkedToDeleted.add(edge.entity_id);
+    } else {
+      remainingSpaceCounts.set(edge.entity_id, (remainingSpaceCounts.get(edge.entity_id) ?? 0) + 1);
     }
   }
 
-  const unassigned: EntityId[] = [];
-  for (const id of directIds) {
-    if (!excludedDeletedIds.has(id) && (otherSpaceCounts.get(id) ?? 0) === 0) {
-      unassigned.push(id);
+  const affectedItemIds: EntityId[] = [];
+  const unassignedItemIds: EntityId[] = [];
+  for (const id of linkedToDeleted) {
+    if (deletedSpaceIds.has(id)) {
+      continue;
+    }
+    affectedItemIds.push(id);
+    if ((remainingSpaceCounts.get(id) ?? 0) === 0) {
+      unassignedItemIds.push(id);
     }
   }
-  return unassigned;
+  return { affectedItemIds, unassignedItemIds };
 }
 
 function pluralize(count: number, singular: string, plural: string): string {
@@ -96,20 +103,36 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
       return null;
     }
 
-    const rejectResult = simulateDeleteImpact(graph, deleteEntityModalId, {
+    const initialRejectResult = simulateDeleteImpact(graph, deleteEntityModalId, {
       children_policy: "reject",
     });
-    if (!rejectResult.ok) {
+    if (!initialRejectResult.ok) {
       return {
-        error: rejectResult.error.message,
+        error: initialRejectResult.error.message,
         rejectImpact: null as DeleteImpact | null,
         reparentImpact: null as DeleteImpact | null,
         cascadeImpact: null as DeleteImpact | null,
       };
     }
 
-    const rejectImpact = rejectResult.value;
+    const spacePreviewExtra =
+      entityType === "space"
+        ? fixturesPolicy === "move" && moveFixturesTo !== ""
+          ? ({ fixtures_policy: "move", move_fixtures_to: moveFixturesTo } as const)
+          : ({ fixtures_policy: "delete" } as const)
+        : {};
+
+    let rejectImpact = initialRejectResult.value;
     if (rejectImpact.direct_child_ids.length === 0) {
+      if (entityType === "space" && rejectImpact.blocked_reason === "SPACE_HAS_FIXTURES") {
+        const previewRes = simulateDeleteImpact(graph, deleteEntityModalId, {
+          children_policy: "reject",
+          ...spacePreviewExtra,
+        });
+        if (previewRes.ok) {
+          rejectImpact = previewRes.value;
+        }
+      }
       return {
         error: null,
         rejectImpact,
@@ -118,20 +141,28 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
       };
     }
 
+    const rejectResult = simulateDeleteImpact(graph, deleteEntityModalId, {
+      children_policy: "reject",
+      ...spacePreviewExtra,
+    });
+    const finalRejectImpact = rejectResult.ok ? rejectResult.value : rejectImpact;
+
     const reparentResult = simulateDeleteImpact(graph, deleteEntityModalId, {
       children_policy: "reparent_to_parent",
+      ...spacePreviewExtra,
     });
     const cascadeResult = simulateDeleteImpact(graph, deleteEntityModalId, {
       children_policy: "cascade",
+      ...spacePreviewExtra,
     });
 
     return {
       error: null,
-      rejectImpact,
+      rejectImpact: finalRejectImpact,
       reparentImpact: reparentResult.ok ? reparentResult.value : null,
       cascadeImpact: cascadeResult.ok ? cascadeResult.value : null,
     };
-  }, [deleteEntityModalId, entity, entityType, graph]);
+  }, [deleteEntityModalId, entity, entityType, fixturesPolicy, graph, moveFixturesTo]);
 
   const hasChildren = (simulation?.rejectImpact?.direct_child_ids.length ?? 0) > 0;
   const canReparent = simulation?.reparentImpact?.allowed === true;
@@ -226,18 +257,37 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
   const reparentImpact = simulation?.reparentImpact ?? null;
   const cascadeImpact = simulation?.cascadeImpact ?? null;
 
+  const activeImpact = !hasChildren
+    ? rejectImpact
+    : selectedPolicy === "cascade"
+      ? cascadeImpact
+      : selectedPolicy === "reparent_to_parent"
+        ? reparentImpact
+        : rejectImpact;
+
+  const deletedSpaceIds = new Set<EntityId>([
+    deleteEntityModalId,
+    ...(activeImpact !== null
+      ? activeImpact.deleted_ids.filter((id) => Object.hasOwn(graph.spaces, id))
+      : []),
+  ]);
+
+  const activeSpaceItemImpact =
+    entityType === "space"
+      ? getSpaceLinkedItemImpact(graph, deletedSpaceIds)
+      : {
+          affectedItemIds: [] as readonly EntityId[],
+          unassignedItemIds: [] as readonly EntityId[],
+        };
+
   const leafUnassignedItemIds =
     entityType === "space"
-      ? getDirectSpaceUnassignedItemIds(graph, deleteEntityModalId, new Set([deleteEntityModalId]))
+      ? getSpaceLinkedItemImpact(graph, new Set([deleteEntityModalId])).unassignedItemIds
       : [];
 
   const reparentUnassignedItemIds =
     entityType === "space" && reparentImpact !== null
-      ? getDirectSpaceUnassignedItemIds(
-          graph,
-          deleteEntityModalId,
-          new Set(reparentImpact.deleted_ids),
-        )
+      ? getSpaceLinkedItemImpact(graph, new Set(reparentImpact.deleted_ids)).unassignedItemIds
       : [];
 
   const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -265,18 +315,6 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     }
   };
 
-  const activeImpact = !hasChildren
-    ? rejectImpact
-    : selectedPolicy === "cascade"
-      ? cascadeImpact
-      : selectedPolicy === "reparent_to_parent"
-        ? reparentImpact
-        : rejectImpact;
-
-  const deletedSpaceIds = new Set<EntityId>([
-    deleteEntityModalId,
-    ...(activeImpact !== null ? activeImpact.deleted_ids : []),
-  ]);
   const availableTargetSpaces: readonly Space[] =
     entityType === "space"
       ? Object.values(graph.spaces)
@@ -287,7 +325,8 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
           })
       : [];
 
-  const affectedFixtureCount = activeImpact?.affected_fixture_ids.length ?? 0;
+  const affectedFixtureIds = activeImpact?.affected_fixture_ids ?? [];
+  const affectedFixtureCount = affectedFixtureIds.length;
   const unboundRegionCount = activeImpact?.unbound_region_ids.length ?? 0;
   const clearedFloorCount = activeImpact?.cleared_floor_ids.length ?? 0;
   const effectiveMoveFixturesTo =
@@ -350,10 +389,14 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     reparentImpact.blocked_reason === "CONTAINMENT_INCONSISTENCY";
 
   const directChildCount = rejectImpact?.direct_child_ids.length ?? 0;
-  const nestedCount =
+  const cascadeEntityCount =
     cascadeImpact !== null
-      ? Math.max(cascadeImpact.deleted_ids.length - 1, directChildCount)
-      : directChildCount;
+      ? entityType === "space"
+        ? cascadeImpact.deleted_ids.filter((id) => Object.hasOwn(graph.spaces, id)).length
+        : cascadeImpact.deleted_ids.length
+      : 0;
+  const nestedCount =
+    cascadeImpact !== null ? Math.max(cascadeEntityCount - 1, directChildCount) : directChildCount;
 
   const canSubmit =
     !isSubmitting &&
@@ -445,7 +488,9 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
             {leafUnassignedItemIds.length > 0 && (
               <div className={styles.section}>
                 <h3 className={styles.sectionHeading}>
-                  Direct items becoming Unassigned / Whole House ({leafUnassignedItemIds.length})
+                  {effectiveMoveItemsTo !== ""
+                    ? `Direct items moving to ${labelFor(effectiveMoveItemsTo)} (${leafUnassignedItemIds.length})`
+                    : `Direct items becoming Unassigned / Whole House (${leafUnassignedItemIds.length})`}
                 </h3>
                 <ul className={styles.itemList}>
                   {leafUnassignedItemIds.map((id) => (
@@ -500,8 +545,11 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
                   Sub-rooms are kept, but {title}&apos;s own{" "}
                   {pluralize(reparentImpact.removed_spec_count, "pinned spec", "pinned specs")} will
                   be deleted and{" "}
-                  {pluralize(reparentUnassignedItemIds.length, "direct item", "direct items")} will
-                  become Unassigned / Whole House.
+                  {pluralize(reparentUnassignedItemIds.length, "direct item", "direct items")}{" "}
+                  {effectiveMoveItemsTo !== ""
+                    ? `will move to ${labelFor(effectiveMoveItemsTo)}`
+                    : "will become Unassigned / Whole House"}
+                  .
                 </p>
               )}
 
@@ -582,29 +630,31 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
 
         {entityType === "space" &&
           (affectedFixtureCount > 0 ||
-            leafUnassignedItemIds.length > 0 ||
+            activeSpaceItemImpact.affectedItemIds.length > 0 ||
             unboundRegionCount > 0 ||
             clearedFloorCount > 0) && (
             <div className={styles.spaceOptionsSection} data-testid="space-delete-options">
               <p className={styles.spaceSummaryLine}>
                 {[
-                  leafUnassignedItemIds.length > 0
+                  activeSpaceItemImpact.affectedItemIds.length > 0
                     ? effectiveMoveItemsTo !== ""
-                      ? `${pluralize(leafUnassignedItemIds.length, "item", "items")} will move to ${labelFor(effectiveMoveItemsTo)}`
-                      : `${pluralize(leafUnassignedItemIds.length, "item", "items")} will lose this room`
+                      ? `${pluralize(activeSpaceItemImpact.affectedItemIds.length, "item", "items")} will move to ${labelFor(effectiveMoveItemsTo)}`
+                      : activeSpaceItemImpact.unassignedItemIds.length > 0
+                        ? `${pluralize(activeSpaceItemImpact.unassignedItemIds.length, "item", "items")} will lose this room`
+                        : `${pluralize(activeSpaceItemImpact.affectedItemIds.length, "item", "items")} will drop this room link`
                     : null,
                   affectedFixtureCount > 0
                     ? fixturesPolicy === "move" && effectiveMoveFixturesTo !== ""
                       ? `${pluralize(affectedFixtureCount, "fixture", "fixtures")} will move to ${labelFor(effectiveMoveFixturesTo)}`
                       : fixturesPolicy === "delete"
                         ? `${pluralize(affectedFixtureCount, "fixture", "fixtures")} will be deleted`
-                        : `${pluralize(affectedFixtureCount, "fixture", "fixtures")} require an action`
+                        : `${pluralize(affectedFixtureCount, "fixture", "fixtures")} ${affectedFixtureCount === 1 ? "requires" : "require"} an action`
                     : null,
                   unboundRegionCount > 0
                     ? `${pluralize(unboundRegionCount, "map region", "map regions")} will be unbound`
                     : null,
                   clearedFloorCount > 0
-                    ? `${pluralize(clearedFloorCount, "floor plan", "floor plans")} will clear umbrella space`
+                    ? `${pluralize(clearedFloorCount, "floor plan", "floor plans")} will clear floor group`
                     : null,
                 ]
                   .filter((part): part is string => part !== null)
@@ -613,6 +663,17 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
 
               {affectedFixtureCount > 0 && (
                 <>
+                  <div className={styles.section}>
+                    <h3 className={styles.sectionHeading}>
+                      Affected fixtures ({affectedFixtureCount})
+                    </h3>
+                    <ul className={styles.itemList}>
+                      {affectedFixtureIds.map((fid) => (
+                        <li key={fid}>{labelFor(fid)}</li>
+                      ))}
+                    </ul>
+                  </div>
+
                   <div className={styles.fieldRow}>
                     <label htmlFor={fixturePolicySelectId} className={styles.fieldLabel}>
                       Fixtures in this space ({affectedFixtureCount})
@@ -641,7 +702,9 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
                       {availableTargetSpaces.length > 0 && (
                         <option value="move">Move fixtures to another room</option>
                       )}
-                      <option value="delete">Delete fixtures (removes their TARGETS links)</option>
+                      <option value="delete">
+                        Delete fixtures (removes their links to deliverables)
+                      </option>
                     </select>
                   </div>
 

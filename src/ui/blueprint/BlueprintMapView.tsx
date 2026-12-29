@@ -176,6 +176,8 @@ export function BlueprintMapView({
     bindBlueprintRoomToSpace,
     createFixtureForBlueprintRegion,
     moveBlueprintFixtureToSpace,
+    refinement,
+    undoLastAction,
     applyBlueprintMapLink,
   } = useCasaOpsApp();
 
@@ -183,6 +185,8 @@ export function BlueprintMapView({
   const reducedMotion = usePrefersReducedMotion();
   const renameInputId = useId();
   const pickerSearchId = useId();
+  const [editToolbarMountEl, setEditToolbarMountEl] = useState<HTMLDivElement | null>(null);
+  const [dismissedMissingFloorId, setDismissedMissingFloorId] = useState<EntityId | null>(null);
 
   const sortedFloors = useMemo(
     () =>
@@ -192,11 +196,12 @@ export function BlueprintMapView({
     [graph.floor_plans],
   );
 
-  // Resolve active floor & focus from hash route, normalizing invalid ids via replace (§4.2)
+  // Resolve active floor & focus from hash route, normalizing invalid/mismatched ids via replace (§4.2)
   const routeResolution = useMemo(() => {
     const requestedFloorId = route.blueprintFloorId ?? null;
     const requestedFocusId = route.blueprintFocusId ?? null;
     let invalidRoute = false;
+    let floorMismatchNormalized = false;
 
     let resolvedFloor: FloorPlan | undefined =
       requestedFloorId !== null
@@ -212,8 +217,14 @@ export function BlueprintMapView({
     if (requestedFocusId !== null) {
       const regionMatch = graph.regions.find((r) => r.id === requestedFocusId);
       if (regionMatch !== undefined) {
-        if (requestedFloorId === null) {
-          resolvedFloor = sortedFloors.find((f) => f.id === regionMatch.floor_id) ?? resolvedFloor;
+        if (resolvedFloor === undefined || regionMatch.floor_id !== resolvedFloor.id) {
+          const matchedFloor = sortedFloors.find((f) => f.id === regionMatch.floor_id);
+          if (matchedFloor !== undefined) {
+            if (requestedFloorId !== null) {
+              floorMismatchNormalized = true;
+            }
+            resolvedFloor = matchedFloor;
+          }
         }
         resolvedFocus =
           regionMatch.kind === "room"
@@ -237,9 +248,14 @@ export function BlueprintMapView({
                 r.bound_entity_id === requestedFocusId,
             );
           if (roomRegion !== undefined) {
-            if (requestedFloorId === null) {
-              resolvedFloor =
-                sortedFloors.find((f) => f.id === roomRegion.floor_id) ?? resolvedFloor;
+            if (resolvedFloor === undefined || roomRegion.floor_id !== resolvedFloor.id) {
+              const matchedFloor = sortedFloors.find((f) => f.id === roomRegion.floor_id);
+              if (matchedFloor !== undefined) {
+                if (requestedFloorId !== null) {
+                  floorMismatchNormalized = true;
+                }
+                resolvedFloor = matchedFloor;
+              }
             }
             resolvedFocus = { kind: "room", regionId: roomRegion.id };
           } else {
@@ -253,9 +269,14 @@ export function BlueprintMapView({
               r.bound_entity_id === requestedFocusId,
           );
           if (compRegion !== undefined) {
-            if (requestedFloorId === null) {
-              resolvedFloor =
-                sortedFloors.find((f) => f.id === compRegion.floor_id) ?? resolvedFloor;
+            if (resolvedFloor === undefined || compRegion.floor_id !== resolvedFloor.id) {
+              const matchedFloor = sortedFloors.find((f) => f.id === compRegion.floor_id);
+              if (matchedFloor !== undefined) {
+                if (requestedFloorId !== null) {
+                  floorMismatchNormalized = true;
+                }
+                resolvedFloor = matchedFloor;
+              }
             }
             resolvedFocus = { kind: "component", regionId: compRegion.id };
           } else {
@@ -265,14 +286,18 @@ export function BlueprintMapView({
           const mapped = getEntityRegions(graph, requestedFocusId);
           if (mapped.length > 0) {
             if (
-              requestedFloorId === null &&
               resolvedFloor !== undefined &&
               !mapped.some((r) => r.floor_id === resolvedFloor?.id)
             ) {
               const firstMapped = mapped[0];
               if (firstMapped !== undefined) {
-                resolvedFloor =
-                  sortedFloors.find((f) => f.id === firstMapped.floor_id) ?? resolvedFloor;
+                const matchedFloor = sortedFloors.find((f) => f.id === firstMapped.floor_id);
+                if (matchedFloor !== undefined) {
+                  if (requestedFloorId !== null) {
+                    floorMismatchNormalized = true;
+                  }
+                  resolvedFloor = matchedFloor;
+                }
               }
             }
             const activeFloorId = resolvedFloor?.id;
@@ -296,20 +321,39 @@ export function BlueprintMapView({
       activeFloor: resolvedFloor,
       focus: resolvedFocus,
       invalidRoute,
+      floorMismatchNormalized,
     };
   }, [graph, route.blueprintFloorId, route.blueprintFocusId, sortedFloors]);
 
-  const { activeFloor, focus, invalidRoute } = routeResolution;
+  const { activeFloor, focus, invalidRoute, floorMismatchNormalized } = routeResolution;
 
   useEffect(() => {
-    if (invalidRoute && route.spaceViewMode === "map") {
-      navigateToBlueprintMap({ floorId: null, focusId: null, replace: true });
+    if (route.spaceViewMode !== "map") {
+      return;
     }
-  }, [invalidRoute, navigateToBlueprintMap, route.spaceViewMode]);
+    if (invalidRoute) {
+      navigateToBlueprintMap({ floorId: null, focusId: null, replace: true });
+    } else if (floorMismatchNormalized && activeFloor !== undefined) {
+      navigateToBlueprintMap({
+        floorId: activeFloor.id,
+        focusId: route.blueprintFocusId ?? null,
+        replace: true,
+      });
+    }
+  }, [
+    activeFloor,
+    floorMismatchNormalized,
+    invalidRoute,
+    navigateToBlueprintMap,
+    route.blueprintFocusId,
+    route.spaceViewMode,
+  ]);
 
   const [mode, setMode] = useState<BlueprintMapMode>("explore");
   const [layers, setLayers] = useState<BlueprintLayerVisibility>(loadPersistedLayers);
-  const [legendOpen, setLegendOpen] = useState<boolean>(loadInitialLegendOpen);
+  const [legendOpen, setLegendOpen] = useState<boolean>(() =>
+    isDesktop ? loadInitialLegendOpen() : false,
+  );
   const [regionListOpen, setRegionListOpen] = useState<boolean>(false);
   const [reviewQueueOpen, setReviewQueueOpen] = useState<boolean>(false);
   const [reviewActiveRegionId, setReviewActiveRegionId] = useState<EntityId | null>(null);
@@ -329,6 +373,28 @@ export function BlueprintMapView({
   const [linkPendingPrompt, setLinkPendingPrompt] =
     useState<BlueprintLinkModeBarProps["pendingPrompt"]>(null);
   const [linkInlineError, setLinkInlineError] = useState<string | null>(null);
+
+  // Escape dismissal for inline floor & existing-link picker modals
+  useEffect(() => {
+    if (floorDialog === null && existingLinkPicker === null) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      if (existingLinkPicker !== null) {
+        setExistingLinkPicker(null);
+      } else if (floorDialog !== null) {
+        setFloorDialog(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [existingLinkPicker, floorDialog]);
 
   // Media blob -> objectURL resolution with proper revocation
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -384,24 +450,33 @@ export function BlueprintMapView({
     }
   }, [lastPdfSession, onConsumeAddFloorOnMount, openAddFloorOnMount, sortedFloors]);
 
-  // Auto-collapse legend on narrow mobile viewport when any region is focused (§8)
+  // Auto-collapse legend whenever focus, review queue, pick mode, edit mode, or missing image is active (§8)
   const hasFocus = focus.kind !== "none";
+  const shouldAutoCollapseLegend =
+    hasFocus ||
+    reviewQueueOpen ||
+    blueprintPickEntityId !== null ||
+    mode === "edit" ||
+    imageUrl === null;
   useEffect(() => {
-    if (!isDesktop && hasFocus) {
+    if (shouldAutoCollapseLegend) {
       setLegendOpen(false);
     }
-  }, [hasFocus, isDesktop]);
+  }, [shouldAutoCollapseLegend]);
 
-  // Open mobile sheet when focusing a region
+  // Open mobile sheet when focusing a region (unless review queue is open)
   const selectedRegionId: EntityId | null =
     focus.kind === "room" || focus.kind === "component" ? focus.regionId : null;
 
   useEffect(() => {
-    if (!isDesktop && selectedRegionId !== null) {
+    if (!isDesktop && selectedRegionId !== null && !reviewQueueOpen) {
       setMobileSheetOpen(true);
       setPanelTab("details");
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0 });
+      }
     }
-  }, [isDesktop, selectedRegionId]);
+  }, [isDesktop, reviewQueueOpen, selectedRegionId]);
 
   // Clear pick mode transient state when exiting pick mode
   useEffect(() => {
@@ -411,9 +486,8 @@ export function BlueprintMapView({
     }
   }, [blueprintPickEntityId]);
 
-  // Measure open legend & mobile sheet overlap for accurate camera fitInsets (§8)
+  // Measure mobile sheet overlap for accurate camera fitInsets (§8)
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
-  const legendWrapRef = useRef<HTMLDivElement | null>(null);
   const [fitInsets, setFitInsets] = useState<Partial<ViewportInsets>>({
     top: 12,
     bottom: 12,
@@ -424,11 +498,12 @@ export function BlueprintMapView({
   const showMobilePanel =
     !isDesktop &&
     mode === "explore" &&
+    !reviewQueueOpen &&
     blueprintPickEntityId === null &&
     (mobileSheetOpen || selectedRegionId !== null);
 
   useLayoutEffect(() => {
-    const topInset = 12;
+    const topInset = isDesktop ? 12 : 56;
 
     let bottomInset = 12;
     if (showMobilePanel) {
@@ -438,7 +513,7 @@ export function BlueprintMapView({
       if (canvasRect !== undefined && sheetRect !== undefined && sheetRect.height > 0) {
         bottomInset = Math.max(12, Math.round(canvasRect.bottom - sheetRect.top + 16));
       } else {
-        bottomInset = 180;
+        bottomInset = 160;
       }
     }
 
@@ -447,7 +522,7 @@ export function BlueprintMapView({
         ? prev
         : { top: topInset, bottom: bottomInset, left: 12, right: 12 },
     );
-  }, [showMobilePanel, selectedRegionId, panelTab]);
+  }, [isDesktop, showMobilePanel, selectedRegionId, panelTab]);
 
   // Floor-scoped regions & derived rollups
   const floorRegions = useMemo(
@@ -476,6 +551,16 @@ export function BlueprintMapView({
 
   const suggestedRoomCount = useMemo(
     () => floorRegions.filter((r) => r.kind === "room" && r.status === "suggested").length,
+    [floorRegions],
+  );
+
+  const suggestedComponentCount = useMemo(
+    () => floorRegions.filter((r) => r.kind === "component" && r.status === "suggested").length,
+    [floorRegions],
+  );
+
+  const needsReviewCount = useMemo(
+    () => floorRegions.filter((r) => r.status !== "suggested" && r.needs_review === true).length,
     [floorRegions],
   );
 
@@ -812,29 +897,35 @@ export function BlueprintMapView({
         />
       </div>
 
-      {!legendOpen && suggestedRoomCount > 0 && mode === "explore" && (
-        <div className={styles.bannerRow} role="status">
-          <p className={styles.bannerText}>
-            {suggestedRoomCount} {suggestedRoomCount === 1 ? "room" : "rooms"} not counted until
-            reviewed
-          </p>
-          <div className={styles.bannerActions}>
-            <button
-              type="button"
-              className={styles.bannerButton}
-              onClick={() => {
-                setReviewQueueOpen(true);
-                if (reviewRegions[0] !== undefined) {
-                  setReviewActiveRegionId(reviewRegions[0].id);
-                  handleFocusRegion(reviewRegions[0].id);
-                }
-              }}
-            >
-              Review queue
-            </button>
+      {!legendOpen &&
+        !reviewQueueOpen &&
+        blueprintPickEntityId === null &&
+        imageUrl !== null &&
+        !hasFocus &&
+        suggestedRoomCount > 0 &&
+        mode === "explore" && (
+          <div className={styles.bannerRow} role="status">
+            <p className={styles.bannerText}>
+              {suggestedRoomCount} {suggestedRoomCount === 1 ? "room" : "rooms"} not counted until
+              reviewed
+            </p>
+            <div className={styles.bannerActions}>
+              <button
+                type="button"
+                className={styles.bannerButton}
+                onClick={() => {
+                  setReviewQueueOpen(true);
+                  if (reviewRegions[0] !== undefined) {
+                    setReviewActiveRegionId(reviewRegions[0].id);
+                    handleFocusRegion(reviewRegions[0].id);
+                  }
+                }}
+              >
+                Review now
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {planReplacedBannerCount > 0 && !reviewQueueOpen && (
         <div className={styles.bannerRow} role="status">
@@ -927,27 +1018,69 @@ export function BlueprintMapView({
 
       <div className={`${styles.workspace} ${isDesktop ? styles.workspaceDesktop : ""}`}>
         <div className={styles.canvasColumn}>
-          {legendOpen && (
-            <div ref={legendWrapRef} className={styles.legendAnchor}>
-              <BlueprintLegend
-                open={legendOpen}
-                suggestedRoomCount={suggestedRoomCount}
-                onClose={() => {
-                  markLegendDismissed();
-                  setLegendOpen(false);
-                }}
-                onOpenReviewQueue={() => {
-                  setReviewQueueOpen(true);
-                  if (reviewRegions[0] !== undefined) {
-                    setReviewActiveRegionId(reviewRegions[0].id);
-                    handleFocusRegion(reviewRegions[0].id);
-                  }
-                }}
-              />
+          {imageUrl === null && mode !== "edit" && dismissedMissingFloorId !== activeFloor.id && (
+            <div className={styles.missingImageRow} role="status" aria-live="polite">
+              <div className={styles.missingImageCopy}>
+                <p className={styles.missingImageTitle}>Plan image missing — Not on this device</p>
+                <p className={styles.missingImageHint}>
+                  Restoring images keeps your tasks, rooms, and regions untouched.
+                </p>
+              </div>
+              <div className={styles.bannerActions}>
+                <button
+                  type="button"
+                  className={styles.primaryAction}
+                  onClick={() => handleFloorAction("replace_image")}
+                >
+                  Re-upload image
+                </button>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={openImportMediaOnlyModal}
+                >
+                  Import images from backup
+                </button>
+                <button
+                  type="button"
+                  className={styles.bannerDismiss}
+                  aria-label="Hide missing image notice"
+                  onClick={() => setDismissedMissingFloorId(activeFloor.id)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
           )}
 
+          {mode === "edit" && (
+            <div ref={setEditToolbarMountEl} className={styles.editToolbarSlot} />
+          )}
+
           <div ref={canvasFrameRef} className={styles.canvasFrame}>
+            {legendOpen && (
+              <div className={styles.legendAnchor}>
+                <BlueprintLegend
+                  open={legendOpen}
+                  suggestedRoomCount={suggestedRoomCount}
+                  suggestedComponentCount={suggestedComponentCount}
+                  needsReviewCount={needsReviewCount}
+                  onClose={() => {
+                    markLegendDismissed();
+                    setLegendOpen(false);
+                  }}
+                  onOpenReviewQueue={() => {
+                    setLegendOpen(false);
+                    setReviewQueueOpen(true);
+                    if (reviewRegions[0] !== undefined) {
+                      setReviewActiveRegionId(reviewRegions[0].id);
+                      handleFocusRegion(reviewRegions[0].id);
+                    }
+                  }}
+                />
+              </div>
+            )}
+
             <BlueprintCanvas
               floor={activeFloor}
               regions={floorRegions}
@@ -958,6 +1091,7 @@ export function BlueprintMapView({
               isPickMode={blueprintPickEntityId !== null}
               imageUrl={imageUrl}
               missingImageReason="not_on_device"
+              hideMissingImageBanner
               fitInsets={fitInsets}
               reducedMotion={reducedMotion}
               editOverlaySlot={
@@ -971,6 +1105,12 @@ export function BlueprintMapView({
                         planWidth={ctx.planWidth}
                         planHeight={ctx.planHeight}
                         transform={ctx.transform}
+                        stageMountEl={ctx.stageMountEl}
+                        toolbarMountEl={editToolbarMountEl}
+                        canUndo={refinement?.canUndo === true}
+                        onUndo={() => {
+                          void undoLastAction();
+                        }}
                         screenToNormalized={ctx.screenToNormalized}
                         onCommitGeometry={(regionId, polygon) => {
                           void updateBlueprintRegionGeometry(regionId, polygon);
@@ -1012,6 +1152,7 @@ export function BlueprintMapView({
               rollupsByRegionId={rollupsByRegionId}
               unroomedFixtures={unroomedFixtures}
               spaces={graph.spaces}
+              fixtures={graph.fixtures}
               onSelectRegion={handleFocusRegion}
               onMoveFixtureToRoom={(fixtureId, spaceId) => {
                 void moveBlueprintFixtureToSpace(fixtureId, spaceId);
@@ -1030,6 +1171,7 @@ export function BlueprintMapView({
               selectedRegionId={selectedRegionId}
               isDesktop={isDesktop}
               activeTab={panelTab}
+              suppressSuggestedConfirm={reviewQueueOpen}
               onChangeTab={setPanelTab}
               onClose={() => {
                 setMobileSheetOpen(false);
@@ -1191,11 +1333,18 @@ export function BlueprintMapView({
 
       {floorDialog?.kind === "rename" && (
         <div className={styles.modalBackdrop} role="presentation">
-          <div
+          <form
             className={styles.modalCard}
             role="dialog"
             aria-modal="true"
             aria-label="Rename floor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (renameDraft.trim().length === 0) return;
+              void renameBlueprintFloor(floorDialog.floor.id, renameDraft).then((okRes) => {
+                if (okRes) setFloorDialog(null);
+              });
+            }}
           >
             <h3 className={styles.modalTitle}>Rename floor</h3>
             <label htmlFor={renameInputId} className={styles.modalText}>
@@ -1205,6 +1354,8 @@ export function BlueprintMapView({
               id={renameInputId}
               type="text"
               className={styles.textInput}
+              // biome-ignore lint/a11y/noAutofocus: Modal dialog places initial keyboard focus on its primary input.
+              autoFocus
               value={renameDraft}
               onChange={(event) => setRenameDraft(event.target.value)}
             />
@@ -1217,19 +1368,14 @@ export function BlueprintMapView({
                 Cancel
               </button>
               <button
-                type="button"
+                type="submit"
                 className={styles.primaryAction}
                 disabled={renameDraft.trim().length === 0}
-                onClick={() => {
-                  void renameBlueprintFloor(floorDialog.floor.id, renameDraft).then((okRes) => {
-                    if (okRes) setFloorDialog(null);
-                  });
-                }}
               >
                 Save
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
@@ -1383,6 +1529,8 @@ export function BlueprintMapView({
               id={pickerSearchId}
               type="search"
               className={styles.textInput}
+              // biome-ignore lint/a11y/noAutofocus: Modal dialog places initial keyboard focus on its search input.
+              autoFocus
               placeholder="Filter items…"
               aria-label="Filter items to link"
               value={existingPickerSearch}

@@ -203,7 +203,7 @@ test.describe("Blueprint Map E2E: Fly-To, Import, Perf Probe, Reduced Motion & A
       buffer: pngBuffer,
     });
 
-    const detectionInput = dialog.getByLabel(/Detection file/i);
+    const detectionInput = dialog.getByLabel(/Auto-detected rooms file/i);
     await detectionInput.setInputFiles({
       name: "basement-detection.json",
       mimeType: "application/json",
@@ -234,8 +234,8 @@ test.describe("Blueprint Map E2E: Fly-To, Import, Perf Probe, Reduced Motion & A
     await page.emulateMedia({ colorScheme: "light" });
     await bootSampleAndOpenMap(page);
 
-    // Dismiss legend and zoom in once so pan has unclamped room to move across the viewport
-    await page.getByRole("button", { name: /Close legend/i }).click();
+    // On mobile the legend starts closed so the floor plan is immediately visible; zoom in once so pan has unclamped room
+    await expect(page.getByRole("region", { name: "Blueprint map legend" })).toBeHidden();
     await page.getByRole("button", { name: "Zoom in" }).click();
     await page.waitForTimeout(100);
 
@@ -357,9 +357,77 @@ test.describe("Blueprint Map E2E: Fly-To, Import, Perf Probe, Reduced Motion & A
     await page.getByRole("button", { name: /Region list/i }).click();
     const listRegion = page.getByRole("region", { name: /Ground floor region list/i });
     await expect(listRegion).toBeVisible();
-    await expect(listRegion.getByRole("button", { name: /Kitchen/i })).toBeVisible();
-    await expect(listRegion.getByRole("button", { name: /Primary Bath/i })).toBeVisible();
-    await expect(listRegion.getByRole("button", { name: /Fridge/i })).toBeVisible();
-    await expect(listRegion.getByRole("button", { name: /Utility Sink/i })).toBeVisible();
+    await expect(listRegion.getByRole("button", { name: /^Kitchen, P0/i })).toBeVisible();
+    await expect(listRegion.getByRole("button", { name: /^Primary Bath,/i })).toBeVisible();
+    await expect(listRegion.getByRole("button", { name: /^Fridge, in Kitchen/i })).toBeVisible();
+    await expect(listRegion.getByRole("button", { name: /^Utility Sink,/i })).toBeVisible();
+  });
+
+  test("[desktop 1280x800] Edit-mode SVG stays pixel-aligned inside the transformed floor plan stage", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await bootSampleAndOpenMap(page);
+
+    const mapModes = page.getByRole("tablist", { name: "Map mode" });
+    await mapModes.getByRole("tab", { name: "Edit" }).click();
+    await expect(page.getByRole("button", { name: /Draw room/i })).toBeVisible();
+
+    // Verify edit SVG bounding box matches the underlying floor plan <img> within <= 1px
+    const planImg = page.getByRole("img", { name: /Ground floor floor plan/i });
+    const editSvg = page.getByTestId("blueprint-edit-svg");
+    await expect(planImg).toBeVisible();
+    await expect(editSvg).toBeVisible();
+
+    const assertAligned = async () => {
+      const imgBox = await planImg.boundingBox();
+      const svgBox = await editSvg.boundingBox();
+      expect(imgBox).not.toBeNull();
+      expect(svgBox).not.toBeNull();
+      if (imgBox === null || svgBox === null) return;
+      expect(Math.abs(imgBox.x - svgBox.x)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(imgBox.y - svgBox.y)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(imgBox.width - svgBox.width)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(imgBox.height - svgBox.height)).toBeLessThanOrEqual(1.5);
+    };
+
+    await assertAligned();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.waitForTimeout(80);
+    await assertAligned();
+  });
+
+  test("[mobile 360x800] expanded mobile Fridge sheet layers cleanly above the sticky floor toolbar", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await bootSampleAndOpenMap(page);
+
+    await page.evaluate(() => {
+      window.location.hash =
+        "#/explore/space/map?floor=sample_floor_ground&focus=sample_region_fridge";
+    });
+
+    const sheet = page.getByRole("complementary", { name: "Blueprint region panel" });
+    await expect(sheet).toBeVisible();
+    const expandBtn = sheet.getByRole("button", { name: /Expand sheet/i });
+    await expandBtn.click();
+
+    const closeBtn = sheet.getByRole("button", { name: /Close panel/i });
+    const closeBox = await closeBtn.boundingBox();
+    expect(closeBox).not.toBeNull();
+    if (closeBox === null) return;
+
+    // Hit-test the center of Close panel button to confirm toolbar/chrome does not intercept clicks
+    const topElementIsInSheet = await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return el?.closest('[aria-label="Blueprint region panel"]') !== null;
+      },
+      { x: closeBox.x + closeBox.width / 2, y: closeBox.y + closeBox.height / 2 },
+    );
+    expect(topElementIsInSheet).toBe(true);
   });
 });

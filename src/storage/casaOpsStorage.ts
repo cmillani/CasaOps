@@ -21,6 +21,7 @@ export interface CasaOpsPayloadSummary {
   readonly timeline_entries: number;
   readonly reference_specs: number;
   readonly cancellation_reviews: number;
+  readonly referenced_media_ids?: readonly string[];
 }
 
 export type CasaOpsIndexedDbOptions = Omit<
@@ -58,6 +59,9 @@ export function summarizeCasaOpsGraph(graph: CasaOpsGraph): CasaOpsPayloadSummar
     timeline_entries: graph.timeline.length,
     reference_specs: graph.reference_specs.length,
     cancellation_reviews: graph.cancellation_reviews.length,
+    ...(graph.floor_plans.length > 0
+      ? { referenced_media_ids: graph.floor_plans.map((floor) => floor.media.id) }
+      : {}),
   };
 }
 

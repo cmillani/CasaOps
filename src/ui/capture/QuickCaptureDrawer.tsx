@@ -241,6 +241,7 @@ function FixtureAddWorkCaptureContent({
   const taskInputId = useId();
   const deliverableSelectId = useId();
   const customDeliverableInputId = useId();
+  const taskInputRef = useRef<HTMLInputElement | null>(null);
 
   const workState = useMemo(
     () => resolveFixtureAddWorkState(graph, derived, fixtureId),
@@ -257,6 +258,10 @@ function FixtureAddWorkCaptureContent({
   const [customDeliverableTitle, setCustomDeliverableTitle] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    taskInputRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -347,6 +352,7 @@ function FixtureAddWorkCaptureContent({
                 Task title
               </label>
               <input
+                ref={taskInputRef}
                 id={taskInputId}
                 type="text"
                 className={styles.titleInput}
@@ -368,20 +374,31 @@ function FixtureAddWorkCaptureContent({
                   New deliverable &ldquo;{resolvedNewDeliverableTitle || "from task title"}&rdquo; ▾
                 </span>
               ) : (
-                <select
-                  id={deliverableSelectId}
-                  className={styles.fixtureTrackedSelect}
-                  aria-label="Tracked under deliverable"
-                  value={selectedDeliverableValue}
-                  onChange={(event) => setSelectedDeliverableValue(event.target.value)}
-                >
-                  {workState.openDeliverables.map((deliv) => (
-                    <option key={deliv.id} value={deliv.id}>
-                      {deliv.title}
-                    </option>
-                  ))}
-                  <option value={NEW_DELIVERABLE_VALUE}>New…</option>
-                </select>
+                <>
+                  <select
+                    id={deliverableSelectId}
+                    className={styles.fixtureTrackedSelect}
+                    aria-label="Tracked under deliverable"
+                    value={selectedDeliverableValue}
+                    onChange={(event) => setSelectedDeliverableValue(event.target.value)}
+                  >
+                    {workState.openDeliverables.map((deliv) => (
+                      <option key={deliv.id} value={deliv.id}>
+                        {deliv.title}
+                      </option>
+                    ))}
+                    <option value={NEW_DELIVERABLE_VALUE}>+ New deliverable…</option>
+                  </select>
+                  {!isNewDeliverable && (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      onClick={() => setSelectedDeliverableValue(NEW_DELIVERABLE_VALUE)}
+                    >
+                      + New deliverable
+                    </button>
+                  )}
+                </>
               )}
             </div>
 

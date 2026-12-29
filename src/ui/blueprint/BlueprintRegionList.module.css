@@ -90,6 +90,13 @@
   background-color: var(--color-surface-subtle);
 }
 
+.labelBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
 .regionLabel {
   min-width: 0;
   overflow: hidden;
@@ -98,11 +105,56 @@
   font-weight: 600;
 }
 
+.parentRoomLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+}
+
 .badges {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
+}
+
+.priorityP0 {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-priority-p0-bg);
+  color: var(--color-priority-p0-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.priorityP1 {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-priority-p1-bg);
+  color: var(--color-priority-p1-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.priorityP2 {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.priorityP3 {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 .openBadge {

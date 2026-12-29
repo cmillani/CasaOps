@@ -91,22 +91,22 @@
 }
 
 .priorityP0 {
-  fill: var(--color-priority-p0);
+  fill: var(--color-map-tint-p0);
   fill-opacity: var(--map-tint-alpha);
 }
 
 .priorityP1 {
-  fill: var(--color-priority-p1);
+  fill: var(--color-map-tint-p1);
   fill-opacity: var(--map-tint-alpha);
 }
 
 .priorityP2 {
-  fill: var(--color-priority-p2);
+  fill: var(--color-map-tint-p2);
   fill-opacity: var(--map-tint-alpha);
 }
 
 .priorityP3 {
-  fill: var(--color-priority-p3);
+  fill: var(--color-map-tint-p3);
   fill-opacity: var(--map-tint-alpha);
 }
 
@@ -235,6 +235,15 @@
   pointer-events: none;
 }
 
+.editStageLayer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .editOverlayContainer {
   position: absolute;
   inset: 0;
@@ -273,6 +282,12 @@
   color: var(--color-ink-muted);
 }
 
+.missingImageHint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+}
+
 .missingImageActions {
   display: flex;
   flex-wrap: wrap;
@@ -306,6 +321,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+@media (max-width: 767px) {
+  .zoomControls {
+    top: var(--space-2);
+    right: var(--space-2);
+    bottom: auto;
+    left: auto;
+    flex-direction: row;
+  }
 }
 
 .zoomButton {

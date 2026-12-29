@@ -75,7 +75,11 @@
   --color-map-placeholder-bg: #e2e8f0;
   --color-map-handle-bg: #ffffff;
   --color-map-handle-stroke: #0369a1;
-  --map-tint-alpha: 0.22;
+  --color-map-tint-p0: #dc2626;
+  --color-map-tint-p1: #d97706;
+  --color-map-tint-p2: #0284c7;
+  --color-map-tint-p3: #64748b;
+  --map-tint-alpha: 0.24;
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -199,7 +203,11 @@
     --color-map-placeholder-bg: #1e293b;
     --color-map-handle-bg: #0f172a;
     --color-map-handle-stroke: #38bdf8;
-    --map-tint-alpha: 0.28;
+    --color-map-tint-p0: #ef4444;
+    --color-map-tint-p1: #f59e0b;
+    --color-map-tint-p2: #38bdf8;
+    --color-map-tint-p3: #94a3b8;
+    --map-tint-alpha: 0.34;
 
     --shadow-sm: 0 1px 2px rgb(2 6 23 / 0.35);
     --shadow-md: 0 8px 24px rgb(2 6 23 / 0.5);

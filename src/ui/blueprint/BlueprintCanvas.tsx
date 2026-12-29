@@ -64,12 +64,14 @@ export interface BlueprintCanvasProps {
   readonly isPickMode: boolean;
   readonly imageUrl: string | null;
   readonly missingImageReason?: "not_on_device" | "not_in_backup";
+  readonly hideMissingImageBanner?: boolean;
   readonly fitInsets?: Partial<ViewportInsets>;
   readonly reducedMotion?: boolean;
   readonly editOverlaySlot?: (ctx: {
     readonly transform: ViewportTransform;
     readonly planWidth: number;
     readonly planHeight: number;
+    readonly stageMountEl: HTMLDivElement | null;
     readonly screenToNormalized: (clientX: number, clientY: number) => NormalizedPoint;
   }) => React.ReactNode;
   readonly onSelectRegion: (regionId: EntityId) => void;
@@ -204,6 +206,7 @@ export function BlueprintCanvas({
   isPickMode,
   imageUrl,
   missingImageReason = "not_on_device",
+  hideMissingImageBanner = false,
   fitInsets,
   reducedMotion,
   editOverlaySlot,
@@ -220,6 +223,9 @@ export function BlueprintCanvas({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const chooserRef = useRef<HTMLDivElement | null>(null);
+  const [editStageMountEl, setEditStageMountEl] = useState<HTMLDivElement | null>(null);
+  const hasMeasuredViewportRef = useRef(false);
+  const snapNextLayoutRef = useRef(false);
 
   const renderCountRef = useRef(0);
   renderCountRef.current += 1;
@@ -375,6 +381,10 @@ export function BlueprintCanvas({
     const measure = () => {
       const rect = viewport.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
+        if (!hasMeasuredViewportRef.current) {
+          hasMeasuredViewportRef.current = true;
+          snapNextLayoutRef.current = true;
+        }
         setContainerSize((prev) =>
           prev.width === rect.width && prev.height === rect.height
             ? prev
@@ -535,8 +545,9 @@ export function BlueprintCanvas({
     const layoutChanged = prevLayoutKeyRef.current !== layoutKey;
     prevLayoutKeyRef.current = layoutKey;
 
-    if (!hasMountedRef.current) {
+    if (!hasMountedRef.current || snapNextLayoutRef.current) {
       hasMountedRef.current = true;
+      snapNextLayoutRef.current = false;
       const target = computeFocusTargetRef.current();
       liveTransformRef.current = target;
       if (stageRef.current !== null) {
@@ -720,11 +731,18 @@ export function BlueprintCanvas({
       return;
     }
 
+    const isDrawSurface = target?.closest("[data-edit-draw='true']") !== null;
+
     cancelPendingAnimations();
     activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     attachWindowPointerCleanup();
 
     if (activePointersRef.current.size === 1) {
+      if (isDrawSurface) {
+        dragOriginRef.current = null;
+        pinchStateRef.current = null;
+        return;
+      }
       dragOriginRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -847,6 +865,9 @@ export function BlueprintCanvas({
   const handleViewportClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false;
+      return;
+    }
+    if (mode === "edit") {
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -1022,6 +1043,19 @@ export function BlueprintCanvas({
 
   const invScale = 1 / Math.max(1e-4, committedTransform.scale);
 
+  const visibleComponentCentroids = useMemo(() => {
+    const pts: NormalizedPoint[] = [];
+    for (const region of visibleRegions) {
+      if (region.kind === "component") {
+        const c = polygonCentroid(region.polygon);
+        if (c !== null) {
+          pts.push(c);
+        }
+      }
+    }
+    return pts;
+  }, [visibleRegions]);
+
   const isForegroundRegion = (region: Region): boolean => {
     if (!hasExploreFocus) {
       return true;
@@ -1044,6 +1078,37 @@ export function BlueprintCanvas({
   const foregroundRegions = hasExploreFocus
     ? visibleRegions.filter((region) => isForegroundRegion(region))
     : visibleRegions;
+
+  const renderRoomTintLayer = (regionList: readonly Region[], isDimmed: boolean) => {
+    if (!layers.priorityTint) {
+      return null;
+    }
+    return (
+      <g pointerEvents="none" className={isDimmed ? styles.dimmedRegion : undefined}>
+        {regionList.map((region) => {
+          if (region.kind !== "room" || region.status === "suggested") {
+            return null;
+          }
+          const rollup = rollupsByRegionId[region.id];
+          if (rollup === undefined || rollup.open <= 0) {
+            return null;
+          }
+          const tintCls = priorityTintClass(rollup.highest_priority);
+          if (tintCls === "") {
+            return null;
+          }
+          return (
+            <polygon
+              key={`tint-${region.id}`}
+              points={polygonToSvgPoints(region.polygon, planWidth, planHeight)}
+              className={tintCls}
+              stroke="none"
+            />
+          );
+        })}
+      </g>
+    );
+  };
 
   const renderRegionGroup = (region: Region, isDimmed: boolean) => {
     const bbox = polygonBoundingBox(region.polygon);
@@ -1084,8 +1149,48 @@ export function BlueprintCanvas({
     const needsExpandedHitArea =
       screenSize.width < MIN_HIT_TARGET_PX || screenSize.height < MIN_HIT_TARGET_PX;
 
-    const cx = centroid[0] * planWidth;
-    const cy = centroid[1] * planHeight;
+    let labelAnchor: NormalizedPoint = centroid;
+    if (region.kind === "room" && visibleComponentCentroids.length > 0) {
+      const innerComponents = visibleComponentCentroids.filter((pt) =>
+        pointInPolygon(pt, region.polygon),
+      );
+      if (innerComponents.length > 0) {
+        const midX = (bbox.min_x + bbox.max_x) / 2;
+        const rawCandidates: readonly NormalizedPoint[] = [
+          centroid,
+          [midX, bbox.min_y + bbox.height * 0.22],
+          [midX, bbox.max_y - bbox.height * 0.25],
+          [bbox.min_x + bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
+          [bbox.max_x - bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
+          [bbox.min_x + bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
+          [bbox.max_x - bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
+        ];
+        const candidates = rawCandidates.filter((pt) => pointInPolygon(pt, region.polygon));
+
+        let bestPoint = centroid;
+        let bestMinDist = -1;
+        for (const cand of candidates) {
+          let minDist = Number.POSITIVE_INFINITY;
+          for (const comp of innerComponents) {
+            const dist = Math.hypot(
+              (cand[0] - comp[0]) * planWidth,
+              (cand[1] - comp[1]) * planHeight,
+            );
+            if (dist < minDist) {
+              minDist = dist;
+            }
+          }
+          if (minDist > bestMinDist + 1) {
+            bestMinDist = minDist;
+            bestPoint = cand;
+          }
+        }
+        labelAnchor = bestPoint;
+      }
+    }
+
+    const cx = labelAnchor[0] * planWidth;
+    const cy = labelAnchor[1] * planHeight;
     const bboxWidthPlan = bbox.width * planWidth;
     const bboxHeightPlan = bbox.height * planHeight;
     const minHitPlan = MIN_HIT_TARGET_PX * invScale;
@@ -1096,7 +1201,6 @@ export function BlueprintCanvas({
 
     const polygonClasses = [
       styles.regionPolygon,
-      showPriorityTint ? priorityTintClass(effectiveRollup?.highest_priority) : "",
       isSuggested ? styles.suggestedPolygon : "",
       isFocused ? styles.focusedPolygon : "",
       isPulsing ? styles.pulsingPolygon : "",
@@ -1164,25 +1268,6 @@ export function BlueprintCanvas({
           </g>
         )}
 
-        {showPinnedLabel && (
-          <g
-            data-testid="pinned-component-label"
-            transform={`translate(${cx}, ${bbox.min_y * planHeight - 16 * invScale}) scale(${invScale})`}
-          >
-            <rect
-              x={-labelPillWidth / 2}
-              y={-12}
-              width={labelPillWidth}
-              height={24}
-              rx={5}
-              className={styles.pinnedLabelPill}
-            />
-            <text x={0} y={4} textAnchor="middle" className={styles.pinnedLabelText}>
-              {displayLabel}
-            </text>
-          </g>
-        )}
-
         {isSuggested && (
           <g
             data-testid={`suggested-tag-${region.id}`}
@@ -1236,6 +1321,39 @@ export function BlueprintCanvas({
       </g>
     );
   };
+
+  const pinnedFocusedComponentLabel = (() => {
+    if (mode !== "explore" || focus.kind !== "component" || focusedComponent === undefined) {
+      return null;
+    }
+    const bbox = polygonBoundingBox(focusedComponent.polygon);
+    const centroid = polygonCentroid(focusedComponent.polygon);
+    const displayLabel = truncateSvgLabel(focusedComponent.label);
+    const labelPillWidth = Math.max(44, displayLabel.length * 7 + 16);
+    const cx = centroid[0] * planWidth;
+    // Place clearly above the component (or just inside top if near plan top edge) on topmost SVG layer so no room border bisects it.
+    const rawY = bbox.min_y * planHeight - 16 * invScale;
+    const pinnedY = Math.max(16 * invScale, rawY);
+    return (
+      <g
+        data-testid="pinned-component-label"
+        transform={`translate(${cx}, ${pinnedY}) scale(${invScale})`}
+        pointerEvents="none"
+      >
+        <rect
+          x={-labelPillWidth / 2}
+          y={-12}
+          width={labelPillWidth}
+          height={24}
+          rx={5}
+          className={styles.pinnedLabelPill}
+        />
+        <text x={0} y={4} textAnchor="middle" className={styles.pinnedLabelText}>
+          {displayLabel}
+        </text>
+      </g>
+    );
+  })();
 
   return (
     <div
@@ -1307,48 +1425,56 @@ export function BlueprintCanvas({
           </div>
         )}
 
-        <svg
-          className={styles.regionsSvg}
-          viewBox={`0 0 ${planWidth} ${planHeight}`}
-          width={planWidth}
-          height={planHeight}
-          role="presentation"
-        >
-          {showRoomBlur && imageUrl !== null && focusedRoom !== undefined && (
-            <>
-              <defs>
-                <clipPath id={clipId}>
-                  <polygon
-                    points={polygonToSvgPoints(focusedRoom.polygon, planWidth, planHeight)}
-                  />
-                </clipPath>
-              </defs>
-              <image
-                href={imageUrl}
-                x={0}
-                y={0}
-                width={planWidth}
-                height={planHeight}
-                clipPath={`url(#${clipId})`}
-                className={styles.sharpPlanSvgImage}
-                preserveAspectRatio="none"
+        {mode !== "edit" && (
+          <svg
+            className={styles.regionsSvg}
+            viewBox={`0 0 ${planWidth} ${planHeight}`}
+            width={planWidth}
+            height={planHeight}
+            role="presentation"
+          >
+            {showRoomBlur && imageUrl !== null && focusedRoom !== undefined && (
+              <>
+                <defs>
+                  <clipPath id={clipId}>
+                    <polygon
+                      points={polygonToSvgPoints(focusedRoom.polygon, planWidth, planHeight)}
+                    />
+                  </clipPath>
+                </defs>
+                <image
+                  href={imageUrl}
+                  x={0}
+                  y={0}
+                  width={planWidth}
+                  height={planHeight}
+                  clipPath={`url(#${clipId})`}
+                  className={styles.sharpPlanSvgImage}
+                  preserveAspectRatio="none"
+                />
+              </>
+            )}
+
+            {renderRoomTintLayer(backgroundRegions, true)}
+            {backgroundRegions.map((region) => renderRegionGroup(region, true))}
+
+            {hasExploreFocus && washPathD.length > 0 && (
+              <path
+                data-testid="focus-wash-layer"
+                d={washPathD}
+                fillRule="evenodd"
+                className={styles.washPath}
               />
-            </>
-          )}
+            )}
 
-          {backgroundRegions.map((region) => renderRegionGroup(region, true))}
+            {renderRoomTintLayer(foregroundRegions, false)}
+            {foregroundRegions.map((region) => renderRegionGroup(region, false))}
 
-          {hasExploreFocus && washPathD.length > 0 && (
-            <path
-              data-testid="focus-wash-layer"
-              d={washPathD}
-              fillRule="evenodd"
-              className={styles.washPath}
-            />
-          )}
+            {pinnedFocusedComponentLabel}
+          </svg>
+        )}
 
-          {foregroundRegions.map((region) => renderRegionGroup(region, false))}
-        </svg>
+        <div ref={setEditStageMountEl} className={styles.editStageLayer} />
       </div>
 
       {editOverlaySlot !== undefined && (
@@ -1357,12 +1483,13 @@ export function BlueprintCanvas({
             transform: committedTransform,
             planWidth,
             planHeight,
+            stageMountEl: editStageMountEl,
             screenToNormalized,
           })}
         </div>
       )}
 
-      {imageUrl === null && (
+      {imageUrl === null && !hideMissingImageBanner && mode !== "edit" && (
         <div
           className={styles.missingImageBanner}
           data-canvas-ui="true"
@@ -1374,6 +1501,9 @@ export function BlueprintCanvas({
             {missingImageReason === "not_in_backup"
               ? "Not included in backup"
               : "Not on this device"}
+          </p>
+          <p className={styles.missingImageHint}>
+            Restoring images keeps your tasks, rooms, and regions untouched.
           </p>
           <div className={styles.missingImageActions}>
             {onReuploadImage !== undefined && (

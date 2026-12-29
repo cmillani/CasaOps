@@ -62,6 +62,7 @@ import {
   EXECUTION_TYPE_LABELS,
   PRIORITY_LABELS,
 } from "../format/labels";
+import { getLiveStatusPill } from "../format/status";
 import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ActivityTimelineSection } from "../timeline/ActivityTimelineSection";
@@ -223,54 +224,6 @@ function priorityClassName(priority: Priority): string {
       return styles.priorityP2 ?? "";
     case "P3":
       return styles.priorityP3 ?? "";
-  }
-}
-
-function getLiveStatusPill(
-  graph: CasaOpsGraph,
-  derived: DerivedGraphState,
-  entityId: EntityId,
-): string {
-  const lookup = getEntity(graph, entityId);
-  if (lookup === null) {
-    return "Missing";
-  }
-  switch (lookup.type) {
-    case "task": {
-      const task = lookup.entity;
-      const d = derived.tasks[entityId];
-      if (task.status === "done") return "Done";
-      if (task.status === "canceled") return "Canceled";
-      if (task.status === "deferred") return "Paused";
-      if (d?.is_effectively_deferred) return "Paused";
-      if (d?.is_blocked) return "Blocked";
-      if (task.ball_in_court === "external") return "Waiting";
-      return task.status === "in_progress" ? "In Progress" : "To Do";
-    }
-    case "deliverable": {
-      const deliv = lookup.entity;
-      const d = derived.deliverables[entityId];
-      if (deliv.status === "done") return "Done";
-      if (deliv.status === "canceled") return "Canceled";
-      if (deliv.status === "deferred") return "Paused";
-      if (d?.is_blocked) return "Blocked";
-      return deliv.status === "in_progress" ? "In Progress" : "Planned";
-    }
-    case "gate": {
-      const gate = lookup.entity;
-      const d = derived.gates[entityId];
-      if (gate.status === "unlocked") return "Unlocked";
-      if (d?.is_blocked || (d !== undefined && d.locked_sub_gate_count > 0)) return "Blocked";
-      return "Locked";
-    }
-    case "space":
-      return "Space";
-    case "bundle":
-      return "Bundle";
-    case "contact":
-      return "Contact";
-    case "fixture":
-      return "Fixture";
   }
 }
 
@@ -438,6 +391,7 @@ export function EntityInspectionDrawer({
   const [isTimelineDirty, setIsTimelineDirty] = useState(false);
   const [timelineDraftText, setTimelineDraftText] = useState("");
   const [isTargetsPickerOpen, setIsTargetsPickerOpen] = useState(false);
+  const [isFixtureTargetPickerOpen, setIsFixtureTargetPickerOpen] = useState(false);
   const [fixtureNotesDraft, setFixtureNotesDraft] = useState("");
   const [fixtureNotesEntityId, setFixtureNotesEntityId] = useState<EntityId | null>(null);
 
@@ -501,6 +455,10 @@ export function EntityInspectionDrawer({
       setIsSpecsCardDirty(false);
       setIsTimelineDirty(false);
       setTimelineDraftText("");
+      setIsTargetsPickerOpen(false);
+      setIsFixtureTargetPickerOpen(false);
+      setFixtureNotesEntityId(null);
+      setFixtureNotesDraft("");
       setConfirmDiscardAction(null);
       setIsOverflowOpen(false);
       setIsCheckInEditorOpen(false);
@@ -549,12 +507,19 @@ export function EntityInspectionDrawer({
   const isNotesDirty = notesEditor !== null && notesEditor.draft !== notesEditor.baseline;
   const isContactDirty =
     contactEditor !== null && isContactDraftDifferent(contactEditor.draft, contactEditor.baseline);
+  const isFixtureNotesDirty =
+    lookup?.type === "fixture" &&
+    fixtureNotesEntityId === entityId &&
+    fixtureNotesDraft !== (lookup.entity.notes ?? "");
   const hasTimelineDraftText = timelineDraftText.trim() !== "";
+  const hasFixtureNotesRecoveryDraft =
+    fixtureNotesEntityId === entityId && fixtureNotesDraft.trim() !== "";
   const isAnyEditorDirty =
     isTitleDirty ||
     isDescDirty ||
     isNotesDirty ||
     isContactDirty ||
+    isFixtureNotesDirty ||
     isSpecsCardDirty ||
     isTimelineDirty;
   const hasRecoveryDraftOpen =
@@ -563,6 +528,7 @@ export function EntityInspectionDrawer({
       descEditor !== null ||
       notesEditor !== null ||
       contactEditor !== null ||
+      hasFixtureNotesRecoveryDraft ||
       hasTimelineDraftText);
   const isEffectiveDirty = isOpen && (isAnyEditorDirty || hasRecoveryDraftOpen);
 
@@ -611,6 +577,8 @@ export function EntityInspectionDrawer({
     setDescEditor(null);
     setNotesEditor(null);
     setContactEditor(null);
+    setFixtureNotesEntityId(null);
+    setFixtureNotesDraft("");
     setIsSpecsCardDirty(false);
     setIsTimelineDirty(false);
     setTimelineDraftText("");
@@ -660,11 +628,20 @@ export function EntityInspectionDrawer({
           descEditor !== null ||
           notesEditor !== null ||
           contactEditor !== null ||
+          hasFixtureNotesRecoveryDraft ||
           hasTimelineDraftText;
         if (hasRecoveryDraft) {
           return;
         }
         closeInspectEntity();
+        return;
+      }
+      if (isTargetsPickerOpen) {
+        setIsTargetsPickerOpen(false);
+        return;
+      }
+      if (isFixtureTargetPickerOpen) {
+        setIsFixtureTargetPickerOpen(false);
         return;
       }
       if (titleEditor !== null) {
@@ -681,6 +658,11 @@ export function EntityInspectionDrawer({
       }
       if (contactEditor !== null) {
         setContactEditor(null);
+        return;
+      }
+      if (isFixtureNotesDirty) {
+        setFixtureNotesEntityId(null);
+        setFixtureNotesDraft("");
         return;
       }
       if (isSpecsCardDirty || isTimelineDirty) {
@@ -701,11 +683,15 @@ export function EntityInspectionDrawer({
     isOverflowOpen,
     isCheckInEditorOpen,
     contactRowCheckInId,
+    isTargetsPickerOpen,
+    isFixtureTargetPickerOpen,
     titleEditor,
     descEditor,
     notesEditor,
     contactEditor,
     lookup,
+    isFixtureNotesDirty,
+    hasFixtureNotesRecoveryDraft,
     isSpecsCardDirty,
     isTimelineDirty,
     hasTimelineDraftText,
@@ -2691,47 +2677,53 @@ export function EntityInspectionDrawer({
                 <>
                   <section className={styles.section}>
                     <h3 className={styles.sectionTitle}>Fixture Details</h3>
-                    <label className={styles.fieldLabel}>
-                      <span>Fixture kind</span>
-                      <select
-                        aria-label="Fixture kind"
-                        className={styles.selectInput}
-                        value={fixture.kind}
-                        disabled={isBusy}
-                        onChange={(event) => {
-                          void updateFixtureFields(fixture.id, {
-                            kind: event.target.value as FixtureKind,
-                          });
-                        }}
-                      >
-                        {fixtureKindOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className={styles.metaGrid}>
+                      <div className={styles.metaItem}>
+                        <label className={styles.metaLabel}>
+                          <span>Fixture kind</span>
+                          <select
+                            aria-label="Fixture kind"
+                            className={styles.select}
+                            value={fixture.kind}
+                            disabled={isBusy}
+                            onChange={(event) => {
+                              void updateFixtureFields(fixture.id, {
+                                kind: event.target.value as FixtureKind,
+                              });
+                            }}
+                          >
+                            {fixtureKindOptions.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
 
-                    <label className={styles.fieldLabel}>
-                      <span>Room / Space</span>
-                      <select
-                        aria-label="Fixture space"
-                        className={styles.selectInput}
-                        value={fixture.space_id}
-                        disabled={isBusy}
-                        onChange={(event) => {
-                          void updateFixtureFields(fixture.id, {
-                            space_id: event.target.value,
-                          });
-                        }}
-                      >
-                        {sortedSpaces.map((sp) => (
-                          <option key={sp.id} value={sp.id}>
-                            {sp.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      <div className={styles.metaItem}>
+                        <label className={styles.metaLabel}>
+                          <span>Room / Space</span>
+                          <select
+                            aria-label="Fixture space"
+                            className={styles.select}
+                            value={fixture.space_id}
+                            disabled={isBusy}
+                            onChange={(event) => {
+                              void updateFixtureFields(fixture.id, {
+                                space_id: event.target.value,
+                              });
+                            }}
+                          >
+                            {sortedSpaces.map((sp) => (
+                              <option key={sp.id} value={sp.id}>
+                                {sp.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
 
                     {mismatch !== undefined && expectedRoomTitle !== null && (
                       <div className={styles.actionBar}>
@@ -2755,7 +2747,7 @@ export function EntityInspectionDrawer({
                     <h3 className={styles.sectionTitle}>Notes</h3>
                     <textarea
                       aria-label="Fixture notes"
-                      className={styles.textareaInput}
+                      className={styles.textarea}
                       rows={3}
                       value={notesValue}
                       onChange={(event) => {
@@ -2780,12 +2772,74 @@ export function EntityInspectionDrawer({
                           >
                             Save Notes
                           </button>
+                          <button
+                            type="button"
+                            className={styles.secondaryButton}
+                            disabled={isBusy}
+                            onClick={() => {
+                              setFixtureNotesEntityId(null);
+                              setFixtureNotesDraft("");
+                            }}
+                          >
+                            Cancel
+                          </button>
                         </div>
                       )}
                   </section>
 
                   <section className={styles.section}>
-                    <h3 className={styles.sectionTitle}>Deliverables targeting this fixture</h3>
+                    <div className={styles.sectionHeader}>
+                      <h3 className={styles.sectionTitle}>Deliverables targeting this fixture</h3>
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        disabled={isBusy}
+                        onClick={() => setIsFixtureTargetPickerOpen((prev) => !prev)}
+                      >
+                        {isFixtureTargetPickerOpen ? "Close" : "+ Link"}
+                      </button>
+                    </div>
+                    {isFixtureTargetPickerOpen &&
+                      (() => {
+                        const linkedSet = new Set(targetingDeliverableIds);
+                        const availableDeliverables = Object.values(graph.deliverables)
+                          .filter(
+                            (d) =>
+                              !linkedSet.has(d.id) &&
+                              d.status !== "done" &&
+                              d.status !== "canceled",
+                          )
+                          .sort((a, b) => a.title.localeCompare(b.title));
+                        return availableDeliverables.length > 0 ? (
+                          <div className={styles.actionBar}>
+                            <select
+                              aria-label="Link deliverable to fixture"
+                              className={styles.select}
+                              defaultValue=""
+                              disabled={isBusy}
+                              onChange={(event) => {
+                                const delivId = event.target.value;
+                                if (delivId !== "") {
+                                  void addTargetsEdge(delivId, fixture.id).then((okRes) => {
+                                    if (okRes) setIsFixtureTargetPickerOpen(false);
+                                  });
+                                }
+                              }}
+                            >
+                              <option value="">Choose deliverable to link…</option>
+                              {availableDeliverables.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <p className={styles.mutedText}>
+                            All open deliverables are already linked to this fixture.
+                          </p>
+                        );
+                      })()}
                     {targetingDeliverableIds.length > 0 ? (
                       <div className={styles.chipList}>
                         {targetingDeliverableIds.map((delivId) =>
@@ -3488,7 +3542,7 @@ export function EntityInspectionDrawer({
                           {isTargetsPickerOpen && availableFixturesToTarget.length > 0 && (
                             <select
                               aria-label="Select fixture to target"
-                              className={styles.selectInput}
+                              className={styles.select}
                               defaultValue=""
                               onChange={(event) => {
                                 const nextFixtureId = event.target.value;
@@ -4432,360 +4486,451 @@ export function EntityInspectionDrawer({
             })()}
 
           {/* Details & Hybrid Calm Editing (AC-9) */}
-          <section className={styles.section}>
-            <div className={styles.sectionHeader}>
-              <h3 className={styles.sectionTitle}>Details</h3>
-              {lookup.type === "contact" &&
-                contactEditor === null &&
-                currentContactDetails !== null && (
-                  <button
-                    type="button"
-                    className={styles.compactButton}
-                    onClick={() =>
-                      setContactEditor({
-                        baseline: currentContactDetails,
-                        draft: { ...currentContactDetails },
-                      })
-                    }
-                  >
-                    Edit Contact Details
-                  </button>
-                )}
-            </div>
-
-            {/* Free-text Description editor for non-Contact entities */}
-            {lookup.type !== "contact" && currentDescription !== null && (
-              <div>
-                {descEditor !== null ? (
-                  <form
-                    className={styles.fieldForm}
-                    onSubmit={(event) => {
-                      void submitDescriptionEdit(event);
-                    }}
-                  >
-                    {descRemoteChanged && (
-                      <div className={styles.staleBanner} role="status">
-                        <p className={styles.staleBannerText}>
-                          Updated in another tab — Save replaces the newer text, or Discard &amp;
-                          Load Latest.
-                        </p>
-                        <div className={styles.titleEditActions}>
-                          <button
-                            type="button"
-                            className={styles.secondaryButton}
-                            onClick={() =>
-                              setDescEditor({
-                                baseline: currentDescription,
-                                draft: currentDescription,
-                              })
-                            }
-                          >
-                            Discard &amp; Load Latest
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <label className={styles.metaLabel} htmlFor={`desc-${entityId}`}>
-                      Description
-                    </label>
-                    <textarea
-                      id={`desc-${entityId}`}
-                      aria-label="Description"
-                      className={styles.textarea}
-                      value={descEditor.draft}
-                      onChange={(event) =>
-                        setDescEditor((prev) =>
-                          prev !== null ? { ...prev, draft: event.target.value } : prev,
-                        )
-                      }
-                    />
-                    <div className={styles.titleEditActions}>
-                      <button
-                        type="submit"
-                        className={styles.primaryButton}
-                        disabled={isBusy || (!isDescDirty && !descRemoteChanged)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryButton}
-                        onClick={() => setDescEditor(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className={styles.sectionHeader}>
-                    {currentDescription.trim() !== "" ? (
-                      <p className={styles.metaValue}>{currentDescription}</p>
-                    ) : (
-                      <span className={styles.mutedText}>No description yet.</span>
-                    )}
+          {lookup.type !== "fixture" && (
+            <section className={styles.section}>
+              <div className={styles.sectionHeader}>
+                <h3 className={styles.sectionTitle}>Details</h3>
+                {lookup.type === "contact" &&
+                  contactEditor === null &&
+                  currentContactDetails !== null && (
                     <button
                       type="button"
                       className={styles.compactButton}
-                      aria-label="Edit description"
                       onClick={() =>
-                        setDescEditor({
-                          baseline: currentDescription,
-                          draft: currentDescription,
+                        setContactEditor({
+                          baseline: currentContactDetails,
+                          draft: { ...currentContactDetails },
                         })
                       }
                     >
-                      {currentDescription.trim() !== "" ? "Edit description" : "+ Add description"}
+                      Edit Contact Details
                     </button>
-                  </div>
-                )}
+                  )}
               </div>
-            )}
 
-            {/* Structured Controls Grid (Immediate Commit + [Undo]) */}
-            <div className={styles.metaGrid}>
-              {(lookup.type === "task" ||
-                lookup.type === "deliverable" ||
-                lookup.type === "gate") && (
-                <div className={styles.metaItem}>
-                  <label className={styles.metaLabel} htmlFor={`priority-${entityId}`}>
-                    Priority
-                  </label>
-                  <select
-                    id={`priority-${entityId}`}
-                    aria-label="Priority"
-                    className={styles.select}
-                    value={lookup.entity.priority ?? ""}
-                    disabled={isBusy}
-                    onChange={(event) => {
-                      const raw = event.target.value;
-                      if (lookup.type === "task") {
-                        void updateTaskFields(entityId, { priority: raw as Priority });
-                      } else if (lookup.type === "deliverable") {
-                        void updateDeliverableFields(entityId, { priority: raw as Priority });
-                      } else {
-                        void updateGateFields(entityId, {
-                          priority: raw === "" ? null : (raw as Priority),
-                        });
-                      }
-                    }}
-                  >
-                    {lookup.type === "gate" && <option value="">None (Inherited)</option>}
-                    {PRIORITIES.map((p) => (
-                      <option key={p} value={p}>
-                        {PRIORITY_LABELS[p].short}
-                      </option>
-                    ))}
-                  </select>
+              {/* Free-text Description editor for non-Contact entities */}
+              {lookup.type !== "contact" && currentDescription !== null && (
+                <div>
+                  {descEditor !== null ? (
+                    <form
+                      className={styles.fieldForm}
+                      onSubmit={(event) => {
+                        void submitDescriptionEdit(event);
+                      }}
+                    >
+                      {descRemoteChanged && (
+                        <div className={styles.staleBanner} role="status">
+                          <p className={styles.staleBannerText}>
+                            Updated in another tab — Save replaces the newer text, or Discard &amp;
+                            Load Latest.
+                          </p>
+                          <div className={styles.titleEditActions}>
+                            <button
+                              type="button"
+                              className={styles.secondaryButton}
+                              onClick={() =>
+                                setDescEditor({
+                                  baseline: currentDescription,
+                                  draft: currentDescription,
+                                })
+                              }
+                            >
+                              Discard &amp; Load Latest
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      <label className={styles.metaLabel} htmlFor={`desc-${entityId}`}>
+                        Description
+                      </label>
+                      <textarea
+                        id={`desc-${entityId}`}
+                        aria-label="Description"
+                        className={styles.textarea}
+                        value={descEditor.draft}
+                        onChange={(event) =>
+                          setDescEditor((prev) =>
+                            prev !== null ? { ...prev, draft: event.target.value } : prev,
+                          )
+                        }
+                      />
+                      <div className={styles.titleEditActions}>
+                        <button
+                          type="submit"
+                          className={styles.primaryButton}
+                          disabled={isBusy || (!isDescDirty && !descRemoteChanged)}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() => setDescEditor(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className={styles.sectionHeader}>
+                      {currentDescription.trim() !== "" ? (
+                        <p className={styles.metaValue}>{currentDescription}</p>
+                      ) : (
+                        <span className={styles.mutedText}>No description yet.</span>
+                      )}
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        aria-label="Edit description"
+                        onClick={() =>
+                          setDescEditor({
+                            baseline: currentDescription,
+                            draft: currentDescription,
+                          })
+                        }
+                      >
+                        {currentDescription.trim() !== ""
+                          ? "Edit description"
+                          : "+ Add description"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {lookup.type === "task" && (
-                <>
+              {/* Structured Controls Grid (Immediate Commit + [Undo]) */}
+              <div className={styles.metaGrid}>
+                {(lookup.type === "task" ||
+                  lookup.type === "deliverable" ||
+                  lookup.type === "gate") && (
                   <div className={styles.metaItem}>
-                    <label className={styles.metaLabel} htmlFor={`exec-${entityId}`}>
-                      Execution Type
+                    <label className={styles.metaLabel} htmlFor={`priority-${entityId}`}>
+                      Priority
                     </label>
                     <select
-                      id={`exec-${entityId}`}
-                      aria-label="Execution Type"
+                      id={`priority-${entityId}`}
+                      aria-label="Priority"
                       className={styles.select}
-                      value={lookup.entity.execution_type ?? ""}
+                      value={lookup.entity.priority ?? ""}
                       disabled={isBusy}
                       onChange={(event) => {
                         const raw = event.target.value;
-                        void updateTaskFields(entityId, {
-                          execution_type: raw === "" ? null : (raw as ExecutionType),
-                        });
+                        if (lookup.type === "task") {
+                          void updateTaskFields(entityId, { priority: raw as Priority });
+                        } else if (lookup.type === "deliverable") {
+                          void updateDeliverableFields(entityId, { priority: raw as Priority });
+                        } else {
+                          void updateGateFields(entityId, {
+                            priority: raw === "" ? null : (raw as Priority),
+                          });
+                        }
                       }}
                     >
-                      <option value="">{EXECUTION_TYPE_LABELS.tbd}</option>
-                      {EXECUTION_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {EXECUTION_TYPE_LABELS[type]}
+                      {lookup.type === "gate" && <option value="">None (Inherited)</option>}
+                      {PRIORITIES.map((p) => (
+                        <option key={p} value={p}>
+                          {PRIORITY_LABELS[p].short}
                         </option>
                       ))}
                     </select>
                   </div>
+                )}
 
-                  <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
-                    <span className={styles.metaLabel}>Turn</span>
-                    <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
-                      {(["me", "external"] as const).map((owner) => {
-                        const isActive = lookup.entity.ball_in_court === owner;
-                        return (
-                          <button
-                            key={owner}
-                            type="button"
-                            aria-pressed={isActive}
-                            disabled={isBusy || isResolved}
-                            className={`${styles.turnSegmentButton} ${
-                              isActive ? styles.turnSegmentButtonActive : ""
-                            }`}
-                            onClick={() => {
-                              if (!isActive) {
-                                void setEntityBallInCourt(entityId, owner);
-                              }
-                            }}
-                          >
-                            {BALL_IN_COURT_LABELS[owner]}
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                  </div>
-                </>
-              )}
-
-              {lookup.type === "gate" && (
-                <>
-                  <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
-                    <span className={styles.metaLabel}>Turn</span>
-                    <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
-                      {(["me", "external", "none"] as const).map((owner) => {
-                        const isActive = lookup.entity.ball_in_court === owner;
-                        return (
-                          <button
-                            key={owner}
-                            type="button"
-                            aria-pressed={isActive}
-                            disabled={isBusy || isResolved}
-                            className={`${styles.turnSegmentButton} ${
-                              isActive ? styles.turnSegmentButtonActive : ""
-                            }`}
-                            onClick={() => {
-                              if (isActive) {
-                                return;
-                              }
-                              const currentOwner = lookup.entity.ball_in_court;
-                              if (
-                                (currentOwner === "me" && owner === "none") ||
-                                (currentOwner === "none" && owner === "me")
-                              ) {
-                                void setEntityBallInCourt(entityId, owner, {
-                                  preserveFollowUpDate: true,
-                                });
-                              } else {
-                                void setEntityBallInCourt(entityId, owner);
-                              }
-                            }}
-                          >
-                            {BALL_IN_COURT_LABELS[owner]}
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                    <span className={styles.helperNote}>Waits for date or outside event</span>
-                  </div>
-
-                  <div className={styles.metaItem}>
-                    <label className={styles.metaLabel} htmlFor={`unlock-date-${entityId}`}>
-                      Unlock Date
-                    </label>
-                    <div className={styles.actionBar}>
-                      <input
-                        id={`unlock-date-${entityId}`}
-                        type="date"
-                        aria-label="Unlock Date"
-                        className={styles.dateInput}
-                        value={lookup.entity.unlock_date ?? ""}
-                        disabled={isBusy || isResolved}
+                {lookup.type === "task" && (
+                  <>
+                    <div className={styles.metaItem}>
+                      <label className={styles.metaLabel} htmlFor={`exec-${entityId}`}>
+                        Execution Type
+                      </label>
+                      <select
+                        id={`exec-${entityId}`}
+                        aria-label="Execution Type"
+                        className={styles.select}
+                        value={lookup.entity.execution_type ?? ""}
+                        disabled={isBusy}
                         onChange={(event) => {
-                          const val = event.target.value;
-                          if (val === "") {
-                            void updateGateUnlockDate(entityId, null);
-                          } else if (ISO_DATE_RE.test(val)) {
-                            void updateGateUnlockDate(entityId, val);
-                          }
+                          const raw = event.target.value;
+                          void updateTaskFields(entityId, {
+                            execution_type: raw === "" ? null : (raw as ExecutionType),
+                          });
                         }}
-                      />
-                      {lookup.entity.unlock_date !== null && (
-                        <button
-                          type="button"
-                          className={styles.compactButton}
+                      >
+                        <option value="">{EXECUTION_TYPE_LABELS.tbd}</option>
+                        {EXECUTION_TYPES.map((type) => (
+                          <option key={type} value={type}>
+                            {EXECUTION_TYPE_LABELS[type]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                      <span className={styles.metaLabel}>Turn</span>
+                      <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
+                        {(["me", "external"] as const).map((owner) => {
+                          const isActive = lookup.entity.ball_in_court === owner;
+                          return (
+                            <button
+                              key={owner}
+                              type="button"
+                              aria-pressed={isActive}
+                              disabled={isBusy || isResolved}
+                              className={`${styles.turnSegmentButton} ${
+                                isActive ? styles.turnSegmentButtonActive : ""
+                              }`}
+                              onClick={() => {
+                                if (!isActive) {
+                                  void setEntityBallInCourt(entityId, owner);
+                                }
+                              }}
+                            >
+                              {BALL_IN_COURT_LABELS[owner]}
+                            </button>
+                          );
+                        })}
+                      </fieldset>
+                    </div>
+                  </>
+                )}
+
+                {lookup.type === "gate" && (
+                  <>
+                    <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                      <span className={styles.metaLabel}>Turn</span>
+                      <fieldset className={styles.turnSegmentedControl} aria-label="Turn">
+                        {(["me", "external", "none"] as const).map((owner) => {
+                          const isActive = lookup.entity.ball_in_court === owner;
+                          return (
+                            <button
+                              key={owner}
+                              type="button"
+                              aria-pressed={isActive}
+                              disabled={isBusy || isResolved}
+                              className={`${styles.turnSegmentButton} ${
+                                isActive ? styles.turnSegmentButtonActive : ""
+                              }`}
+                              onClick={() => {
+                                if (isActive) {
+                                  return;
+                                }
+                                const currentOwner = lookup.entity.ball_in_court;
+                                if (
+                                  (currentOwner === "me" && owner === "none") ||
+                                  (currentOwner === "none" && owner === "me")
+                                ) {
+                                  void setEntityBallInCourt(entityId, owner, {
+                                    preserveFollowUpDate: true,
+                                  });
+                                } else {
+                                  void setEntityBallInCourt(entityId, owner);
+                                }
+                              }}
+                            >
+                              {BALL_IN_COURT_LABELS[owner]}
+                            </button>
+                          );
+                        })}
+                      </fieldset>
+                      <span className={styles.helperNote}>Waits for date or outside event</span>
+                    </div>
+
+                    <div className={styles.metaItem}>
+                      <label className={styles.metaLabel} htmlFor={`unlock-date-${entityId}`}>
+                        Unlock Date
+                      </label>
+                      <div className={styles.actionBar}>
+                        <input
+                          id={`unlock-date-${entityId}`}
+                          type="date"
+                          aria-label="Unlock Date"
+                          className={styles.dateInput}
+                          value={lookup.entity.unlock_date ?? ""}
                           disabled={isBusy || isResolved}
-                          onClick={() => {
-                            void updateGateUnlockDate(entityId, null);
+                          onChange={(event) => {
+                            const val = event.target.value;
+                            if (val === "") {
+                              void updateGateUnlockDate(entityId, null);
+                            } else if (ISO_DATE_RE.test(val)) {
+                              void updateGateUnlockDate(entityId, val);
+                            }
                           }}
-                        >
-                          Clear date
-                        </button>
+                        />
+                        {lookup.entity.unlock_date !== null && (
+                          <button
+                            type="button"
+                            className={styles.compactButton}
+                            disabled={isBusy || isResolved}
+                            onClick={() => {
+                              void updateGateUnlockDate(entityId, null);
+                            }}
+                          >
+                            Clear date
+                          </button>
+                        )}
+                      </div>
+                      {lookup.entity.unlock_date !== null && (
+                        <span className={styles.helperNote}>
+                          {formatUnlockDate(lookup.entity.unlock_date, today).text}
+                        </span>
                       )}
                     </div>
-                    {lookup.entity.unlock_date !== null && (
-                      <span className={styles.helperNote}>
-                        {formatUnlockDate(lookup.entity.unlock_date, today).text}
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
+                  </>
+                )}
 
-              {lookup.type === "bundle" && (
-                <div className={styles.metaItem}>
-                  <label className={styles.metaLabel} htmlFor={`bundle-kind-${entityId}`}>
-                    Bundle Type
-                  </label>
-                  <select
-                    id={`bundle-kind-${entityId}`}
-                    aria-label="Bundle Type"
-                    className={styles.select}
-                    value={lookup.entity.kind}
-                    disabled={isBusy}
-                    onChange={(event) => {
-                      void updateBundleFields(entityId, {
-                        kind: event.target.value as BundleKind,
-                      });
-                    }}
-                  >
-                    {BUNDLE_KINDS.map((kind) => (
-                      <option key={kind} value={kind}>
-                        {BUNDLE_KIND_LABELS[kind]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {checkInEntityType !== null && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>Check-In Date</span>
-                  <div className={styles.actionBar}>
-                    <span className={styles.metaValue}>
-                      {currentFollowUpDate !== null
-                        ? formatCheckInDate(currentFollowUpDate, today, "waiting").text
-                        : "None set"}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.iconButton}
-                      aria-label="Edit check-in date"
-                      disabled={isBusy || isResolved}
-                      onClick={() => setIsCheckInEditorOpen((prev) => !prev)}
+                {lookup.type === "bundle" && (
+                  <div className={styles.metaItem}>
+                    <label className={styles.metaLabel} htmlFor={`bundle-kind-${entityId}`}>
+                      Bundle Type
+                    </label>
+                    <select
+                      id={`bundle-kind-${entityId}`}
+                      aria-label="Bundle Type"
+                      className={styles.select}
+                      value={lookup.entity.kind}
+                      disabled={isBusy}
+                      onChange={(event) => {
+                        void updateBundleFields(entityId, {
+                          kind: event.target.value as BundleKind,
+                        });
+                      }}
                     >
-                      <Calendar size={15} aria-hidden="true" />
-                    </button>
+                      {BUNDLE_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                          {BUNDLE_KIND_LABELS[kind]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
+                )}
+
+                {checkInEntityType !== null && (
+                  <div className={styles.metaItem}>
+                    <span className={styles.metaLabel}>Check-In Date</span>
+                    <div className={styles.actionBar}>
+                      <span className={styles.metaValue}>
+                        {currentFollowUpDate !== null
+                          ? formatCheckInDate(currentFollowUpDate, today, "waiting").text
+                          : "None set"}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        aria-label="Edit check-in date"
+                        disabled={isBusy || isResolved}
+                        onClick={() => setIsCheckInEditorOpen((prev) => !prev)}
+                      >
+                        <Calendar size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {lookup.type === "gate" && derivedGate?.is_delegated === true && (
+                <p className={styles.helperNote}>
+                  Tracked by action(s) below — update follow-ups there unless setting a gate
+                  reminder.
+                </p>
+              )}
+
+              {/* Bundle Notes calm free-text editor */}
+              {lookup.type === "bundle" && currentBundleNotes !== null && (
+                <div>
+                  {notesEditor !== null ? (
+                    <form
+                      className={styles.fieldForm}
+                      onSubmit={(event) => {
+                        void submitBundleNotesEdit(event);
+                      }}
+                    >
+                      {notesRemoteChanged && (
+                        <div className={styles.staleBanner} role="status">
+                          <p className={styles.staleBannerText}>
+                            Updated in another tab — Save replaces the newer text, or Discard &amp;
+                            Load Latest.
+                          </p>
+                          <div className={styles.titleEditActions}>
+                            <button
+                              type="button"
+                              className={styles.secondaryButton}
+                              onClick={() =>
+                                setNotesEditor({
+                                  baseline: currentBundleNotes,
+                                  draft: currentBundleNotes,
+                                })
+                              }
+                            >
+                              Discard &amp; Load Latest
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      <label className={styles.metaLabel} htmlFor={`bundle-notes-${entityId}`}>
+                        Notes
+                      </label>
+                      <textarea
+                        id={`bundle-notes-${entityId}`}
+                        aria-label="Bundle notes"
+                        className={styles.textarea}
+                        value={notesEditor.draft}
+                        onChange={(event) =>
+                          setNotesEditor((prev) =>
+                            prev !== null ? { ...prev, draft: event.target.value } : prev,
+                          )
+                        }
+                      />
+                      <div className={styles.titleEditActions}>
+                        <button
+                          type="submit"
+                          className={styles.primaryButton}
+                          disabled={isBusy || (!isNotesDirty && !notesRemoteChanged)}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() => setNotesEditor(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className={styles.sectionHeader}>
+                      <div className={styles.metaItem}>
+                        <span className={styles.metaLabel}>Notes</span>
+                        <span className={styles.metaValue}>
+                          {currentBundleNotes.trim() !== "" ? currentBundleNotes : "No notes yet."}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        onClick={() =>
+                          setNotesEditor({
+                            baseline: currentBundleNotes,
+                            draft: currentBundleNotes,
+                          })
+                        }
+                      >
+                        {currentBundleNotes.trim() !== "" ? "Edit notes" : "+ Add notes"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
 
-            {lookup.type === "gate" && derivedGate?.is_delegated === true && (
-              <p className={styles.helperNote}>
-                Tracked by action(s) below — update follow-ups there unless setting a gate reminder.
-              </p>
-            )}
-
-            {/* Bundle Notes calm free-text editor */}
-            {lookup.type === "bundle" && currentBundleNotes !== null && (
-              <div>
-                {notesEditor !== null ? (
+              {/* Contact multi-field details display & calm editor */}
+              {lookup.type === "contact" &&
+                (contactEditor !== null && currentContactDetails !== null ? (
                   <form
                     className={styles.fieldForm}
                     onSubmit={(event) => {
-                      void submitBundleNotesEdit(event);
+                      void submitContactDetailsEdit(event);
                     }}
                   >
-                    {notesRemoteChanged && (
+                    {contactRemoteChanged && (
                       <div className={styles.staleBanner} role="status">
                         <p className={styles.staleBannerText}>
                           Updated in another tab — Save replaces the newer text, or Discard &amp;
@@ -4796,9 +4941,9 @@ export function EntityInspectionDrawer({
                             type="button"
                             className={styles.secondaryButton}
                             onClick={() =>
-                              setNotesEditor({
-                                baseline: currentBundleNotes,
-                                draft: currentBundleNotes,
+                              setContactEditor({
+                                baseline: currentContactDetails,
+                                draft: { ...currentContactDetails },
                               })
                             }
                           >
@@ -4807,262 +4952,176 @@ export function EntityInspectionDrawer({
                         </div>
                       </div>
                     )}
-                    <label className={styles.metaLabel} htmlFor={`bundle-notes-${entityId}`}>
-                      Notes
-                    </label>
-                    <textarea
-                      id={`bundle-notes-${entityId}`}
-                      aria-label="Bundle notes"
-                      className={styles.textarea}
-                      value={notesEditor.draft}
-                      onChange={(event) =>
-                        setNotesEditor((prev) =>
-                          prev !== null ? { ...prev, draft: event.target.value } : prev,
-                        )
-                      }
-                    />
+                    <div className={styles.formField}>
+                      <label className={styles.metaLabel} htmlFor={`contact-role-${entityId}`}>
+                        Role / Trade
+                      </label>
+                      <input
+                        id={`contact-role-${entityId}`}
+                        type="text"
+                        className={styles.textInput}
+                        value={contactEditor.draft.role_or_trade}
+                        onChange={(event) =>
+                          setContactEditor((prev) =>
+                            prev !== null
+                              ? {
+                                  ...prev,
+                                  draft: { ...prev.draft, role_or_trade: event.target.value },
+                                }
+                              : prev,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className={styles.formField}>
+                      <label className={styles.metaLabel} htmlFor={`contact-phone-${entityId}`}>
+                        Phone
+                      </label>
+                      <input
+                        id={`contact-phone-${entityId}`}
+                        type="tel"
+                        className={styles.textInput}
+                        value={contactEditor.draft.phone}
+                        onChange={(event) =>
+                          setContactEditor((prev) =>
+                            prev !== null
+                              ? { ...prev, draft: { ...prev.draft, phone: event.target.value } }
+                              : prev,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className={styles.formField}>
+                      <label className={styles.metaLabel} htmlFor={`contact-email-${entityId}`}>
+                        Email
+                      </label>
+                      <input
+                        id={`contact-email-${entityId}`}
+                        type="email"
+                        className={styles.textInput}
+                        value={contactEditor.draft.email}
+                        onChange={(event) =>
+                          setContactEditor((prev) =>
+                            prev !== null
+                              ? { ...prev, draft: { ...prev.draft, email: event.target.value } }
+                              : prev,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className={styles.formField}>
+                      <label className={styles.metaLabel} htmlFor={`contact-notes-${entityId}`}>
+                        Notes
+                      </label>
+                      <textarea
+                        id={`contact-notes-${entityId}`}
+                        className={styles.textarea}
+                        value={contactEditor.draft.notes}
+                        onChange={(event) =>
+                          setContactEditor((prev) =>
+                            prev !== null
+                              ? { ...prev, draft: { ...prev.draft, notes: event.target.value } }
+                              : prev,
+                          )
+                        }
+                      />
+                    </div>
                     <div className={styles.titleEditActions}>
                       <button
                         type="submit"
                         className={styles.primaryButton}
-                        disabled={isBusy || (!isNotesDirty && !notesRemoteChanged)}
+                        disabled={isBusy || (!isContactDirty && !contactRemoteChanged)}
                       >
                         Save
                       </button>
                       <button
                         type="button"
                         className={styles.secondaryButton}
-                        onClick={() => setNotesEditor(null)}
+                        onClick={() => setContactEditor(null)}
                       >
                         Cancel
                       </button>
                     </div>
                   </form>
                 ) : (
-                  <div className={styles.sectionHeader}>
-                    <div className={styles.metaItem}>
-                      <span className={styles.metaLabel}>Notes</span>
-                      <span className={styles.metaValue}>
-                        {currentBundleNotes.trim() !== "" ? currentBundleNotes : "No notes yet."}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.compactButton}
-                      onClick={() =>
-                        setNotesEditor({
-                          baseline: currentBundleNotes,
-                          draft: currentBundleNotes,
-                        })
-                      }
-                    >
-                      {currentBundleNotes.trim() !== "" ? "Edit notes" : "+ Add notes"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Contact multi-field details display & calm editor */}
-            {lookup.type === "contact" &&
-              (contactEditor !== null && currentContactDetails !== null ? (
-                <form
-                  className={styles.fieldForm}
-                  onSubmit={(event) => {
-                    void submitContactDetailsEdit(event);
-                  }}
-                >
-                  {contactRemoteChanged && (
-                    <div className={styles.staleBanner} role="status">
-                      <p className={styles.staleBannerText}>
-                        Updated in another tab — Save replaces the newer text, or Discard &amp; Load
-                        Latest.
-                      </p>
-                      <div className={styles.titleEditActions}>
-                        <button
-                          type="button"
-                          className={styles.secondaryButton}
-                          onClick={() =>
-                            setContactEditor({
-                              baseline: currentContactDetails,
-                              draft: { ...currentContactDetails },
-                            })
-                          }
-                        >
-                          Discard &amp; Load Latest
-                        </button>
+                  <div className={styles.metaGrid}>
+                    {lookup.entity.role_or_trade.trim() !== "" && (
+                      <div className={styles.metaItem}>
+                        <span className={styles.metaLabel}>Role / Trade</span>
+                        <span className={styles.metaValue}>{lookup.entity.role_or_trade}</span>
                       </div>
-                    </div>
-                  )}
-                  <div className={styles.formField}>
-                    <label className={styles.metaLabel} htmlFor={`contact-role-${entityId}`}>
-                      Role / Trade
-                    </label>
-                    <input
-                      id={`contact-role-${entityId}`}
-                      type="text"
-                      className={styles.textInput}
-                      value={contactEditor.draft.role_or_trade}
-                      onChange={(event) =>
-                        setContactEditor((prev) =>
-                          prev !== null
-                            ? {
-                                ...prev,
-                                draft: { ...prev.draft, role_or_trade: event.target.value },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
+                    )}
+                    {lookup.entity.phone.trim() !== "" && (
+                      <div className={styles.metaItem}>
+                        <span className={styles.metaLabel}>Phone</span>
+                        <span className={styles.metaValue}>{lookup.entity.phone}</span>
+                      </div>
+                    )}
+                    {lookup.entity.email.trim() !== "" && (
+                      <div className={styles.metaItem}>
+                        <span className={styles.metaLabel}>Email</span>
+                        <span className={styles.metaValue}>{lookup.entity.email}</span>
+                      </div>
+                    )}
+                    {lookup.entity.notes.trim() !== "" && (
+                      <div className={styles.metaItem}>
+                        <span className={styles.metaLabel}>Notes</span>
+                        <span className={styles.metaValue}>{lookup.entity.notes}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className={styles.formField}>
-                    <label className={styles.metaLabel} htmlFor={`contact-phone-${entityId}`}>
-                      Phone
-                    </label>
-                    <input
-                      id={`contact-phone-${entityId}`}
-                      type="tel"
-                      className={styles.textInput}
-                      value={contactEditor.draft.phone}
-                      onChange={(event) =>
-                        setContactEditor((prev) =>
-                          prev !== null
-                            ? { ...prev, draft: { ...prev.draft, phone: event.target.value } }
-                            : prev,
-                        )
-                      }
-                    />
-                  </div>
-                  <div className={styles.formField}>
-                    <label className={styles.metaLabel} htmlFor={`contact-email-${entityId}`}>
-                      Email
-                    </label>
-                    <input
-                      id={`contact-email-${entityId}`}
-                      type="email"
-                      className={styles.textInput}
-                      value={contactEditor.draft.email}
-                      onChange={(event) =>
-                        setContactEditor((prev) =>
-                          prev !== null
-                            ? { ...prev, draft: { ...prev.draft, email: event.target.value } }
-                            : prev,
-                        )
-                      }
-                    />
-                  </div>
-                  <div className={styles.formField}>
-                    <label className={styles.metaLabel} htmlFor={`contact-notes-${entityId}`}>
-                      Notes
-                    </label>
-                    <textarea
-                      id={`contact-notes-${entityId}`}
-                      className={styles.textarea}
-                      value={contactEditor.draft.notes}
-                      onChange={(event) =>
-                        setContactEditor((prev) =>
-                          prev !== null
-                            ? { ...prev, draft: { ...prev.draft, notes: event.target.value } }
-                            : prev,
-                        )
-                      }
-                    />
-                  </div>
-                  <div className={styles.titleEditActions}>
-                    <button
-                      type="submit"
-                      className={styles.primaryButton}
-                      disabled={isBusy || (!isContactDirty && !contactRemoteChanged)}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.secondaryButton}
-                      onClick={() => setContactEditor(null)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className={styles.metaGrid}>
-                  {lookup.entity.role_or_trade.trim() !== "" && (
-                    <div className={styles.metaItem}>
-                      <span className={styles.metaLabel}>Role / Trade</span>
-                      <span className={styles.metaValue}>{lookup.entity.role_or_trade}</span>
-                    </div>
-                  )}
-                  {lookup.entity.phone.trim() !== "" && (
-                    <div className={styles.metaItem}>
-                      <span className={styles.metaLabel}>Phone</span>
-                      <span className={styles.metaValue}>{lookup.entity.phone}</span>
-                    </div>
-                  )}
-                  {lookup.entity.email.trim() !== "" && (
-                    <div className={styles.metaItem}>
-                      <span className={styles.metaLabel}>Email</span>
-                      <span className={styles.metaValue}>{lookup.entity.email}</span>
-                    </div>
-                  )}
-                  {lookup.entity.notes.trim() !== "" && (
-                    <div className={styles.metaItem}>
-                      <span className={styles.metaLabel}>Notes</span>
-                      <span className={styles.metaValue}>{lookup.entity.notes}</span>
-                    </div>
-                  )}
-                </div>
-              ))}
+                ))}
 
-            {isCheckInEditorOpen && checkInEntityType !== null && !isResolved && (
-              <div className={styles.dateEditor}>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={isBusy}
-                  onClick={() => {
-                    void applyCheckIn(addIsoDays(today, 2));
-                  }}
-                >
-                  +2d
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={isBusy}
-                  onClick={() => {
-                    void applyCheckIn(addIsoDays(today, 7));
-                  }}
-                >
-                  +1w
-                </button>
-                <input
-                  type="date"
-                  aria-label="Check-in date"
-                  className={styles.dateInput}
-                  value={currentFollowUpDate ?? ""}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (ISO_DATE_RE.test(value)) {
-                      void applyCheckIn(value);
-                    }
-                  }}
-                />
-                {currentFollowUpDate !== null && (
+              {isCheckInEditorOpen && checkInEntityType !== null && !isResolved && (
+                <div className={styles.dateEditor}>
                   <button
                     type="button"
                     className={styles.secondaryButton}
                     disabled={isBusy}
                     onClick={() => {
-                      void applyCheckIn(null);
+                      void applyCheckIn(addIsoDays(today, 2));
                     }}
                   >
-                    Clear
+                    +2d
                   </button>
-                )}
-              </div>
-            )}
-          </section>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    disabled={isBusy}
+                    onClick={() => {
+                      void applyCheckIn(addIsoDays(today, 7));
+                    }}
+                  >
+                    +1w
+                  </button>
+                  <input
+                    type="date"
+                    aria-label="Check-in date"
+                    className={styles.dateInput}
+                    value={currentFollowUpDate ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (ISO_DATE_RE.test(value)) {
+                        void applyCheckIn(value);
+                      }
+                    }}
+                  />
+                  {currentFollowUpDate !== null && (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      disabled={isBusy}
+                      onClick={() => {
+                        void applyCheckIn(null);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Extension Slot */}
           {extraSectionsSlot?.(entityId)}

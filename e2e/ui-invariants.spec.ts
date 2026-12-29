@@ -1050,12 +1050,20 @@ test.describe("UI Invariants: Blueprint Map Mobile Non-Occlusion & Pan/Zoom", ()
     await modeTabs.getByRole("tab", { name: "Map" }).click();
     await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
 
-    // Legend is open on first visit, then auto-collapses on mobile when focusing a room
-    const legend = page.getByRole("region", { name: /Map legend/i });
+    // Legend starts collapsed on narrow mobile viewports so the floor plan is immediately visible,
+    // opens cleanly as an anchored popover on demand, and auto-collapses when focusing a room
+    const legend = page.getByRole("region", { name: /Blueprint map legend/i });
+    await expect(legend).toBeHidden();
+    await page.getByRole("button", { name: /More map controls/i }).click();
+    await page.getByRole("button", { name: /Show legend/i }).click();
     await expect(legend).toBeVisible();
 
-    const kitchenRegion = page.getByRole("button", { name: /Kitchen,/i });
-    await kitchenRegion.click();
+    await page.getByRole("button", { name: /More map controls/i }).click();
+    await page.getByRole("button", { name: /Region list/i }).click();
+    await page
+      .getByRole("region", { name: /region list/i })
+      .getByRole("button", { name: /^Kitchen, P0/i })
+      .click();
     await expect(legend).toBeHidden();
 
     const sheet = page.getByRole("complementary", { name: "Blueprint region panel" });

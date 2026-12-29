@@ -782,4 +782,54 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     expect(await freshMedia.has(assets.ground.media.id)).toEqual({ ok: true, value: true });
     expect(await freshMedia.has(assets.upper.media.id)).toEqual({ ok: true, value: true });
   });
+
+  it("normalizes mismatched ?floor=<A>&focus=<regionOnB> deep links to the focused region's floor and dismisses inline floor dialogs on Escape", async () => {
+    const user = userEvent.setup();
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => DEFAULT_NOW,
+      localDateClock: () => DEFAULT_TODAY,
+    });
+    const mediaStore = new InMemoryBlueprintMediaStore({ clock: () => DEFAULT_NOW });
+
+    window.history.replaceState(null, "", "/#/focus/do-now");
+    render(
+      <App
+        dependencies={{
+          storage,
+          mediaStore,
+          clock: () => DEFAULT_NOW,
+          localDateClock: () => DEFAULT_TODAY,
+        }}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /Load Sample Household/i }));
+    await screen.findByRole("tablist");
+
+    // Navigate to mismatched deep link: ground floor + upper-floor region (sample_region_main_loft)
+    window.location.hash =
+      "#/explore/space/map?floor=sample_floor_ground&focus=sample_region_main_loft";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    await screen.findByTestId("blueprint-map-view");
+
+    // Should normalize floor to Upper floor and focus Main Loft cleanly
+    await waitFor(() => {
+      expect(window.location.hash).toContain("floor=sample_floor_upper");
+    });
+    expect(
+      within(screen.getByRole("toolbar", { name: "Blueprint map controls" })).getByRole("button", {
+        name: /Upper floor/i,
+      }),
+    ).toBeInTheDocument();
+
+    // Open Rename floor dialog and dismiss with Escape
+    await user.click(screen.getByRole("button", { name: /Upper floor/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Rename/i }));
+    expect(await screen.findByRole("dialog", { name: "Rename floor" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Rename floor" })).not.toBeInTheDocument();
+    });
+  });
 });

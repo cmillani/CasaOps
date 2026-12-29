@@ -99,10 +99,17 @@ export function ExploreHub(): React.JSX.Element {
     }
   };
 
+  const isCompactMobileMap =
+    !isDesktop && perspective === "spaces" && route.spaceViewMode === "map" && !isEmpty;
+
   return (
-    <div className={styles.hub}>
+    <div className={`${styles.hub} ${isCompactMobileMap ? styles.hubCompact : ""}`}>
       {!isDesktop && (
-        <div role="tablist" aria-label="Explore entity types" className={styles.mobileSwitcherGrid}>
+        <div
+          role="tablist"
+          aria-label="Explore entity types"
+          className={isCompactMobileMap ? styles.mobileSwitcherStrip : styles.mobileSwitcherGrid}
+        >
           {PERSPECTIVE_ORDER.map((id) => {
             const itemMeta = EXPLORE_PERSPECTIVE_META[id];
             const isSelected = perspective === id;
@@ -112,7 +119,7 @@ export function ExploreHub(): React.JSX.Element {
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                className={`${styles.mobileTab} ${isSelected ? styles.mobileTabActive : ""}`}
+                className={`${styles.mobileTab} ${isCompactMobileMap ? styles.mobileTabCompact : ""} ${isSelected ? styles.mobileTabActive : ""}`}
                 onClick={() => navigateExplorePerspective(id)}
               >
                 <span className={styles.mobileTabLabel}>{itemMeta.label}</span>

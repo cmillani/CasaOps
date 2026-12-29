@@ -63,7 +63,7 @@
 
 .toolbarAnchor {
   position: relative;
-  z-index: var(--z-dropdown);
+  z-index: var(--z-sticky);
 }
 
 .workspace {
@@ -71,7 +71,6 @@
   flex-direction: column;
   gap: var(--space-3);
   position: relative;
-  z-index: 1;
   min-width: 0;
 }
 
@@ -91,11 +90,21 @@
 }
 
 .legendAnchor {
-  position: relative;
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  z-index: var(--z-dropdown);
+  pointer-events: none;
+}
+
+.legendAnchor > * {
+  pointer-events: auto;
 }
 
 .canvasFrame {
   position: relative;
+  isolation: isolate;
   width: 100%;
   height: min(62vh, 560px);
   min-height: 340px;
@@ -103,6 +112,54 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
   overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .canvasFrame {
+    height: min(44dvh, 360px);
+    min-height: 260px;
+  }
+}
+
+.editToolbarSlot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.missingImageRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+  font-size: 0.8125rem;
+}
+
+.missingImageCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.missingImageTitle {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.missingImageHint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
 }
 
 .emptyFloorHint {

@@ -31,7 +31,7 @@ To prevent mobile cognitive overload while preserving full access to the househo
 ### Global Utility Header
 Available unobtrusively across views:
 - **Quick Search / Jump:** Instant local search across **all 6 core entities plus `Fixture`s** (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`, `Fixture`) by title, name, kind, or trade.
-- **Data & Backup Menu:** Shows local-only offline status, explicit unexported-change freshness indicator (e.g., *"Up to date"* vs. *"6 unexported changes"*), last JSON export timestamp, and direct actions for JSON Export/Import (including optional floor plan media export and storage-only media import per `docs/specs/blueprint-map.md` §7.3).
+- **Data & Backup Menu:** Shows local-only offline status, explicit unexported-change freshness indicator (e.g., *"Up to date"* vs. *"6 unexported changes"*), last JSON export timestamp, and direct actions for JSON Export/Import (including optional floor plan media export and storage-only media import per `docs/specs/house-blueprint-map.md` §7.3).
 
 ### Responsive Detail Presentation
 - **Mobile:** Selecting any entity opens a focused full-screen detail view with a **back stack** so cross-entity jumps (`Task → Deliverable → Space → Fixture → Bundle → Contact`) remain effortless.
@@ -42,7 +42,7 @@ Available unobtrusively across views:
 ## 3. Domain-to-UI Vocabulary & Edge-to-Intent Translation
 
 ### 3.1 Entity Visibility & Modeling Disambiguation
-CasaOps keeps all **6 core entity names** visible (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`) plus **`Fixture`** (permanent room components surfaced inside `Explore → Space` (`List | Map`), `Space` Detail, Quick Search, and `EntityInspectionDrawer`, per `docs/specs/blueprint-map.md`) so the UI, documentation, and user mental model stay consistent. Pickers and empty states pair each term with a brief plain-language hint:
+CasaOps keeps all **6 core entity names** visible (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`) plus **`Fixture`** (permanent room components surfaced inside `Explore → Space` (`List | Map`), `Space` Detail, Quick Search, and `EntityInspectionDrawer`, per `docs/specs/house-blueprint-map.md`) so the UI, documentation, and user mental model stay consistent. Pickers and empty states pair each term with a brief plain-language hint:
 
 | Domain Entity | Plain-Language Hint in UI |
 | :--- | :--- |

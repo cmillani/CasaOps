@@ -317,12 +317,15 @@ export function SpaceExplorerView(): React.JSX.Element {
   };
 
   return (
-    <section className={styles.container} aria-label={meta.label}>
-      <header className={styles.header}>
+    <section
+      className={`${styles.container} ${isMapView ? styles.containerMap : ""}`}
+      aria-label={meta.label}
+    >
+      <header className={`${styles.header} ${isMapView ? styles.headerMap : ""}`}>
         <div className={styles.headerTop}>
           <div className={styles.titleGroup}>
             <h2 className={styles.title}>{meta.label}</h2>
-            <p className={styles.hint}>{meta.hint}</p>
+            <p className={`${styles.hint} ${isMapView ? styles.hintMap : ""}`}>{meta.hint}</p>
           </div>
           <div className={styles.headerActions}>
             <div className={styles.viewModeGroup}>

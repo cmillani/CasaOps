@@ -1,3 +1,4 @@
+import { Unlink } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useState } from "react";
 import {
@@ -20,6 +21,7 @@ import {
   type Space,
   type Task,
 } from "../../domain";
+import { getLiveStatusInfo, type LiveStatusTone } from "../format/status";
 import styles from "./BlueprintRegionPanel.module.css";
 
 export interface BlueprintRegionPanelProps {
@@ -29,6 +31,7 @@ export interface BlueprintRegionPanelProps {
   readonly selectedRegionId: EntityId | null;
   readonly isDesktop: boolean;
   readonly activeTab: "details" | "unmapped";
+  readonly suppressSuggestedConfirm?: boolean;
   readonly onChangeTab: (tab: "details" | "unmapped") => void;
   readonly onClose: () => void;
   readonly onInspectEntity: (entityId: EntityId) => void;
@@ -70,8 +73,53 @@ function priorityClassName(priority: Priority): string {
   }
 }
 
-function formatStatusLabel(status: string): string {
-  return status.replace(/_/g, " ");
+function statusToneClassName(tone: LiveStatusTone, label?: string): string {
+  switch (tone) {
+    case "blocked":
+      return `${styles.statusPill ?? ""} ${styles.statusBlocked ?? ""}`.trim();
+    case "waiting":
+      return `${styles.statusPill ?? ""} ${styles.statusWaiting ?? ""}`.trim();
+    case "paused":
+      return `${styles.statusPill ?? ""} ${styles.statusPaused ?? ""}`.trim();
+    case "in_progress":
+    case "done":
+      return `${styles.statusPill ?? ""} ${styles.statusReady ?? ""}`.trim();
+    default:
+      if (label === "To Do") {
+        return `${styles.statusPill ?? ""} ${styles.statusReady ?? ""}`.trim();
+      }
+      return styles.statusPill ?? "";
+  }
+}
+
+type PanelStatusFilter = "all" | "actionable" | "blocked" | "waiting";
+
+const PRIORITY_SORT_RANK: Readonly<Record<Priority, number>> = {
+  P0: 0,
+  P1: 1,
+  P2: 2,
+  P3: 3,
+};
+
+function statusUrgencyRank(tone: LiveStatusTone, label: string): number {
+  if (tone === "blocked") return 0;
+  if (tone === "in_progress") return 1;
+  if (label === "To Do") return 2;
+  if (tone === "waiting") return 3;
+  if (tone === "paused") return 5;
+  if (tone === "done") return 6;
+  return 4;
+}
+
+function matchesPanelFilter(
+  filter: PanelStatusFilter,
+  tone: LiveStatusTone,
+  label: string,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "blocked") return tone === "blocked";
+  if (filter === "waiting") return tone === "waiting";
+  return tone === "in_progress" || label === "To Do";
 }
 
 function sortSpacesForPicker(
@@ -104,6 +152,7 @@ export function BlueprintRegionPanel({
   selectedRegionId,
   isDesktop,
   activeTab,
+  suppressSuggestedConfirm = false,
   onChangeTab,
   onClose,
   onInspectEntity,
@@ -124,6 +173,7 @@ export function BlueprintRegionPanel({
   const newSpaceTitleId = useId();
 
   const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<PanelStatusFilter>("all");
   const [activePicker, setActivePicker] = useState<ActivePickerState>(null);
   const [pickerSearch, setPickerSearch] = useState("");
   const [newSpaceTitle, setNewSpaceTitle] = useState("");
@@ -138,6 +188,7 @@ export function BlueprintRegionPanel({
   );
 
   useEffect(() => {
+    setStatusFilter("all");
     if (selectedRegion !== undefined) {
       setNewFixtureTitle(selectedRegion.label);
     }
@@ -145,15 +196,20 @@ export function BlueprintRegionPanel({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      if (activePicker !== null) {
+        event.preventDefault();
+        setActivePicker(null);
+        return;
+      }
+      // Yield Escape to any higher modal or side drawer (including desktop EntityInspectionDrawer with aria-modal="false").
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]') !== null) {
         return;
       }
       event.preventDefault();
-      if (activePicker !== null) {
-        setActivePicker(null);
-      } else {
-        onClose();
-      }
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
@@ -182,6 +238,12 @@ export function BlueprintRegionPanel({
         ? getOwnRecordValue(graph.spaces, region.bound_entity_id)
         : undefined;
     const rollup = getRegionRollup(graph, derived, region.id);
+    const otherOpen = Math.max(
+      0,
+      rollup.open - rollup.actionable - rollup.blocked - rollup.waiting,
+    );
+    const showDistinctSpaceChip =
+      boundSpace !== undefined && normalizeLabel(boundSpace.title) !== normalizeLabel(region.label);
 
     const directDeliverables: {
       readonly kind: "deliverable";
@@ -239,18 +301,42 @@ export function BlueprintRegionPanel({
       }
     }
 
-    const combinedDirect = [...directDeliverables, ...directTasks];
+    const combinedDirect = [...directDeliverables, ...directTasks]
+      .map((entry) => ({
+        ...entry,
+        liveStatus: getLiveStatusInfo(graph, derived, entry.item.id),
+      }))
+      .sort((a, b) => {
+        const pDiff = PRIORITY_SORT_RANK[a.priority] - PRIORITY_SORT_RANK[b.priority];
+        if (pDiff !== 0) return pDiff;
+        const sDiff =
+          statusUrgencyRank(a.liveStatus.tone, a.liveStatus.label) -
+          statusUrgencyRank(b.liveStatus.tone, b.liveStatus.label);
+        if (sDiff !== 0) return sDiff;
+        const tDiff = compareStringsDeterministic(
+          a.item.title.toLowerCase(),
+          b.item.title.toLowerCase(),
+        );
+        return tDiff !== 0 ? tDiff : compareIds(a.item.id, b.item.id);
+      });
+
+    const filteredDirect = combinedDirect.filter((entry) =>
+      matchesPanelFilter(statusFilter, entry.liveStatus.tone, entry.liveStatus.label),
+    );
 
     const viaDeliverableTasks: {
       readonly task: Task;
       readonly priority: Priority;
       readonly deliverableTitles: readonly string[];
+      readonly liveStatus: ReturnType<typeof getLiveStatusInfo>;
     }[] = [];
     const viaTaskMap = new Map<EntityId, string[]>();
 
     if (boundSpace !== undefined) {
       for (const edge of graph.edges.fulfills) {
         if (!spaceDeliverableIdSet.has(edge.deliverable_id)) continue;
+        // Avoid duplicating tasks already listed directly under "Items here".
+        if (directEntityIdSet.has(edge.task_id)) continue;
         const task = getOwnRecordValue(graph.tasks, edge.task_id);
         const del = getOwnRecordValue(graph.deliverables, edge.deliverable_id);
         if (task === undefined || del === undefined) continue;
@@ -268,9 +354,27 @@ export function BlueprintRegionPanel({
           task,
           priority: getOwnRecordValue(derived.tasks, task.id)?.effective_priority ?? task.priority,
           deliverableTitles: delTitles,
+          liveStatus: getLiveStatusInfo(graph, derived, task.id),
         });
       }
+      viaDeliverableTasks.sort((a, b) => {
+        const pDiff = PRIORITY_SORT_RANK[a.priority] - PRIORITY_SORT_RANK[b.priority];
+        if (pDiff !== 0) return pDiff;
+        const sDiff =
+          statusUrgencyRank(a.liveStatus.tone, a.liveStatus.label) -
+          statusUrgencyRank(b.liveStatus.tone, b.liveStatus.label);
+        if (sDiff !== 0) return sDiff;
+        const tDiff = compareStringsDeterministic(
+          a.task.title.toLowerCase(),
+          b.task.title.toLowerCase(),
+        );
+        return tDiff !== 0 ? tDiff : compareIds(a.task.id, b.task.id);
+      });
     }
+
+    const filteredViaDeliverables = viaDeliverableTasks.filter((entry) =>
+      matchesPanelFilter(statusFilter, entry.liveStatus.tone, entry.liveStatus.label),
+    );
 
     const roomComponents = graph.regions.filter((r) => {
       if (r.floor_id !== floorId || r.kind !== "component") return false;
@@ -290,13 +394,7 @@ export function BlueprintRegionPanel({
             <h2 className={styles.title} title={region.label}>
               {region.label}
             </h2>
-            {boundSpace !== undefined ? (
-              <span className={styles.chip}>
-                <span className={styles.chipText} title={boundSpace.title}>
-                  {boundSpace.title}
-                </span>
-              </span>
-            ) : (
+            {boundSpace === undefined ? (
               <button
                 type="button"
                 className={styles.secondaryBtn}
@@ -304,14 +402,75 @@ export function BlueprintRegionPanel({
               >
                 Bind to Space
               </button>
+            ) : (
+              <div className={styles.actionRow}>
+                {showDistinctSpaceChip && (
+                  <span className={styles.chip}>
+                    <span className={styles.chipText} title={boundSpace.title}>
+                      {boundSpace.title}
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={() => onInspectEntity(boundSpace.id)}
+                >
+                  Room details
+                </button>
+              </div>
             )}
           </div>
           <p className={styles.statsLine}>
-            {rollup.actionable} Actionable · {rollup.blocked} Blocked · {rollup.waiting} Waiting
+            {rollup.open} Open · {rollup.actionable} Actionable · {rollup.blocked} Blocked ·{" "}
+            {rollup.waiting} Waiting
+            {otherOpen > 0 ? ` · ${otherOpen} Planned` : ""}
             {rollup.deferred > 0 && (
               <span className={styles.mutedStats}> · {rollup.deferred} deferred</span>
             )}
           </p>
+          {rollup.open > 0 && (
+            <fieldset className={styles.filterChipsRow} aria-label="Filter room items">
+              <button
+                type="button"
+                className={`${styles.filterChip}${statusFilter === "all" ? ` ${styles.filterChipActive}` : ""}`}
+                aria-pressed={statusFilter === "all"}
+                onClick={() => setStatusFilter("all")}
+              >
+                All
+              </button>
+              {rollup.actionable > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.filterChip}${statusFilter === "actionable" ? ` ${styles.filterChipActive}` : ""}`}
+                  aria-pressed={statusFilter === "actionable"}
+                  onClick={() => setStatusFilter("actionable")}
+                >
+                  Actionable ({rollup.actionable})
+                </button>
+              )}
+              {rollup.blocked > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.filterChip}${statusFilter === "blocked" ? ` ${styles.filterChipActive}` : ""}`}
+                  aria-pressed={statusFilter === "blocked"}
+                  onClick={() => setStatusFilter("blocked")}
+                >
+                  Blocked ({rollup.blocked})
+                </button>
+              )}
+              {rollup.waiting > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.filterChip}${statusFilter === "waiting" ? ` ${styles.filterChipActive}` : ""}`}
+                  aria-pressed={statusFilter === "waiting"}
+                  onClick={() => setStatusFilter("waiting")}
+                >
+                  Waiting ({rollup.waiting})
+                </button>
+              )}
+            </fieldset>
+          )}
         </div>
 
         {boundSpace !== undefined && (
@@ -335,33 +494,43 @@ export function BlueprintRegionPanel({
 
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>Items here</h3>
-          {combinedDirect.length === 0 ? (
-            <p className={styles.emptyText}>No items directly linked to this room yet.</p>
+          {filteredDirect.length === 0 ? (
+            <p className={styles.emptyText}>
+              {combinedDirect.length === 0
+                ? "No items directly linked to this room yet."
+                : "No direct items match this filter."}
+            </p>
           ) : (
             <ul className={styles.itemList}>
-              {combinedDirect.map(({ item, priority }) => (
+              {filteredDirect.map(({ item, priority, liveStatus }) => (
                 <li key={item.id} className={styles.itemRow}>
-                  <button
-                    type="button"
-                    className={styles.itemMainBtn}
-                    onClick={() => onInspectEntity(item.id)}
-                  >
-                    <span className={styles.itemTitle} title={item.title}>
-                      {item.title}
-                    </span>
-                  </button>
-                  <div className={styles.pillGroup}>
-                    <span className={priorityClassName(priority)}>{priority}</span>
-                    <span className={styles.statusPill}>{formatStatusLabel(item.status)}</span>
+                  <div className={styles.itemRowTop}>
+                    <button
+                      type="button"
+                      className={styles.itemMainBtn}
+                      onClick={() => onInspectEntity(item.id)}
+                    >
+                      <span className={styles.itemTitle} title={item.title}>
+                        {item.title}
+                      </span>
+                    </button>
                     {boundSpace !== undefined && (
                       <button
                         type="button"
-                        className={styles.unlinkBtn}
+                        className={styles.unlinkIconBtn}
+                        aria-label="Unlink from this room"
+                        title="Unlink from this room"
                         onClick={() => onUnlinkFromRoom(item.id, boundSpace.id)}
                       >
-                        Unlink from this room
+                        <Unlink size={15} aria-hidden="true" />
                       </button>
                     )}
+                  </div>
+                  <div className={styles.pillGroup}>
+                    <span className={priorityClassName(priority)}>{priority}</span>
+                    <span className={statusToneClassName(liveStatus.tone, liveStatus.label)}>
+                      {liveStatus.label}
+                    </span>
                   </div>
                 </li>
               ))}
@@ -371,36 +540,38 @@ export function BlueprintRegionPanel({
 
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>Via deliverables</h3>
-          {viaDeliverableTasks.length === 0 ? (
-            <p className={styles.emptyText}>No tasks reaching this room via deliverables.</p>
+          {filteredViaDeliverables.length === 0 ? (
+            <p className={styles.emptyText}>
+              {viaDeliverableTasks.length === 0
+                ? "No tasks reaching this room via deliverables."
+                : "No deliverable tasks match this filter."}
+            </p>
           ) : (
             <ul className={styles.itemList}>
-              {viaDeliverableTasks.map(({ task, priority, deliverableTitles }) => (
+              {filteredViaDeliverables.map(({ task, priority, deliverableTitles, liveStatus }) => (
                 <li key={task.id} className={styles.itemRow}>
-                  <button
-                    type="button"
-                    className={styles.itemMainBtn}
-                    onClick={() => onInspectEntity(task.id)}
-                  >
-                    <span
-                      className={styles.itemTitle}
-                      title={`${task.title} (${deliverableTitles.join(", ")})`}
+                  <div className={styles.itemRowTop}>
+                    <button
+                      type="button"
+                      className={styles.itemMainBtn}
+                      onClick={() => onInspectEntity(task.id)}
                     >
-                      {task.title}
-                    </span>
-                  </button>
+                      <span
+                        className={styles.itemTitle}
+                        title={`${task.title} (${deliverableTitles.join(", ")})`}
+                      >
+                        {task.title}
+                      </span>
+                    </button>
+                  </div>
                   <div className={styles.pillGroup}>
                     <span className={priorityClassName(priority)}>{priority}</span>
-                    <span className={styles.statusPill}>{formatStatusLabel(task.status)}</span>
-                    {boundSpace !== undefined && directEntityIdSet.has(task.id) && (
-                      <button
-                        type="button"
-                        className={styles.unlinkBtn}
-                        onClick={() => onUnlinkFromRoom(task.id, boundSpace.id)}
-                      >
-                        Unlink from this room
-                      </button>
-                    )}
+                    <span className={statusToneClassName(liveStatus.tone, liveStatus.label)}>
+                      {liveStatus.label}
+                    </span>
+                    <span className={styles.viaLabel} title={deliverableTitles.join(", ")}>
+                      via {deliverableTitles[0]}
+                    </span>
                   </div>
                 </li>
               ))}
@@ -422,18 +593,20 @@ export function BlueprintRegionPanel({
                 const displayName = fixture?.title ?? comp.label;
                 return (
                   <li key={comp.id} className={styles.itemRow}>
-                    <button
-                      type="button"
-                      className={styles.itemMainBtn}
-                      onClick={() => onFocusRegion(comp.id)}
-                    >
-                      <span className={styles.itemTitle} title={displayName}>
-                        {displayName}
-                      </span>
-                    </button>
-                    {comp.status === "suggested" && (
-                      <span className={styles.statusPill}>Suggested</span>
-                    )}
+                    <div className={styles.itemRowTop}>
+                      <button
+                        type="button"
+                        className={styles.itemMainBtn}
+                        onClick={() => onFocusRegion(comp.id)}
+                      >
+                        <span className={styles.itemTitle} title={displayName}>
+                          {displayName}
+                        </span>
+                      </button>
+                      {comp.status === "suggested" && (
+                        <span className={styles.statusPill}>Suggested</span>
+                      )}
+                    </div>
                   </li>
                 );
               })}
@@ -460,23 +633,29 @@ export function BlueprintRegionPanel({
           </div>
 
           <div className={styles.suggestedCallout}>
-            <span>Confirm to add work</span>
-            <div className={styles.actionRow}>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                onClick={() => {
-                  const resolved = resolveFixtureSpace(graph, region);
-                  if ("needs_space" in resolved) {
-                    openPicker({ kind: "confirm_suggested_space", region });
-                  } else {
-                    onConfirmSuggestedRegion(region.id, resolved.space_id);
-                  }
-                }}
-              >
-                Confirm
-              </button>
-            </div>
+            {suppressSuggestedConfirm ? (
+              <span>Use the review queue above to confirm, reject, or edit this component.</span>
+            ) : (
+              <>
+                <span>Confirm to add work</span>
+                <div className={styles.actionRow}>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={() => {
+                      const resolved = resolveFixtureSpace(graph, region);
+                      if ("needs_space" in resolved) {
+                        openPicker({ kind: "confirm_suggested_space", region });
+                      } else {
+                        onConfirmSuggestedRegion(region.id, resolved.space_id);
+                      }
+                    }}
+                  >
+                    Confirm
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </>
       );
@@ -499,7 +678,7 @@ export function BlueprintRegionPanel({
 
           <div className={styles.fieldGroup}>
             <label htmlFor={fixtureTitleInputId} className={styles.fieldLabel}>
-              Component title
+              Fixture name
             </label>
             <input
               id={fixtureTitleInputId}
@@ -603,6 +782,13 @@ export function BlueprintRegionPanel({
           >
             Link existing deliverable
           </button>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={() => onInspectEntity(fixture.id)}
+          >
+            Fixture details
+          </button>
         </div>
 
         <section className={styles.section}>
@@ -615,6 +801,7 @@ export function BlueprintRegionPanel({
                 const delPriority =
                   getOwnRecordValue(derived.deliverables, del.id)?.effective_priority ??
                   del.priority;
+                const delStatus = getLiveStatusInfo(graph, derived, del.id);
                 const fulfillingTasks: Task[] = [];
                 for (const edge of graph.edges.fulfills) {
                   if (edge.deliverable_id !== del.id) continue;
@@ -625,25 +812,29 @@ export function BlueprintRegionPanel({
                 }
                 return (
                   <li key={del.id} className={styles.itemRow}>
-                    <button
-                      type="button"
-                      className={styles.itemMainBtn}
-                      onClick={() => onInspectEntity(del.id)}
-                    >
-                      <span className={styles.itemTitle} title={del.title}>
-                        {del.title}
-                      </span>
-                    </button>
-                    <div className={styles.pillGroup}>
-                      <span className={priorityClassName(delPriority)}>{delPriority}</span>
-                      <span className={styles.statusPill}>{formatStatusLabel(del.status)}</span>
+                    <div className={styles.itemRowTop}>
                       <button
                         type="button"
-                        className={styles.unlinkBtn}
+                        className={styles.itemMainBtn}
+                        onClick={() => onInspectEntity(del.id)}
+                      >
+                        <span className={styles.itemTitle} title={del.title}>
+                          {del.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.unlinkIconBtn}
+                        aria-label="Unlink from this fixture"
+                        title="Unlink from this fixture"
                         onClick={() => onUnlinkFromFixture(del.id, fixture.id)}
                       >
-                        Unlink from this fixture
+                        <Unlink size={15} aria-hidden="true" />
                       </button>
+                    </div>
+                    <div className={styles.pillGroup}>
+                      <span className={priorityClassName(delPriority)}>{delPriority}</span>
+                      <span className={statusToneClassName(delStatus.tone)}>{delStatus.label}</span>
                     </div>
                     {fulfillingTasks.length > 0 && (
                       <div className={styles.subList}>
@@ -651,6 +842,7 @@ export function BlueprintRegionPanel({
                           const taskPriority =
                             getOwnRecordValue(derived.tasks, task.id)?.effective_priority ??
                             task.priority;
+                          const taskStatus = getLiveStatusInfo(graph, derived, task.id);
                           return (
                             <div key={task.id} className={styles.subRow}>
                               <button
@@ -666,8 +858,8 @@ export function BlueprintRegionPanel({
                                 <span className={priorityClassName(taskPriority)}>
                                   {taskPriority}
                                 </span>
-                                <span className={styles.statusPill}>
-                                  {formatStatusLabel(task.status)}
+                                <span className={statusToneClassName(taskStatus.tone)}>
+                                  {taskStatus.label}
                                 </span>
                               </div>
                             </div>
@@ -695,15 +887,17 @@ export function BlueprintRegionPanel({
           <ul className={styles.itemList}>
             {unmappedItems.map((item) => (
               <li key={item.id} className={styles.itemRow}>
-                <button
-                  type="button"
-                  className={styles.itemMainBtn}
-                  onClick={() => onInspectEntity(item.id)}
-                >
-                  <span className={styles.itemTitle} title={item.title}>
-                    {item.title}
-                  </span>
-                </button>
+                <div className={styles.itemRowTop}>
+                  <button
+                    type="button"
+                    className={styles.itemMainBtn}
+                    onClick={() => onInspectEntity(item.id)}
+                  >
+                    <span className={styles.itemTitle} title={item.title}>
+                      {item.title}
+                    </span>
+                  </button>
+                </div>
                 <div className={styles.pillGroup}>
                   <span className={priorityClassName(item.effective_priority)}>
                     {item.effective_priority}
@@ -731,28 +925,30 @@ export function BlueprintRegionPanel({
           <ul className={styles.itemList}>
             {unroomedFixtures.map((fixture) => (
               <li key={fixture.id} className={styles.itemRow}>
-                <button
-                  type="button"
-                  className={styles.itemMainBtn}
-                  onClick={() => onInspectEntity(fixture.id)}
-                >
-                  <span className={styles.itemTitle} title={fixture.title}>
-                    {fixture.title}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() =>
-                    openPicker({
-                      kind: "move_fixture_space",
-                      fixtureId: fixture.id,
-                      fixtureTitle: fixture.title,
-                    })
-                  }
-                >
-                  Move to room
-                </button>
+                <div className={styles.itemRowTop}>
+                  <button
+                    type="button"
+                    className={styles.itemMainBtn}
+                    onClick={() => onInspectEntity(fixture.id)}
+                  >
+                    <span className={styles.itemTitle} title={fixture.title}>
+                      {fixture.title}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() =>
+                      openPicker({
+                        kind: "move_fixture_space",
+                        fixtureId: fixture.id,
+                        fixtureTitle: fixture.title,
+                      })
+                    }
+                  >
+                    Move to room
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -895,10 +1091,12 @@ export function BlueprintRegionPanel({
               type="button"
               role="tab"
               aria-selected={activeTab === "unmapped"}
+              aria-label={`Not on the map yet (${unmappedItems.length})`}
+              title="Not on the map yet"
               className={`${styles.tabBtn}${activeTab === "unmapped" ? ` ${styles.tabBtnActive}` : ""}`}
               onClick={() => onChangeTab("unmapped")}
             >
-              <span className={styles.tabLabel}>Not on the map yet</span>
+              <span className={styles.tabLabel}>Unmapped</span>
               <span className={styles.tabBadge}>
                 {unmappedItems.length > 99 ? "99+" : unmappedItems.length}
               </span>

@@ -1022,6 +1022,9 @@ export function DataBackupMenu({
                   : " (local images)"}
               </span>
             </label>
+            <p className={styles.mediaHint}>
+              Floor images are included only from devices that have them.
+            </p>
             {includeFloorPlans && mediaPlan !== null && mediaPlan.missing_floor_count > 0 ? (
               <p className={styles.mediaWarning} role="status">
                 {mediaPlan.missing_floor_count} floor{" "}
