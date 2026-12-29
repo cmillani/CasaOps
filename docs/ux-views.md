@@ -407,7 +407,7 @@ The navigation and detail anatomy above explicitly reserve clean slots for futur
 - **Multi-Device Sync (Issue #15):** Replaces the local-only indicator in **Data & Backup** (and header utility slot) with `SyncAdapter` status (`Synced`, `Pending`, `Conflict`) and manual sync trigger.
 - **Tags, Quote Comparison & Candidate Product Options (Issue #16):** Lightweight tag filter pill in `Focus` / `Explore`, and structured quote/option comparison tab inside `Bundle` and `Deliverable` detail views.
 - **AI-Assisted `discovery` Expansion (Issue #17):** Optional *"Suggest steps"* button inside the **Expand into Follow-up Work** drawer (user always reviews and approves before saving).
-- **Follow-Up Reminders, Appointments & Calendar View (Issue #18):** Calendar toggle inside `Focus → Waiting` (alongside *Upcoming / Waiting for Date*) and opt-in local/push notification preferences in Settings.
+- **Follow-Up Reminders, Appointments & Calendar View (Issue #18):** Specified in [`docs/specs/reminders-and-calendar.md`](./specs/reminders-and-calendar.md) — top-level `Queues | Calendar` mode toggle inside `Focus` (left-to-right 7-day day-column strip with lightweight dependency/clash cues), non-blocking `Task.scheduled_date`, always-on in-app cues, and opt-in local browser alerts.
 - **Recurring Household Maintenance (Issue #19):** Recurrence schedule field on `Task` detail and automatic regeneration into `Focus → Do Now`.
 - **Wallboard / Tablet Dashboard Mode (Issue #20):** Read-only condensed view drawing directly from `Focus` (`Do Now` + `Waiting` + `Upcoming`).
 - **Reusable Templates (`docs/domain-model.md` §8.3):** Optional *"From Template"* tab inside `+ Capture` / `Explore` for repeating multi-step renovation patterns.
