@@ -1,4 +1,22 @@
 export {
+  buildExportEnvelopeWithMedia,
+  estimateMediaExport,
+  hydrateImportedMedia,
+  importMediaOnlyFromBackupJson,
+  MEDIA_EXPORT_MAX_BYTES,
+  MEDIA_EXPORT_WARN_BYTES,
+  type MediaExportPlan,
+} from "./blueprintBackupMedia";
+export {
+  type BlueprintMediaStore,
+  cleanupOrphanedMedia,
+  IndexedDbBlueprintMediaStore,
+  InMemoryBlueprintMediaStore,
+  type MediaStoreError,
+  type MediaStoreErrorCode,
+  type StoredMediaRecord,
+} from "./blueprintMediaStore";
+export {
   type CasaOpsIndexedDbOptions,
   type CasaOpsMemoryOptions,
   type CasaOpsPayloadSummary,
@@ -6,7 +24,7 @@ export {
   createCasaOpsMemoryStorage,
   summarizeCasaOpsGraph,
 } from "./casaOpsStorage";
-export { sha256Hex, sha256HexSync } from "./checksum";
+export { sha256BytesHex, sha256Hex, sha256HexSync } from "./checksum";
 export {
   FakeSyncAdapter,
   type FakeSyncHouseholdSeed,
@@ -29,8 +47,11 @@ export {
   type FirestoreTransaction,
 } from "./firestoreSyncAdapter";
 export {
+  CASAOPS_DB_NAME,
+  CASAOPS_DB_VERSION,
   IndexedDbStorageAdapter,
   type IndexedDbStorageAdapterOptions,
+  STORE_MEDIA,
 } from "./indexedDbStorageAdapter";
 export {
   InMemoryStorageAdapter,

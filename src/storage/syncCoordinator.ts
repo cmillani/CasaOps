@@ -149,6 +149,20 @@ function mapStorageErrorToSyncError(error: StorageError): SyncError {
   };
 }
 
+/**
+ * Strips any optional top-level `media` map from a snapshot envelope before
+ * Cloud Sync payload sizing or Firestore push so binary media bytes never enter Firestore.
+ */
+function stripEnvelopeMedia(
+  snapshot: SnapshotEnvelope<CasaOpsGraph>,
+): SnapshotEnvelope<CasaOpsGraph> {
+  return {
+    schema_version: snapshot.schema_version,
+    exported_at: snapshot.exported_at,
+    payload: snapshot.payload,
+  };
+}
+
 async function requestWebLock<T>(
   name: string,
   waitForLock: boolean,
@@ -1007,7 +1021,7 @@ export class SyncCoordinator {
             this.syncAdapter.pushRemoteState({
               household_id: activeHousehold.household_id,
               expected_remote_revision: expectedRemoteRevision,
-              snapshot: outcome.local.snapshot,
+              snapshot: stripEnvelopeMedia(outcome.local.snapshot),
               payload_json: outcome.local.canonical_json,
               payload_checksum: outcome.local.checksum,
               updated_at: now,
@@ -2138,7 +2152,7 @@ export class SyncCoordinator {
             this.syncAdapter.pushRemoteState({
               household_id: activeHousehold.household_id,
               expected_remote_revision: decision.expected_remote_revision,
-              snapshot: local.snapshot,
+              snapshot: stripEnvelopeMedia(local.snapshot),
               payload_json: local.canonical_json,
               payload_checksum: local.checksum,
               updated_at: now,
@@ -2569,7 +2583,8 @@ export class SyncCoordinator {
       return err(mapStorageErrorToSyncError(wmRes.error));
     }
 
-    const snapshot = loadRes.value.snapshot;
+    const rawSnapshot = loadRes.value.snapshot;
+    const snapshot = rawSnapshot !== null ? stripEnvelopeMedia(rawSnapshot) : null;
     const meta = loadRes.value.meta;
     const watermark = wmRes.value;
     const isUnmodifiedDemo = snapshot !== null && this.getIsUnmodifiedDemo?.() === true;

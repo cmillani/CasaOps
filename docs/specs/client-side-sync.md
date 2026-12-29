@@ -209,7 +209,14 @@ If `watermark.base_sync_revision > 0 && (!remote.exists || remote.remote_revisio
 To eliminate blind overwrite decisions when entity totals look identical (e.g., both partners edited existing tasks or added notes), `src/domain/syncState.ts` provides a fast, pure 2-way diff across `local` and `remote` `CasaOpsGraph` snapshots—with zero CRDTs and zero stored base snapshot required:
 
 ```ts
-export type DiffEntityKind = "task" | "deliverable" | "gate" | "space" | "bundle" | "contact";
+export type DiffEntityKind =
+  | "task"
+  | "deliverable"
+  | "gate"
+  | "space"
+  | "bundle"
+  | "contact"
+  | "fixture";
 
 export interface DiffItemHighlight {
   readonly id: EntityId;
@@ -245,9 +252,10 @@ export function computeGraphDiffSummary(
 ```
 
 - **Implementation notes:**
-  - Compares each of the 6 entity maps (`tasks`, `deliverables`, `gates`, `spaces`, `bundles`, `contacts`) using `Object.hasOwn` and `canonicalStringify` equality (ignoring key order).
+  - Compares each of the 7 entity maps (`tasks`, `deliverables`, `gates`, `spaces`, `bundles`, `contacts`, `fixtures`) using `Object.hasOwn` and `canonicalStringify` equality (ignoring key order).
   - Entities with the same `id` whose canonical serialization differs appear in `modified_in_both` (each side's card labels them with an `Edited` pill so both sides show which existing items diverged!).
-  - Compares `timeline`, `reference_specs`, and all 6 edge lists canonically to compute `note_diff` and `edge_diff`, ensuring note-only or link-only edits (such as jotting a single contractor update in a basement) always show clearly in the comparison card (e.g., `2 new notes · 1 link change`) rather than an empty diff list.
+  - Compares `timeline`, `reference_specs`, and all 7 edge lists (including `targets`) canonically to compute `note_diff` and `edge_diff`, ensuring note-only or link-only edits (such as jotting a single contractor update in a basement) always show clearly in the comparison card (e.g., `2 new notes · 1 link change`) rather than an empty diff list.
+  - **Blueprint media exclusion (`#84`):** `FloorPlan`, `Region`, and `Fixture` graph metadata syncs inside `payload_json`, whereas top-level `SnapshotEnvelope.media` entries and plan image `Blob`s are explicitly stripped by both `SyncCoordinator` and `FirestoreSyncAdapter` before `classifyCloudSyncPayloadSize` byte-budget checks and Firestore writes—binary media never enters `households/{householdId}/state/current` (and zero Firebase Storage/Functions code exists in Phase 1).
 
 ### 2.4 Pure Size Classification, Actor Label Sanitization & Backup Freshness
 

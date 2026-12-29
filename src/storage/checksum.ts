@@ -159,16 +159,18 @@ export function sha256HexSync(input: string): string {
 }
 
 /**
- * Computes a 64-character lowercase SHA-256 hex digest using Web Crypto when available,
- * falling back deterministically to `sha256HexSync` in non-HTTPS or restricted environments.
+ * Computes a 64-character lowercase SHA-256 hex digest for raw binary bytes using Web Crypto
+ * when available, falling back deterministically to pure TypeScript FIPS 180-4.
  */
-export async function sha256Hex(input: string): Promise<string> {
-  const bytes = encodeUtf8(input);
+export async function sha256BytesHex(bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
 
   if (subtle !== undefined && typeof subtle.digest === "function") {
     try {
-      const digest = await subtle.digest("SHA-256", bytes);
+      const buffer = new ArrayBuffer(bytes.byteLength);
+      const copy = new Uint8Array(buffer);
+      copy.set(bytes);
+      const digest = await subtle.digest("SHA-256", copy);
       return bytesToLowerHex(new Uint8Array(digest));
     } catch {
       return sha256BytesSync(bytes);
@@ -176,4 +178,12 @@ export async function sha256Hex(input: string): Promise<string> {
   }
 
   return sha256BytesSync(bytes);
+}
+
+/**
+ * Computes a 64-character lowercase SHA-256 hex digest using Web Crypto when available,
+ * falling back deterministically to `sha256HexSync` in non-HTTPS or restricted environments.
+ */
+export async function sha256Hex(input: string): Promise<string> {
+  return sha256BytesHex(encodeUtf8(input));
 }

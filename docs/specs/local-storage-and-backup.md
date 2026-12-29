@@ -43,12 +43,21 @@ This specification defines the complete, implementation-ready persistence and ba
 ### 2.1 Snapshot Envelope & Structured Validation Diagnostics (`src/domain/snapshot.ts`)
 
 ```ts
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
+
+export interface SnapshotMediaEntry {
+  readonly mime: MediaMimeType; // "image/png" | "image/jpeg" | "image/webp"
+  readonly sha256: string;      // 64-character lowercase hex digest
+  readonly data_base64: string; // non-empty base64-encoded image bytes
+}
+
+export type SnapshotMediaMap = Readonly<Record<EntityId, SnapshotMediaEntry>>;
 
 export interface SnapshotEnvelope<TPayload> {
   readonly schema_version: number;
   readonly exported_at: IsoTimestamp;
   readonly payload: TPayload;
+  readonly media?: SnapshotMediaMap; // optional; valid only when schema_version >= 2
 }
 
 export interface SnapshotValidationIssue {
@@ -102,9 +111,12 @@ Checks execute in this exact order so newer backups from future app versions are
 1. **Plain object check:** Input must be a non-null plain JSON object (`!Array.isArray(input)`) → `INVALID_ENVELOPE`.
 2. **`schema_version` type/range check:** Must be a positive safe integer (`Number.isSafeInteger(v) && v >= 1`) → `INVALID_SCHEMA_VERSION`.
 3. **Future-version check (BEFORE top-level key allowlist):** If `schema_version > maxSupportedVersion` → `UNSUPPORTED_SCHEMA_VERSION` with `found_version`, `supported_version`, and issue at path `"schema_version"`.
-4. **Strict top-level key allowlist:** Only `"schema_version"`, `"exported_at"`, and `"payload"` are permitted on v1 envelopes. Any extra top-level key (e.g., `"version"`, `"exportedAt"`, `"meta"`) produces `INVALID_ENVELOPE` with an issue `{ code: "UNKNOWN_ENVELOPE_FIELD", path: key, allowed_fields: ["schema_version", "exported_at", "payload"], message: ... }` for every unexpected key.
+4. **Strict top-level key allowlist:**
+   - For `schema_version === 1`: only `"schema_version"`, `"exported_at"`, and `"payload"` are permitted (a v1 envelope containing `"media"` is rejected with `UNKNOWN_ENVELOPE_FIELD`).
+   - For `schema_version >= 2`: `"schema_version"`, `"exported_at"`, `"payload"`, and optional `"media"` are permitted. Any extra top-level key (e.g., `"version"`, `"exportedAt"`, `"meta"`) produces `INVALID_ENVELOPE` with an issue `{ code: "UNKNOWN_ENVELOPE_FIELD", path: key, allowed_fields: [...], message: ... }` for every unexpected key.
 5. **`exported_at` strict Gregorian check:** Must pass `validateIsoTimestamp` (`docs/specs/domain-engine.md` §2.2), rejecting silent calendar rollovers such as `"2026-02-29T12:00:00Z"` → `INVALID_TIMESTAMP`. *(In hand-authored Day-1 seeds, `exported_at` serves two roles: anchoring default `created_at`/`updated_at` timestamps and establishing the content age shown in Import Preview.)*
 6. **`payload` presence check:** Must be defined and non-null (`payload !== undefined && payload !== null`) → `MISSING_PAYLOAD`.
+7. **Optional v2+ `media` strict validation:** When `schema_version >= 2` and `"media"` is defined, it must be a plain object keyed by valid trimmed `EntityId`s where every entry contains strictly `{ mime, sha256, data_base64 }` (unknown keys rejected, supported MIME `"image/png" | "image/jpeg" | "image/webp"`, 64-char lowercase hex `sha256`, non-empty `data_base64`). SHA-256 bytes are recomputed on import via `hydrateImportedMedia` / `importMediaOnlyFromBackupJson` (`src/storage/blueprintBackupMedia.ts`).
 
 #### Path Standardization & Compatibility with `#8`
 - **Standalone payload validators** (`validateGraph` in `#8`, `normalizeCasaOpsSeedPayload` in `#9`) report **payload-relative** paths (`"timelines"`, `"edges.unknown"`, `"tasks.t1.due_date"`, `"edges.has_contact[0].label"`, `"timeline[0].event.foo"`, `"g_prec"`, or `""` for root payload type errors).
@@ -164,7 +176,7 @@ export function migrateSnapshotEnvelope(
    - `envelope.schema_version > targetVersion` → `UNSUPPORTED_SCHEMA_VERSION` (`found_version`, `supported_version`).
    - `envelope.schema_version === targetVersion` → returns `ok({ envelope, migrated_from_version: null })` with zero modification.
 3. **Sequential Execution & Output Guarantee:** For `v = envelope.schema_version` while `v < targetVersion`: look up step `from_version === v`; if missing, return `MIGRATION_FAILED` naming the missing transition; run `step.migrate(currentPayload, { exported_at: envelope.exported_at })`; if it returns `err`, halt immediately and return `MIGRATION_FAILED` with `from_version: v`, `to_version: v + 1`, and normalized `issues` (converting a string error into a single payload-relative `SnapshotValidationIssue` at path `""`, which `prefixPayloadIssues` prefixes to `"payload"` at the import boundary). On success, return `envelope` with `schema_version: targetVersion`, **preserving `exported_at` verbatim**, and `migrated_from_version: initialVersion`.
-4. **Pure & Non-Mutating:** Migration steps must never mutate input objects in place. In v1, `CASAOPS_SNAPSHOT_MIGRATIONS` is `[]`, ready for `v1 → v2` when schema v2 is introduced.
+4. **Pure & Non-Mutating:** Migration steps must never mutate input objects in place. `CASAOPS_SNAPSHOT_MIGRATIONS` registers the pure, idempotent `v1 → v2` migration step (`docs/specs/house-blueprint-map.md` §7.1), which adds empty `fixtures`, `edges.targets`, `floor_plans`, and `regions` collections while preserving all v1 fields untouched.
 
 ### 2.3 Canonical v1 Day-1 Seed Normalization (`src/domain/seedNormalization.ts`)
 
@@ -565,24 +577,29 @@ export interface StorageAdapterConfig<TPayload, TSummary = unknown> {
 
 ## 4. IndexedDB Physical Layout, Transactions & Concurrency
 
-### 4.1 Database Schema (`dbName = "casaops"`, `dbVersion = 1`)
+### 4.1 Database Schema (`dbName = "casaops"`, `dbVersion = 2`)
 
 | Object Store | Key Path / Keys | Stored Record Shape | Purpose |
 | :--- | :--- | :--- | :--- |
 | `snapshots` | Out-of-line string keys: `"current"`, `"pre_import_backup"`, and internal `"pre_migration_backup"` | `StoredSnapshotRecord` (`"current"`): `{ envelope, saved_at }`<br>`StoredPreImportBackupRecord` (`"pre_import_backup"`): `{ envelope, saved_at, kind, original_revision, original_first_modified_at, original_last_modified_at, original_last_exported_at, original_unexported_change_count, original_nudge_dismissed_at, original_nudge_dismissed_change_count }`<br>`StoredPreMigrationBackupRecord` (`"pre_migration_backup"`): `{ envelope, saved_at, original_revision, from_version }` | Atomic whole-snapshot storage, single-slot reversible pre-import rollback with full freshness restoration, and raw pre-migration safety copy |
-| `meta` | Out-of-line string key: `"state"` | `BackupMetadata` | Strictly local backup freshness, monotonic `revision`, `payload_checksum`, and reserved Phase 2 sync metadata |
-| `attachments` | Out-of-line string keys: attachment `EntityId` | *(Reserved empty store in Phase 1)* | Pre-allocated object store for Phase 2 compressed offline photo blobs (`#14`), avoiding unnecessary v1 data migrations later |
+| `meta` | Out-of-line string key: `"state"` (plus `"sync_watermark"` for `#15`) | `BackupMetadata` / `SyncWatermark` | Strictly local backup freshness, monotonic `revision`, `payload_checksum`, and client-side sync watermark |
+| `attachments` | Out-of-line string keys: attachment `EntityId` | *(Reserved empty store in Phase 1)* | Pre-allocated object store for Phase 2 compressed offline photo blobs (`#14`), avoiding unnecessary migrations later |
+| `media` | Out-of-line string keys: `MediaRef.id` (`EntityId`) | `StoredMediaRecord`: `{ id, sha256, mime, byte_size, blob, stored_at }` | Dedicated `BlueprintMediaStore` object store (`#84`) holding hash-verified floor plan image `Blob`s outside the graph document |
 
 - **`IndexedDbStorageAdapterOptions`:** Extends `StorageAdapterConfig` with optional:
-  - `dbName?: string` (default `"casaops"`)
-  - `dbVersion?: number` (default `1`; validated positive safe integer, enabling deterministic tests of `onversionchange`, `onblocked`, and `VersionError`)
+  - `dbName?: string` (default `CASAOPS_DB_NAME = "casaops"`)
+  - `dbVersion?: number` (default `CASAOPS_DB_VERSION = 2`; validated positive safe integer, enabling deterministic tests of `onversionchange`, `onblocked`, and `VersionError`)
   - `openBlockedTimeoutMs?: number` (default `3000`; validated positive safe integer)
   - `openTimeoutMs?: number` (default `5000`; validated positive safe integer — overall upper bound for silent `indexedDB.open()` hangs that never fire `onsuccess`, `onerror`, or `onblocked`)
   - `transactionTimeoutMs?: number` (default `10000`; validated positive safe integer — upper bound for stalled IndexedDB read/write transactions)
   - `indexedDB?: IDBFactory` (default `globalThis.indexedDB`)
   - `broadcastChannelFactory?: (name: string) => BroadcastChannel`
   - `tabId?: string`
-- **Database Upgrade (`onupgradeneeded`):** Idempotently creates `"snapshots"`, `"meta"`, and `"attachments"` if not already present in `db.objectStoreNames`.
+- **Database Upgrade (`onupgradeneeded`):** Idempotently creates `"snapshots"`, `"meta"`, and `"attachments"` on v1+ and adds `"media"` (`STORE_MEDIA`) on v2+ (`v1 → v2` preserves existing `"snapshots"`, `"meta"`, and reserved `"attachments"` stores untouched). Both `IndexedDbStorageAdapter` and `IndexedDbBlueprintMediaStore` handle `onversionchange` cleanly by closing cached handles so cross-tab upgrades never hang.
+- **Blueprint Media Store & Backup Helpers (`src/storage/blueprintMediaStore.ts`, `src/storage/blueprintBackupMedia.ts`):**
+  - `BlueprintMediaStore` (`IndexedDbBlueprintMediaStore` + `InMemoryBlueprintMediaStore`) verifies SHA-256 of raw `Blob` bytes before every write (`HASH_MISMATCH` rejects without writing) and pairs with `cleanupOrphanedMedia(store, referencedIds, retainedUndoIds)` so undo-retained plan images are never prematurely deleted.
+  - `estimateMediaExport` and `buildExportEnvelopeWithMedia` warn above `25 MB` total media (`MEDIA_EXPORT_WARN_BYTES`), refuse above `100 MB` (`MEDIA_EXPORT_MAX_BYTES` → `MEDIA_EXPORT_TOO_LARGE`), and report `missing_floor_count` for floors absent on the current device.
+  - `hydrateImportedMedia` recomputes SHA-256 on full imports and returns `missing_or_mismatched_floor_ids` without failing graph import; `importMediaOnlyFromBackupJson` ignores `payload`, validates top-level `media` strictly, writes only entries matching a current `FloorPlan.media.sha256` under that floor's `media.id`, and never mutates graph storage or triggers sync.
 - **Multi-Tab Schema Upgrade & Mobile Lifecycle Safety (`onversionchange`, `onblocked`, Timeouts, & Background Release):**
   - Every opened `IDBDatabase` registers `db.onversionchange = (event) => { db.close(); clearCachedConnection(); emitLocalEvent({ type: "DATABASE_VERSION_CHANGE", old_version: event.oldVersion, new_version: event.newVersion }); }`. Crucially, `DATABASE_VERSION_CHANGE` dispatches directly to **local** `subscribe()` listeners (not filtered by `source_tab_id`) while keeping listeners registered, so a background tab immediately prompts the homeowner to refresh (or export in-memory data if `new_version === null`) before they keep typing.
   - **Silent `indexedDB.open()` Hang Protection:** `openDatabase()` starts a bounded timer (`openTimeoutMs`, default `5000ms`) immediately upon calling `indexedDB.open(...)`. If neither `onsuccess`, `onerror`, nor `onblocked` fires before expiry (as observed on mobile browsers when a frozen background tab wedges the database open queue), the request resolves with `err({ code: "STORAGE_TIMEOUT", ... })`, clears the cached `dbPromise` so a subsequent retry opens cleanly, and immediately closes any late-arriving `IDBDatabase` handle so it never leaks as a zombie blocker. If `onupgradeneeded` fires, the timer extends to `Math.max(openTimeoutMs, transactionTimeoutMs)` so schema upgrades remain bounded without prematurely aborting legitimate upgrades.
