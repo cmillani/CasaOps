@@ -209,13 +209,13 @@
 }
 
 .dateOverdue {
-  background: var(--color-status-nudge-bg);
-  color: var(--color-status-nudge-ink);
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
 }
 
 .dateNudge {
-  background: var(--color-status-calendar-bg);
-  color: var(--color-status-calendar-ink);
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
 }
 
 .dateNeutral {
@@ -224,8 +224,8 @@
 }
 
 .dateCalendar {
-  background: var(--color-priority-p2-bg);
-  color: var(--color-priority-p2-ink);
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
 }
 
 .dateReady {

@@ -26,6 +26,7 @@ import {
   resetDraftForAddAnother,
   setDraftBallInCourt,
   setDraftUnlockDate,
+  switchCaptureEntityType,
 } from "./quickCaptureLogic";
 
 const NOW: IsoTimestamp = "2026-04-10T12:00:00Z";
@@ -799,6 +800,71 @@ describe("quickCaptureLogic", () => {
       if (!res.ok) return;
       expect(res.value.createdContactIds).toHaveLength(2);
       expect(res.value.singleNewContactName).toBeNull();
+    });
+  });
+
+  describe("scheduledDate & Task -> Gate handoff (AC-6)", () => {
+    it("inherits valid initialScheduledDate and ignores invalid values", () => {
+      const fx = buildFixtureGraph();
+
+      const validDraft = createInitialCaptureDraft(
+        { initialScheduledDate: "2026-05-15", sourceView: "focus_calendar" },
+        fx.graph,
+      );
+      expect(validDraft.scheduledDate).toBe("2026-05-15");
+
+      const invalidDraft = createInitialCaptureDraft(
+        { initialScheduledDate: "2026-02-30" },
+        fx.graph,
+      );
+      expect(invalidDraft.scheduledDate).toBeNull();
+    });
+
+    it("transfers scheduledDate into unlockDate and defaults Gate turn to 'none' on Task -> Gate switch when unlockDate is null", () => {
+      const fx = buildFixtureGraph();
+      const context = {
+        initialScheduledDate: "2026-05-15",
+        defaultBallInCourt: "external" as const,
+      };
+      const taskDraft = {
+        ...createInitialCaptureDraft(context, fx.graph),
+        title: "Roof inspection",
+      };
+
+      const gateDraft = switchCaptureEntityType(taskDraft, "gate", context);
+      expect(gateDraft.entityType).toBe("gate");
+      expect(gateDraft.title).toBe("Roof inspection");
+      expect(gateDraft.unlockDate).toBe("2026-05-15");
+      expect(gateDraft.ballInCourt).toBe("none");
+      expect(gateDraft.turnAutoSwitchedByDate).toBe(true);
+
+      // Existing unlockDate is preserved on subsequent Task -> Gate switches
+      const editedGate = { ...gateDraft, unlockDate: "2026-05-20" };
+      const backToTask = switchCaptureEntityType(editedGate, "task", context);
+      const backToGate = switchCaptureEntityType(backToTask, "gate", context);
+      expect(backToGate.unlockDate).toBe("2026-05-20");
+
+      // Deliverable / Contact preserve title and do not mutate scheduledDate
+      const deliverableDraft = switchCaptureEntityType(taskDraft, "deliverable", context);
+      expect(deliverableDraft.entityType).toBe("deliverable");
+      expect(deliverableDraft.title).toBe("Roof inspection");
+      expect(deliverableDraft.scheduledDate).toBe("2026-05-15");
+    });
+
+    it("tracks scheduledDate in isCaptureDraftDirty, resets transient scheduledDate on post-save, and commits scheduled_date via createTask", () => {
+      const fx = buildFixtureGraph();
+      const baseline = createInitialCaptureDraft({}, fx.graph);
+      const scheduled = { ...baseline, title: "Meet plumber", scheduledDate: "2026-04-18" };
+
+      expect(isCaptureDraftDirty(scheduled, baseline)).toBe(true);
+
+      const res = applyQuickCaptureDraft(fx.graph, scheduled, makeCtx("sched"), TODAY);
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.value.graph.tasks[res.value.createdId]?.scheduled_date).toBe("2026-04-18");
+
+      const reset = resetDraftForAddAnother(scheduled, {}, res.value.graph);
+      expect(reset.scheduledDate).toBeNull();
     });
   });
 });

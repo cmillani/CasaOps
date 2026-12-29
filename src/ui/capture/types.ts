@@ -1,4 +1,4 @@
-import type { EntityId, GateBallInCourt } from "../../domain";
+import type { EntityId, GateBallInCourt, IsoDate } from "../../domain";
 
 export type CaptureEntityType = "task" | "deliverable" | "gate" | "contact";
 
@@ -6,6 +6,7 @@ export type CaptureSourceView =
   | "focus_do_now"
   | "focus_waiting"
   | "focus_blocked"
+  | "focus_calendar"
   | "space_detail"
   | "deliverable_detail"
   | "gate_detail"
@@ -18,6 +19,7 @@ export type CaptureSourceView =
 export interface CaptureContext {
   readonly initialEntityType?: CaptureEntityType;
   readonly defaultBallInCourt?: GateBallInCourt;
+  readonly initialScheduledDate?: IsoDate | null;
   readonly fulfillsDeliverableId?: EntityId;
   readonly advancesGateId?: EntityId;
   readonly parentTaskId?: EntityId;

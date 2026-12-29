@@ -288,4 +288,164 @@ describe("QueueRow", () => {
     );
     expect(container.firstChild).toBeNull();
   });
+
+  it("AC-5 & AC-6: renders Scheduled date chips for overdue, today, future, and blocked date clash states", () => {
+    restoreViewport = mockViewport("desktop");
+    const ts = DEFAULT_NOW;
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      gates: {
+        gt_lock: {
+          id: "gt_lock",
+          title: "Permit Window",
+          status: "locked",
+          priority: "P1",
+          ball_in_court: "none",
+          parent_id: null,
+          unlock_date: "2026-04-20",
+          follow_up_date: null,
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+      },
+      tasks: {
+        tk_overdue: {
+          id: "tk_overdue",
+          title: "Past scheduled task",
+          status: "todo",
+          priority: "P2",
+          execution_type: "diy",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-04-08",
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+        tk_today: {
+          id: "tk_today",
+          title: "Today scheduled task",
+          status: "todo",
+          priority: "P2",
+          execution_type: "diy",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-04-10",
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+        tk_future: {
+          id: "tk_future",
+          title: "Future scheduled task",
+          status: "todo",
+          priority: "P2",
+          execution_type: "diy",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-04-14",
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+        tk_clash: {
+          id: "tk_clash",
+          title: "Blocked clash task",
+          status: "todo",
+          priority: "P1",
+          execution_type: "vendor",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-04-14",
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+      },
+      edges: {
+        depends_on: [{ from_id: "tk_clash", to_id: "gt_lock" }],
+        advances: [],
+        fulfills: [],
+        in_space: [],
+        in_bundle: [],
+        has_contact: [],
+        targets: [],
+      },
+    };
+    const ctx = createMockAppContext({ graph, today: "2026-04-10" });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_overdue" dateContext="do-now" actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+    const overdueChip = screen.getByText("Scheduled · Overdue (Apr 8)");
+    expect(overdueChip).toHaveAttribute("data-tone", "overdue");
+
+    rerender(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_today" dateContext="do-now" actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+    const todayChip = screen.getByText("Scheduled · Today");
+    expect(todayChip).toHaveAttribute("data-tone", "calendar");
+
+    rerender(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_future" dateContext="do-now" actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+    const futureChip = screen.getByText("Scheduled · Apr 14");
+    expect(futureChip).toHaveAttribute("data-tone", "neutral");
+
+    rerender(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_clash" dateContext="none" actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+    const clashChip = screen.getByText("Scheduled Apr 14 · date clash");
+    expect(clashChip).toHaveAttribute("data-tone", "nudge");
+  });
+
+  it("AC-6: suppresses overdue styling on deferred tasks when isDeferredDisplay is true", () => {
+    restoreViewport = mockViewport("desktop");
+    const ts = DEFAULT_NOW;
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_paused: {
+          id: "tk_paused",
+          title: "Deferred patio work",
+          status: "deferred",
+          priority: "P2",
+          execution_type: "vendor",
+          ball_in_court: "external",
+          parent_id: null,
+          follow_up_date: "2026-04-06",
+          scheduled_date: "2026-04-08",
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+      },
+    };
+    const ctx = createMockAppContext({ graph, today: "2026-04-10" });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_paused" dateContext="waiting" isDeferredDisplay actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.queryByText(/Overdue/i)).not.toBeInTheDocument();
+    const pausedSched = screen.getByText("Paused · Apr 8");
+    const pausedFollowUp = screen.getByText("Paused · Apr 6");
+    expect(pausedSched).toHaveAttribute("data-tone", "neutral");
+    expect(pausedFollowUp).toHaveAttribute("data-tone", "neutral");
+  });
 });

@@ -109,6 +109,9 @@ export function DoNowSegment({
   } = useCasaOpsApp();
   const isDesktop = useIsDesktop();
   const [resumeChooserForId, setResumeChooserForId] = useState<EntityId | null>(null);
+  const [scheduledAheadExpandedOverride, setScheduledAheadExpandedOverride] = useState<
+    boolean | null
+  >(null);
 
   const readyItems = derived.queues.ready_to_complete_or_unlock;
   const needsItems = derived.queues.needs_next_action;
@@ -160,6 +163,19 @@ export function DoNowSegment({
   const sortedActionable = sortActionableNow(derived, focusSession.doNow.sortMode);
   const filteredActionable = filterDoNowIds(sortedActionable, focusSession.doNow, graph, derived);
 
+  const immediateActionable: EntityId[] = [];
+  const scheduledAheadItems: EntityId[] = [];
+  for (const entityId of filteredActionable) {
+    const task = getOwnRecordValue(graph.tasks, entityId);
+    if (task !== undefined && task.scheduled_date !== null && task.scheduled_date > today) {
+      scheduledAheadItems.push(entityId);
+    } else {
+      immediateActionable.push(entityId);
+    }
+  }
+  const isScheduledAheadExpanded =
+    scheduledAheadExpandedOverride ?? scheduledAheadItems.length <= 3;
+
   const resolvedCount =
     Object.values(graph.tasks).filter((t) => t.status === "done" || t.status === "canceled")
       .length +
@@ -177,6 +193,84 @@ export function DoNowSegment({
 
   const reviewCollapsed = isStripCollapsed("review");
   const visibleReview = focusSession.expandedStrips.review ? reviewItems : reviewItems.slice(0, 3);
+
+  const renderActionableRow = (entityId: EntityId): React.JSX.Element => {
+    const isGate = getOwnRecordValue(graph.gates, entityId) !== undefined;
+    const task = getOwnRecordValue(graph.tasks, entityId);
+    const isEligibleDiscovery =
+      task !== undefined && task.execution_type === "discovery" && task.status !== "canceled";
+    const contactAction = getContactActionKind(entityId, isGate, graph, derived);
+
+    return (
+      <div key={entityId} data-testid="actionable-row">
+        <QueueRow
+          entityId={entityId}
+          showUnlockSingle={focusSession.doNow.sortMode === "most_unlocks_first"}
+          dateContext="do-now"
+          actions={
+            <>
+              <button
+                type="button"
+                className={styles.actionPrimary}
+                onClick={() => {
+                  void completeOrUnlock(entityId);
+                }}
+              >
+                {isGate ? "Unlock" : "Done"}
+              </button>
+              <button
+                type="button"
+                className={styles.actionSecondary}
+                aria-label="Hand off to external"
+                onClick={() => {
+                  void handOffEntity(entityId);
+                }}
+              >
+                Hand Off
+              </button>
+              {isEligibleDiscovery ? (
+                <button
+                  type="button"
+                  className={styles.actionSecondary}
+                  onClick={() => openDiscoveryExpansion(entityId)}
+                >
+                  Expand
+                </button>
+              ) : null}
+              {contactAction.kind === "contact" ? (
+                <button
+                  type="button"
+                  className={styles.actionSecondary}
+                  onClick={() =>
+                    onOpenQuickContact({
+                      entityId,
+                      entityType: isGate ? "gate" : "task",
+                    })
+                  }
+                >
+                  Contact
+                </button>
+              ) : null}
+              {contactAction.kind === "vendors" ? (
+                <button
+                  type="button"
+                  className={styles.actionSecondary}
+                  onClick={() =>
+                    onOpenQuickContact({
+                      entityId,
+                      entityType: "task",
+                    })
+                  }
+                >
+                  Vendors ({contactAction.count})
+                </button>
+              ) : null}
+            </>
+          }
+        />
+      </div>
+    );
+  };
 
   return (
     <div className={styles.container}>
@@ -638,87 +732,34 @@ export function DoNowSegment({
         />
 
         {filteredActionable.length > 0 ? (
-          <div className={styles.list}>
-            {filteredActionable.map((entityId) => {
-              const isGate = getOwnRecordValue(graph.gates, entityId) !== undefined;
-              const task = getOwnRecordValue(graph.tasks, entityId);
-              const isEligibleDiscovery =
-                task !== undefined &&
-                task.execution_type === "discovery" &&
-                task.status !== "canceled";
-              const contactAction = getContactActionKind(entityId, isGate, graph, derived);
+          <>
+            {immediateActionable.length > 0 ? (
+              <div className={styles.list}>{immediateActionable.map(renderActionableRow)}</div>
+            ) : null}
 
-              return (
-                <div key={entityId} data-testid="actionable-row">
-                  <QueueRow
-                    entityId={entityId}
-                    showUnlockSingle={focusSession.doNow.sortMode === "most_unlocks_first"}
-                    dateContext="do-now"
-                    actions={
-                      <>
-                        <button
-                          type="button"
-                          className={styles.actionPrimary}
-                          onClick={() => {
-                            void completeOrUnlock(entityId);
-                          }}
-                        >
-                          {isGate ? "Unlock" : "Done"}
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.actionSecondary}
-                          aria-label="Hand off to external"
-                          onClick={() => {
-                            void handOffEntity(entityId);
-                          }}
-                        >
-                          Hand Off
-                        </button>
-                        {isEligibleDiscovery ? (
-                          <button
-                            type="button"
-                            className={styles.actionSecondary}
-                            onClick={() => openDiscoveryExpansion(entityId)}
-                          >
-                            Expand
-                          </button>
-                        ) : null}
-                        {contactAction.kind === "contact" ? (
-                          <button
-                            type="button"
-                            className={styles.actionSecondary}
-                            onClick={() =>
-                              onOpenQuickContact({
-                                entityId,
-                                entityType: isGate ? "gate" : "task",
-                              })
-                            }
-                          >
-                            Contact
-                          </button>
-                        ) : null}
-                        {contactAction.kind === "vendors" ? (
-                          <button
-                            type="button"
-                            className={styles.actionSecondary}
-                            onClick={() =>
-                              onOpenQuickContact({
-                                entityId,
-                                entityType: "task",
-                              })
-                            }
-                          >
-                            Vendors ({contactAction.count})
-                          </button>
-                        ) : null}
-                      </>
-                    }
-                  />
+            {scheduledAheadItems.length > 0 ? (
+              <section className={styles.scheduledAheadSection} aria-label="Scheduled Ahead">
+                <div className={styles.scheduledAheadHeader}>
+                  <button
+                    type="button"
+                    className={styles.scheduledAheadToggle}
+                    aria-expanded={isScheduledAheadExpanded}
+                    onClick={() => setScheduledAheadExpandedOverride(!isScheduledAheadExpanded)}
+                  >
+                    <span>Scheduled Ahead ({scheduledAheadItems.length})</span>
+                    <span aria-hidden="true">{isScheduledAheadExpanded ? "▾" : "▸"}</span>
+                  </button>
+                  <p className={styles.scheduledAheadSubtitle}>
+                    Planned for a future day — still open if you want to prep or finish early
+                  </p>
                 </div>
-              );
-            })}
-          </div>
+
+                {isScheduledAheadExpanded ? (
+                  <div className={styles.list}>{scheduledAheadItems.map(renderActionableRow)}</div>
+                ) : null}
+              </section>
+            ) : null}
+          </>
         ) : sortedActionable.length > 0 ? (
           <div className={styles.emptyCard}>
             <p>No actionable items match your current filters</p>
