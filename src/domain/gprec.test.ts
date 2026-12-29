@@ -66,6 +66,7 @@ function makeTask(id: string, overrides: Partial<Task> = {}): Task {
     priority: "P2",
     ball_in_court: "me",
     follow_up_date: null,
+    scheduled_date: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,

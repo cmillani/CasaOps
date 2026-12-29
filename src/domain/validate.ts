@@ -2004,6 +2004,11 @@ export function validateGraph(
         `${basePath}.follow_up_date`,
         issues,
       ),
+      scheduled_date: validateNullableDateField(
+        raw.scheduled_date,
+        `${basePath}.scheduled_date`,
+        issues,
+      ),
       created_at: validateTimestampField(raw.created_at, `${basePath}.created_at`, issues),
       updated_at: validateTimestampField(raw.updated_at, `${basePath}.updated_at`, issues),
     }),

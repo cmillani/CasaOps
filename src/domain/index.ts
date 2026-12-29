@@ -187,7 +187,7 @@ export {
   shouldSuppressLocalBackupNudge,
   validateSyncWatermark,
 } from "./syncState";
-export { validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
+export { addIsoDays, validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
 export type * from "./types";
 export {
   createGraphPayloadValidator,

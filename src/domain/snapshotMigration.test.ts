@@ -20,14 +20,17 @@ function makeEnvelope(
   };
 }
 
-describe("migrateSnapshotEnvelope (AC-1 & AC-6)", () => {
-  it("registers the v1 -> v2 migration step in CASAOPS_SNAPSHOT_MIGRATIONS", () => {
-    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toHaveLength(1);
+describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
+  it("registers the v1 -> v2 and v2 -> v3 migration steps in CASAOPS_SNAPSHOT_MIGRATIONS", () => {
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toHaveLength(2);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.from_version).toBe(1);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.to_version).toBe(2);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[1]?.from_version).toBe(2);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[1]?.to_version).toBe(3);
   });
 
-  it("AC-1: migrates a v1 snapshot to v2 with empty fixtures, targets, floor_plans, regions without mutating input, and is idempotent on v2", () => {
+  it("AC-1: migrates a v1 snapshot to v3 with empty fixtures, targets, floor_plans, regions without mutating input, and is idempotent on v3", () => {
     const v1Payload = Object.freeze({
       spaces: Object.freeze({
         s1: Object.freeze({
@@ -63,7 +66,7 @@ describe("migrateSnapshotEnvelope (AC-1 & AC-6)", () => {
     if (!migrated.ok) return;
 
     expect(migrated.value.migrated_from_version).toBe(1);
-    expect(migrated.value.envelope.schema_version).toBe(2);
+    expect(migrated.value.envelope.schema_version).toBe(3);
     expect(migrated.value.envelope.exported_at).toBe("2026-05-01T12:00:00Z");
     expect(migrated.value.envelope.payload).toEqual({
       ...v1Payload,
@@ -76,7 +79,7 @@ describe("migrateSnapshotEnvelope (AC-1 & AC-6)", () => {
       regions: [],
     });
 
-    // Re-running on v2 is a pure idempotent no-op
+    // Re-running on v3 is a pure idempotent no-op
     const secondPass = migrateSnapshot(migrated.value.envelope);
     expect(secondPass.ok).toBe(true);
     if (!secondPass.ok) return;
@@ -112,6 +115,90 @@ describe("migrateSnapshotEnvelope (AC-1 & AC-6)", () => {
     if (!result.ok) return;
     expect(result.value.envelope.schema_version).toBe(3);
     expect(result.value.envelope.media).toEqual(media);
+  });
+
+  it("migrates v2 payloads to v3 idempotently without mutating input, defaulting missing scheduled_date to null while preserving valid values and malformed entries", () => {
+    const originalTaskNoDate = Object.freeze({
+      id: "t1",
+      title: "Patch drywall",
+      status: "todo",
+      priority: "P2",
+      ball_in_court: "me",
+      due_date: "2026-05-01", // unknown field must remain for seedNormalization
+    });
+    const originalTaskWithDate = Object.freeze({
+      id: "t2",
+      title: "Plumber visit",
+      status: "todo",
+      priority: "P1",
+      ball_in_court: "external",
+      scheduled_date: "2026-05-14",
+    });
+    const originalPayload = Object.freeze({
+      spaces: Object.freeze({ s1: Object.freeze({ title: "Bath 1" }) }),
+      tasks: Object.freeze({
+        t1: originalTaskNoDate,
+        t2: originalTaskWithDate,
+        t3_malformed: "not-an-object",
+        t4_null: null,
+      }),
+    });
+
+    const v2Envelope = makeEnvelope(2, originalPayload);
+    const migrated = migrateSnapshotEnvelope(v2Envelope, CASAOPS_SNAPSHOT_MIGRATIONS);
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+
+    expect(migrated.value.migrated_from_version).toBe(2);
+    expect(migrated.value.envelope.schema_version).toBe(3);
+    expect(migrated.value.envelope.exported_at).toBe(v2Envelope.exported_at);
+    expect(migrated.value.envelope.payload).not.toBe(originalPayload);
+
+    const migratedPayload = migrated.value.envelope.payload as Record<string, unknown>;
+    const migratedTasks = migratedPayload.tasks as Record<
+      string,
+      Record<string, unknown> | unknown
+    >;
+    expect(migratedTasks).not.toBe(originalPayload.tasks);
+    expect(migratedTasks.t1).toEqual({
+      id: "t1",
+      title: "Patch drywall",
+      status: "todo",
+      priority: "P2",
+      ball_in_court: "me",
+      due_date: "2026-05-01",
+      scheduled_date: null,
+    });
+    expect(migratedTasks.t2).toEqual({
+      id: "t2",
+      title: "Plumber visit",
+      status: "todo",
+      priority: "P1",
+      ball_in_court: "external",
+      scheduled_date: "2026-05-14",
+    });
+    expect(migratedTasks.t3_malformed).toBe("not-an-object");
+    expect(migratedTasks.t4_null).toBeNull();
+
+    // Idempotency: re-running the v2 -> v3 step on already-migrated payload is a no-op
+    const step = CASAOPS_SNAPSHOT_MIGRATIONS[1];
+    expect(step).toBeDefined();
+    if (step !== undefined) {
+      const rerun = step.migrate(migrated.value.envelope.payload, {
+        exported_at: v2Envelope.exported_at,
+      });
+      expect(rerun).toEqual({ ok: true, value: migrated.value.envelope.payload });
+    }
+
+    // Non-plain payload and non-plain tasks map are left untouched for downstream validators
+    for (const badPayload of [null, [], "invalid", { tasks: [] }, { tasks: null }, {}]) {
+      const res = migrateSnapshotEnvelope(makeEnvelope(2, badPayload), CASAOPS_SNAPSHOT_MIGRATIONS);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.value.envelope.schema_version).toBe(3);
+        expect(res.value.envelope.payload).toEqual(badPayload);
+      }
+    }
   });
 
   it("returns envelope unmodified with migrated_from_version null when already at targetVersion", () => {

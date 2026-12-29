@@ -1268,5 +1268,68 @@ describe("expandDiscoveryTask (AC-16)", () => {
       }
       expect(graphBlockedOnly.timeline).toHaveLength(0);
     });
+
+    it("forwards scheduled_date from DiscoverySpawnTaskDraft to spawned tasks and validates INVALID_DATE", () => {
+      const graph = createDiscoveryGraph();
+      const res = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_DISC",
+          items: [
+            {
+              kind: "task",
+              temp_key: "scheduled_visit",
+              title: "Plumber Inspection Visit",
+              execution_type: "vendor",
+              ball_in_court: "external",
+              scheduled_date: "2026-05-14",
+            },
+            {
+              kind: "task",
+              temp_key: "unscheduled_step",
+              title: "Confirm Shutoff Valve",
+              execution_type: "diy",
+            },
+          ],
+        },
+        createTestContext(DEFAULT_NOW, "spawn"),
+        DEFAULT_TODAY,
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const scheduledId = res.value.spawned_ids_by_temp_key.scheduled_visit;
+      const unscheduledId = res.value.spawned_ids_by_temp_key.unscheduled_step;
+      expect(scheduledId).toBeDefined();
+      expect(unscheduledId).toBeDefined();
+      if (scheduledId !== undefined) {
+        expect(res.value.graph.tasks[scheduledId]?.scheduled_date).toBe("2026-05-14");
+      }
+      if (unscheduledId !== undefined) {
+        expect(res.value.graph.tasks[unscheduledId]?.scheduled_date).toBeNull();
+      }
+      expect(validateGraph(res.value.graph).ok).toBe(true);
+
+      const badRes = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_DISC",
+          items: [
+            {
+              kind: "task",
+              temp_key: "bad_sched",
+              title: "Invalid Date Visit",
+              scheduled_date: "2026-02-29",
+            },
+          ],
+        },
+        createTestContext(DEFAULT_NOW, "spawn"),
+        DEFAULT_TODAY,
+      );
+      expect(badRes.ok).toBe(false);
+      if (!badRes.ok) {
+        expect(badRes.error.code).toBe("INVALID_DATE");
+      }
+    });
   });
 });

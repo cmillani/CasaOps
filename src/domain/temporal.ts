@@ -239,6 +239,38 @@ export function compareIsoDates(a: IsoDate, b: IsoDate): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+export function addIsoDays(date: IsoDate, days: number): IsoDate {
+  const validated = validateIsoDate(date);
+  if (!validated.ok) {
+    throw new RangeError(validated.error.message);
+  }
+  if (!Number.isSafeInteger(days)) {
+    throw new RangeError(`Day offset must be a finite safe integer (received ${String(days)}).`);
+  }
+  if (days === 0) {
+    return validated.value;
+  }
+
+  const year = Number(validated.value.slice(0, 4));
+  const month = Number(validated.value.slice(5, 7));
+  const day = Number(validated.value.slice(8, 10));
+
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day + days);
+
+  const nextYear = utc.getUTCFullYear();
+  if (!Number.isInteger(nextYear) || nextYear < 0 || nextYear > 9999) {
+    throw new RangeError(
+      `Resulting ISO date year ${String(nextYear)} is outside supported 0000-9999 range.`,
+    );
+  }
+
+  const yyyy = String(nextYear).padStart(4, "0");
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(utc.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function compareTimestamps(a: IsoTimestamp, b: IsoTimestamp): number {
   return Date.parse(a) - Date.parse(b);
 }

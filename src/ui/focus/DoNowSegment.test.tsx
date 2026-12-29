@@ -21,6 +21,7 @@ function makeBaseTask(
     ball_in_court: "me",
     parent_id: null,
     follow_up_date: null,
+    scheduled_date: null,
     description: "",
     created_at: DEFAULT_NOW,
     updated_at: DEFAULT_NOW,

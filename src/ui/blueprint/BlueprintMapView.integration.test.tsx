@@ -10,6 +10,7 @@ import {
   createSpace,
   createTask,
   deriveGraphState,
+  SCHEMA_VERSION,
 } from "../../domain";
 import {
   createCasaOpsMemoryStorage,
@@ -737,7 +738,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
       readonly schema_version: number;
       readonly media?: Record<string, unknown>;
     };
-    expect(parsed.schema_version).toBe(2);
+    expect(parsed.schema_version).toBe(SCHEMA_VERSION);
     expect(parsed.media).toBeDefined();
     expect(Object.keys(parsed.media ?? {})).toHaveLength(2);
 

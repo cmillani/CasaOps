@@ -81,6 +81,13 @@
   --color-map-tint-p3: #64748b;
   --map-tint-alpha: 0.24;
 
+  /* Calendar view semantic tokens (WCAG AA >= 4.5:1) */
+  --color-calendar-today-bg: #f0f9ff;
+  --color-calendar-today-border: #0369a1;
+  --color-calendar-related-upstream: #a14a08;
+  --color-calendar-related-downstream: #0f766e;
+  --color-calendar-related-same: #6d28d9;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -208,6 +215,13 @@
     --color-map-tint-p2: #38bdf8;
     --color-map-tint-p3: #94a3b8;
     --map-tint-alpha: 0.34;
+
+    /* Calendar view semantic tokens (WCAG AA >= 4.5:1) */
+    --color-calendar-today-bg: #0c1d36;
+    --color-calendar-today-border: #38bdf8;
+    --color-calendar-related-upstream: #fbbf24;
+    --color-calendar-related-downstream: #2dd4bf;
+    --color-calendar-related-same: #c4b5fd;
 
     --shadow-sm: 0 1px 2px rgb(2 6 23 / 0.35);
     --shadow-md: 0 8px 24px rgb(2 6 23 / 0.5);

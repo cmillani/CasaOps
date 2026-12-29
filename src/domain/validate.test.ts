@@ -171,9 +171,17 @@ describe("validateGraph", () => {
           priority: "P4",
           ball_in_court: "none",
           follow_up_date: 12345,
+          scheduled_date: "2026-02-29",
           created_at: DEFAULT_NOW,
           updated_at: DEFAULT_NOW,
         },
+        T_BAD_SCHED_TYPE: {
+          ...makeTask("T_BAD_SCHED_TYPE"),
+          scheduled_date: 20260514,
+        },
+        T_VALID_SCHED: makeTask("T_VALID_SCHED", {
+          scheduled_date: "2028-02-29",
+        }),
       },
       bundles: {
         B_BAD: {
@@ -229,6 +237,9 @@ describe("validateGraph", () => {
       expect(byPath.get("tasks.T_BAD.status")).toBe("INVALID_FIELD");
       expect(byPath.get("tasks.T_BAD.ball_in_court")).toBe("INVALID_FIELD");
       expect(byPath.get("tasks.T_BAD.follow_up_date")).toBe("INVALID_DATE");
+      expect(byPath.get("tasks.T_BAD.scheduled_date")).toBe("INVALID_DATE");
+      expect(byPath.get("tasks.T_BAD_SCHED_TYPE.scheduled_date")).toBe("INVALID_DATE");
+      expect(byPath.has("tasks.T_VALID_SCHED.scheduled_date")).toBe(false);
       expect(byPath.get("bundles.B_BAD.kind")).toBe("INVALID_FIELD");
       expect(byPath.get("bundles.B_BAD.notes")).toBe("INVALID_FIELD");
       expect(byPath.get("contacts.C_BAD.name")).toBe("INVALID_FIELD");

@@ -75,6 +75,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         priority: "P2",
         ball_in_court: "me",
         follow_up_date: "2026-10-05",
+        scheduled_date: "2026-10-12",
         created_at: ts,
         updated_at: ts,
       },
@@ -88,6 +89,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         priority: "P1",
         ball_in_court: "external",
         follow_up_date: null,
+        scheduled_date: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -101,6 +103,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         priority: "P2",
         ball_in_court: "me",
         follow_up_date: null,
+        scheduled_date: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -114,6 +117,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         priority: "P3",
         ball_in_court: "me",
         follow_up_date: null,
+        scheduled_date: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -264,16 +268,51 @@ function createCanonicalGraph(): CasaOpsGraph {
 
 describe("normalizeCasaOpsSeedPayload", () => {
   describe("version scope and non-object inputs", () => {
-    it("returns payload untouched when ctx.source_version > 2", () => {
+    it("returns payload untouched when ctx.source_version > SCHEMA_VERSION or invalid", () => {
       const raw = { spaces: { s1: { title: "Bath 1", future_field: true } } };
+      for (const badVersion of [0, -1, 1.5, 4]) {
+        const result = normalizeCasaOpsSeedPayload(raw, {
+          exported_at: "2026-10-01T12:00:00Z",
+          source_version: badVersion,
+        });
+
+        expect(result.payload).toBe(raw);
+        expect(result.defaults_applied).toBe(false);
+        expect(result.issues).toEqual([]);
+      }
+    });
+
+    it("normalizes v2 payloads with scheduled_date allowlist and default null", () => {
+      const raw = {
+        tasks: {
+          "task-with-sched": {
+            title: "Plumber Visit",
+            status: "todo",
+            priority: "P1",
+            ball_in_court: "external",
+            scheduled_date: "2026-10-14",
+          },
+          "task-without-sched": {
+            title: "Patch Wall",
+            status: "todo",
+            priority: "P2",
+            ball_in_court: "me",
+          },
+        },
+      };
       const result = normalizeCasaOpsSeedPayload(raw, {
         exported_at: "2026-10-01T12:00:00Z",
         source_version: 3,
       });
 
-      expect(result.payload).toBe(raw);
-      expect(result.defaults_applied).toBe(false);
+      expect(result.defaults_applied).toBe(true);
       expect(result.issues).toEqual([]);
+      const validated = validateGraph(result.payload);
+      expect(validated.ok).toBe(true);
+      if (validated.ok) {
+        expect(validated.value.tasks["task-with-sched"]?.scheduled_date).toBe("2026-10-14");
+        expect(validated.value.tasks["task-without-sched"]?.scheduled_date).toBeNull();
+      }
     });
 
     it("returns non-plain-object payloads untouched for downstream validateGraph", () => {
@@ -432,6 +471,7 @@ describe("normalizeCasaOpsSeedPayload", () => {
         priority: "P1",
         ball_in_court: "external",
         follow_up_date: null,
+        scheduled_date: null,
         created_at: "2026-10-01T12:00:00Z",
         updated_at: "2026-10-01T12:00:00Z",
       });
@@ -799,7 +839,9 @@ describe("normalizeCasaOpsSeedPayload", () => {
 
       const taskIssue = norm.issues.find((i) => i.path === "tasks.task-quote-glazing.due_date");
       expect(taskIssue?.allowed_fields).toContain("follow_up_date");
+      expect(taskIssue?.allowed_fields).toContain("scheduled_date");
       expect(taskIssue?.message).toContain("follow_up_date");
+      expect(taskIssue?.message).toContain("scheduled_date");
 
       // Stripped copy is completely clean and passes validateGraph
       expect(norm.payload).toEqual(canonical);
