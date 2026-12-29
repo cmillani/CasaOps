@@ -97,12 +97,15 @@ export function CasaOpsSyncProvider({
   const [backgroundImportUploadNotice, setBackgroundImportUploadNotice] =
     useState<BackgroundImportUploadNotice | null>(null);
   const [dataBackupMenuOpenRequestSeq, setDataBackupMenuOpenRequestSeq] = useState(0);
+  const [armedSyncWakeSeq, setArmedSyncWakeSeq] = useState(0);
 
   const coordinatorRef = useRef<SyncCoordinator | null>(null);
   const prevLocalEditSeqRef = useRef<number>(localEditSeq);
   const prevAutoOpenKeyRef = useRef<string | null>(null);
-  const postImportArmedSyncRef = useRef<SyncStateSnapshot | null>(null);
-  const bgUploadArmedSyncRef = useRef<SyncStateSnapshot | null>(null);
+  const postImportPhaseRef = useRef<"idle" | "awaiting_active" | "active">("idle");
+  const bgUploadPhaseRef = useRef<"idle" | "awaiting_active" | "active">("idle");
+  const syncNowInFlightCountRef = useRef(0);
+  const syncNowEnteredActiveRef = useRef(false);
 
   const bootStatusRef = useRef(bootStatus);
   bootStatusRef.current = bootStatus;
@@ -140,8 +143,10 @@ export function CasaOpsSyncProvider({
       setBackgroundImportUploadPending(false);
       setBackgroundImportUploadNotice(null);
       prevAutoOpenKeyRef.current = null;
-      postImportArmedSyncRef.current = null;
-      bgUploadArmedSyncRef.current = null;
+      postImportPhaseRef.current = "idle";
+      bgUploadPhaseRef.current = "idle";
+      syncNowInFlightCountRef.current = 0;
+      syncNowEnteredActiveRef.current = false;
       return;
     }
 
@@ -184,6 +189,17 @@ export function CasaOpsSyncProvider({
     coordinatorRef.current = coordinator;
     setSync(coordinator.getSnapshot());
     const unsubscribe = coordinator.subscribe((snapshot) => {
+      if (snapshot.status === "connecting" || snapshot.status === "syncing") {
+        if (syncNowInFlightCountRef.current > 0) {
+          syncNowEnteredActiveRef.current = true;
+        }
+        if (bgUploadPhaseRef.current === "awaiting_active") {
+          bgUploadPhaseRef.current = "active";
+        }
+        if (postImportPhaseRef.current === "awaiting_active") {
+          postImportPhaseRef.current = "active";
+        }
+      }
       setSync(snapshot);
     });
     coordinator.start();
@@ -236,28 +252,37 @@ export function CasaOpsSyncProvider({
     }
   }, [sync.user]);
 
-  // Clear postImportConflictContext only after conflict resolves, disconnects, or sync settles without conflict
+  // Clear postImportConflictContext only after conflict resolves, disconnects, or armed sync settles without conflict
   useEffect(() => {
     if (!postImportConflictContext) {
       return;
     }
-    if (sync === postImportArmedSyncRef.current) {
+    if (sync.status === "local_only" || sync.status === "unconfigured") {
+      postImportPhaseRef.current = "idle";
+      setPostImportConflictContextState(false);
       return;
     }
-    postImportArmedSyncRef.current = null;
+    if (postImportPhaseRef.current === "awaiting_active") {
+      return;
+    }
 
     if (
       sync.status === "synced" ||
-      sync.status === "local_only" ||
-      sync.status === "unconfigured" ||
       (sync.conflict === null &&
         !backgroundImportUploadPending &&
         sync.status !== "syncing" &&
         sync.status !== "connecting")
     ) {
+      postImportPhaseRef.current = "idle";
       setPostImportConflictContextState(false);
     }
-  }, [postImportConflictContext, sync, backgroundImportUploadPending]);
+  }, [
+    postImportConflictContext,
+    sync.status,
+    sync.conflict,
+    backgroundImportUploadPending,
+    armedSyncWakeSeq,
+  ]);
 
   // Single-fire reactive observer for backgrounded post-import Cloud Sync uploads
   useEffect(() => {
@@ -275,15 +300,22 @@ export function CasaOpsSyncProvider({
       return;
     }
 
-    if (sync === bgUploadArmedSyncRef.current) {
+    if (sync.status === "local_only" || sync.status === "unconfigured") {
+      bgUploadPhaseRef.current = "idle";
+      setBackgroundImportUploadPending(false);
+      setBackgroundImportUploadNotice(null);
       return;
     }
-    bgUploadArmedSyncRef.current = null;
+
+    if (bgUploadPhaseRef.current === "awaiting_active") {
+      return;
+    }
 
     if (sync.status === "connecting" || sync.status === "syncing") {
       return;
     }
 
+    bgUploadPhaseRef.current = "idle";
     setBackgroundImportUploadPending(false);
 
     if (sync.status === "conflict" || sync.status === "initial_link") {
@@ -323,7 +355,13 @@ export function CasaOpsSyncProvider({
     }
 
     setBackgroundImportUploadNotice(null);
-  }, [backgroundImportUploadPending, backgroundImportUploadNotice, sync]);
+  }, [
+    backgroundImportUploadPending,
+    backgroundImportUploadNotice,
+    sync.status,
+    sync.last_error,
+    armedSyncWakeSeq,
+  ]);
 
   const reopenSyncConflict = useCallback(async (): Promise<boolean> => {
     const coordinator = coordinatorRef.current;
@@ -383,15 +421,33 @@ export function CasaOpsSyncProvider({
   }, []);
 
   const setPostImportConflictContext = useCallback((active: boolean) => {
-    postImportArmedSyncRef.current = active ? syncRef.current : null;
-    setPostImportConflictContextState(active);
+    if (!active) {
+      postImportPhaseRef.current = "idle";
+      setPostImportConflictContextState(false);
+      return;
+    }
+    const latest = coordinatorRef.current?.getSnapshot() ?? syncRef.current;
+    const alreadyActiveOrConflict =
+      latest.status === "connecting" ||
+      latest.status === "syncing" ||
+      latest.conflict !== null ||
+      syncRef.current.status === "connecting" ||
+      syncRef.current.status === "syncing";
+    postImportPhaseRef.current = alreadyActiveOrConflict ? "active" : "awaiting_active";
+    setPostImportConflictContextState(true);
   }, []);
 
   const markBackgroundImportUpload = useCallback(() => {
-    const currentSync = coordinatorRef.current?.getSnapshot() ?? syncRef.current;
-    bgUploadArmedSyncRef.current =
-      currentSync.status === "connecting" || currentSync.status === "syncing" ? null : currentSync;
-    postImportArmedSyncRef.current = currentSync;
+    const latest = coordinatorRef.current?.getSnapshot() ?? syncRef.current;
+    const latestIsActive = latest.status === "connecting" || latest.status === "syncing";
+    const committedIsActive =
+      syncRef.current.status === "connecting" || syncRef.current.status === "syncing";
+    const uploadAlreadyEnteredActive =
+      latestIsActive ||
+      committedIsActive ||
+      (syncNowInFlightCountRef.current > 0 && syncNowEnteredActiveRef.current);
+    bgUploadPhaseRef.current = uploadAlreadyEnteredActive ? "active" : "awaiting_active";
+    postImportPhaseRef.current = uploadAlreadyEnteredActive ? "active" : "awaiting_active";
     setBackgroundImportUploadPending(true);
     setPostImportConflictContextState(true);
     setBackgroundImportUploadNotice(null);
@@ -459,8 +515,31 @@ export function CasaOpsSyncProvider({
     if (coordinator === null) {
       return false;
     }
-    const res = await coordinator.syncNow();
-    return res.ok;
+    if (syncNowInFlightCountRef.current === 0) {
+      syncNowEnteredActiveRef.current = false;
+    }
+    syncNowInFlightCountRef.current += 1;
+    try {
+      const res = await coordinator.syncNow();
+      return res.ok;
+    } finally {
+      syncNowInFlightCountRef.current = Math.max(0, syncNowInFlightCountRef.current - 1);
+      if (syncNowInFlightCountRef.current === 0) {
+        syncNowEnteredActiveRef.current = false;
+      }
+      let promoted = false;
+      if (bgUploadPhaseRef.current === "awaiting_active") {
+        bgUploadPhaseRef.current = "active";
+        promoted = true;
+      }
+      if (postImportPhaseRef.current === "awaiting_active") {
+        postImportPhaseRef.current = "active";
+        promoted = true;
+      }
+      if (promoted) {
+        setArmedSyncWakeSeq((prev) => prev + 1);
+      }
+    }
   }, []);
 
   const decideLaterSyncConflict = useCallback(() => {

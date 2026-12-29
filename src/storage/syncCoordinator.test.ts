@@ -2943,5 +2943,183 @@ describe("SyncCoordinator", () => {
       const disposedRetry = await coordinator.retryInitialSync();
       expect(disposedRetry.ok).toBe(false);
     });
+
+    it("Finding 1: exits active initial-load state cleanly when cross-tab lock returns acquired: false during initial discovery or retryInitialSync", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_lock", "Lock recovery task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Lock Contention Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      let lockBusy = true;
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        retryBackoffMs: [5_000],
+        lockProvider: async (_name, fn) => {
+          if (lockBusy) {
+            return { acquired: false };
+          }
+          const result = await fn();
+          return { acquired: true, result };
+        },
+      });
+      coordinator.start();
+
+      // Discovery completes -> activateHousehold -> runSyncPass fails to acquire lock -> must NOT stay stuck!
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+      expect(coordinator.getSnapshot().last_error?.code).toBe("NETWORK_ERROR");
+
+      // Once lock frees and retry backoff fires, sync recovers cleanly
+      lockBusy = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      coordinator.dispose();
+
+      // Also test lock contention during retryInitialSync() after active_household is confirmed
+      const storage2 = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      let retryLockBusy = false;
+      const pullDeferred =
+        createDeferred<Awaited<ReturnType<FakeSyncAdapter["pullRemoteState"]>>>();
+      vi.spyOn(adapter, "pullRemoteState").mockImplementationOnce(() => pullDeferred.promise);
+
+      const coordinator2 = new SyncCoordinator({
+        storage: storage2,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        lockProvider: async (_name, fn) => {
+          if (retryLockBusy) {
+            return { acquired: false };
+          }
+          const result = await fn();
+          return { acquired: true, result };
+        },
+      });
+      coordinator2.start();
+      await waitFor(() => coordinator2.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator2.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Lock becomes held by another tab right as user clicks Try Again
+      retryLockBusy = true;
+      const retryRes = await coordinator2.retryInitialSync();
+      expect(retryRes.ok).toBe(false);
+      if (!retryRes.ok) {
+        expect(retryRes.error.code).toBe("NETWORK_ERROR");
+      }
+      expect(coordinator2.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator2.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator2.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      coordinator2.dispose();
+    });
+
+    it("Finding 2: resets status and activity_phase cleanly when REMOTE_CONFLICT re-entry refresh pull fails in push_local and resolveWithLocal", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const baseGraph = makeGraphWithTasks([makeTask("t_base", "Base task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Conflict Refresh Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", baseGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        debounceMs: 5_000,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+
+      // 1. push_local receives REMOTE_CONFLICT, then refreshConflictState pull fails with NETWORK_ERROR
+      await storage.save(
+        makeEnvelope(
+          makeGraphWithTasks([makeTask("t_base", "Base"), makeTask("t_local", "Local")]),
+        ),
+      );
+      vi.spyOn(adapter, "pushRemoteState").mockResolvedValueOnce(
+        err({
+          code: "REMOTE_CONFLICT",
+          message: "Remote changed.",
+          remote_revision: 2,
+          expected_remote_revision: 1,
+        }),
+      );
+      const origPull = adapter.pullRemoteState.bind(adapter);
+      let pullCount = 0;
+      vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (id) => {
+        pullCount += 1;
+        // 1st pull is normal executeSyncCore pull (returns rev 1); 2nd pull is refreshConflictState (fails!)
+        if (pullCount === 2) {
+          return err({ code: "NETWORK_ERROR", message: "Refresh pull failed." });
+        }
+        return origPull(id);
+      });
+
+      const syncRes = await coordinator.syncNow();
+      expect(syncRes.ok).toBe(false);
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().last_error?.code).toBe("NETWORK_ERROR");
+
+      // 2. Now enter real conflict and trigger resolveWithLocal -> REMOTE_CONFLICT -> failing refresh pull
+      vi.restoreAllMocks();
+      adapter.setRemoteDocument(
+        "hh_1",
+        makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_remote", "Remote rev 2")]), {
+          remote_revision: 2,
+        }),
+      );
+      await waitFor(() => coordinator.getSnapshot().status === "conflict");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+
+      vi.spyOn(adapter, "pushRemoteState").mockResolvedValueOnce(
+        err({
+          code: "REMOTE_CONFLICT",
+          message: "Remote moved to rev 3.",
+          remote_revision: 3,
+          expected_remote_revision: 2,
+        }),
+      );
+      const origPull2 = adapter.pullRemoteState.bind(adapter);
+      let resolvePullCount = 0;
+      vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (id) => {
+        resolvePullCount += 1;
+        // 1st pull is initial refreshConflictState in resolveWithLocal; 2nd is re-entry refresh after REMOTE_CONFLICT
+        if (resolvePullCount === 2) {
+          return err({ code: "TIMEOUT", message: "Re-entry pull timed out." });
+        }
+        return origPull2(id);
+      });
+
+      const resolveRes = await coordinator.resolveWithLocal();
+      expect(resolveRes.ok).toBe(false);
+      expect(coordinator.getSnapshot().status).toBe("conflict");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().last_error?.code).toBe("TIMEOUT");
+
+      coordinator.dispose();
+    });
   });
 });

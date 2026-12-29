@@ -1639,13 +1639,25 @@ export class SyncCoordinator {
     readonly manual: boolean;
     readonly initialLoadBudget?: InitialLoadBudget;
   }): Promise<Result<void, SyncError>> {
+    const clearMatchingInitialCancel = (): void => {
+      if (
+        options.initialLoadBudget !== undefined &&
+        this.activeInitialLoadCancel === options.initialLoadBudget.cancelToken
+      ) {
+        this.activeInitialLoadCancel = null;
+      }
+    };
+
     if (this.disposed) {
+      clearMatchingInitialCancel();
       return Promise.resolve(ok(undefined));
     }
     if (this.state.user === null || this.state.active_household === null) {
+      clearMatchingInitialCancel();
       return Promise.resolve(ok(undefined));
     }
     if (this.isPausedForConflict()) {
+      clearMatchingInitialCancel();
       return Promise.resolve(ok(undefined));
     }
 
@@ -1682,6 +1694,24 @@ export class SyncCoordinator {
       () => this.executeSyncCore(epoch, options.initialLoadBudget),
       {
         explicit: false,
+        onLockNotAcquired: () => {
+          clearMatchingInitialCancel();
+          if (
+            !this.isSessionStale(epoch) &&
+            (options.initialLoadBudget !== undefined ||
+              this.state.status === "connecting" ||
+              this.state.status === "syncing" ||
+              this.state.is_initial_pull_loading)
+          ) {
+            const busyErr: SyncError = {
+              code: "NETWORK_ERROR",
+              message: "Another tab is currently syncing. Please try again.",
+            };
+            this.handleRemoteFailure(busyErr);
+            return err(busyErr);
+          }
+          return ok(undefined);
+        },
       },
     ).finally(() => {
       if (this.inFlightPromise === runPromise) {
@@ -1706,7 +1736,10 @@ export class SyncCoordinator {
 
   private runSerializedWithLock(
     fn: () => Promise<Result<void, SyncError>>,
-    options: { readonly explicit: boolean },
+    options: {
+      readonly explicit: boolean;
+      readonly onLockNotAcquired?: () => Result<void, SyncError>;
+    },
   ): Promise<Result<void, SyncError>> {
     const previous = this.exclusiveTail;
     let releaseTail: () => void = () => {};
@@ -1726,6 +1759,9 @@ export class SyncCoordinator {
             : await requestWebLock(CLOUD_SYNC_LOCK_NAME, options.explicit, fn);
 
         if (!lockOutcome.acquired) {
+          if (options.onLockNotAcquired !== undefined) {
+            return options.onLockNotAcquired();
+          }
           if (options.explicit) {
             const busyErr: SyncError = {
               code: "NETWORK_ERROR",
@@ -1892,6 +1928,14 @@ export class SyncCoordinator {
       return ok(undefined);
     }
     if (!latest.ok) {
+      if (
+        !isExplicitResolve &&
+        (this.state.status === "syncing" || this.state.status === "connecting")
+      ) {
+        this.handleRemoteFailure(latest.error);
+      } else if (this.state.activity_phase !== "idle") {
+        this.setState({ activity_phase: "idle" });
+      }
       return err(latest.error);
     }
 

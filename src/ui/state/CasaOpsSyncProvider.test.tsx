@@ -943,6 +943,149 @@ describe("CasaOpsSyncProvider", () => {
 
     storage.close();
   });
+
+  it("Finding 3: resists intermediate online/offline snapshots before syncNow and captures between-render settlement on Continue in Background", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const baseGraph = makeGraphWithTask("tk_base", "Baseline");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: USER_ALEX,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid, "uid_sam_2"],
+          document: makeRemoteDoc("home", baseGraph, 1),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({
+        storage,
+        syncAdapter,
+        coordinatorOptions: { debounceMs: 5000, retryBackoffMs: [60_000] },
+      }),
+    });
+    await waitFor(() => expect(result.current.syncCtx.sync.status).toBe("synced"));
+
+    // Case A: Arm setPostImportConflictContext(true) -> intermediate offline/online event fires BEFORE syncNow()
+    // Must NOT prematurely clear postImportConflictContext!
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_race", "Imported Race"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    syncAdapter.setHousehold({
+      household_id: "home",
+      name: "North House",
+      member_uids: [USER_ALEX.uid, "uid_sam_2"],
+      document: makeRemoteDoc("home", makeGraphWithTask("tk_cloud_race", "Cloud Race"), 2),
+    });
+
+    act(() => {
+      result.current.syncCtx.setPostImportConflictContext(true);
+    });
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+
+    await act(async () => {
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("conflict");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+    });
+
+    // Resolve conflict so we return to synced
+    await act(async () => {
+      await result.current.syncCtx.resolveSyncWithLocal();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(false);
+    });
+
+    // Case B: Already in offline_pending -> Retry Upload arms markBackgroundImportUpload()
+    // -> intermediate offline event emits new snapshot with offline_pending BEFORE syncNow() starts
+    // -> must NOT prematurely fire the stale notice; once syncNow() succeeds, notice stays null!
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_retry", "Imported Retry"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    vi.spyOn(syncAdapter, "pushRemoteState").mockResolvedValueOnce(
+      err({ code: "NETWORK_ERROR", message: "Old error" }),
+    );
+    await act(async () => {
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => expect(result.current.syncCtx.sync.status).toBe("offline_pending"));
+
+    act(() => {
+      result.current.syncCtx.markBackgroundImportUpload();
+    });
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(result.current.syncCtx.backgroundImportUploadPending).toBe(true);
+    expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+
+    await act(async () => {
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+    });
+
+    // Case C: Continue in Background clicked AFTER SyncCoordinator already settled to offline_pending
+    // between React renders -> notice MUST still surface (never dropped!)
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_between", "Between Renders"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    const pushDeferred = createDeferred<Awaited<ReturnType<FakeSyncAdapter["pushRemoteState"]>>>();
+    vi.spyOn(syncAdapter, "pushRemoteState").mockImplementationOnce(() => pushDeferred.promise);
+
+    let betweenPromise: Promise<boolean> | null = null;
+    act(() => {
+      betweenPromise = result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.activity_phase).toBe("uploading_household");
+    });
+
+    // Resolve push to TIMEOUT so coordinator settles synchronously BEFORE React commits the new snapshot,
+    // then immediately invoke markBackgroundImportUpload() in the same turn (simulating between-render click).
+    await act(async () => {
+      pushDeferred.resolve(err({ code: "TIMEOUT", message: "Settled between renders." }));
+      await Promise.resolve();
+      await Promise.resolve();
+      // Coordinator already settled to offline_pending while React still had committed status === "syncing"
+      expect(result.current.syncCtx.getLatestSyncSnapshot().status).toBe("offline_pending");
+      result.current.syncCtx.markBackgroundImportUpload();
+      await betweenPromise;
+    });
+
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("offline_pending");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toEqual({
+        kind: "retryable",
+        errorMessage: "Settled between renders.",
+      });
+    });
+
+    storage.close();
+  });
 });
 
 describe("resolveLocalhostE2eSyncHarness", () => {
