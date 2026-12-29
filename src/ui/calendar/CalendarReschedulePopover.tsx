@@ -1,0 +1,329 @@
+import type React from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { EntityId, IsoDate } from "../../domain";
+import type { CalendarCard } from "../../domain/calendar";
+import { addIsoDays } from "../../domain/temporal";
+import { formatShortDate } from "../format/dates";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
+import { useIsDesktop } from "../state/context";
+import styles from "./CalendarReschedulePopover.module.css";
+
+export type RescheduleTargetField = "primary" | "follow_up" | "both";
+
+export interface CalendarRescheduleRequest {
+  readonly card: CalendarCard;
+  readonly target: RescheduleTargetField;
+  readonly nextDate: IsoDate | null;
+}
+
+export interface CalendarReschedulePopoverProps {
+  readonly card: CalendarCard;
+  readonly today: IsoDate;
+  readonly isOpen: boolean;
+  readonly containerRef: React.RefObject<HTMLElement | null>;
+  readonly triggerRef: React.RefObject<HTMLElement | null>;
+  readonly onDismiss: () => void;
+  readonly onSubmit: (request: CalendarRescheduleRequest) => Promise<boolean>;
+  readonly onViewInGraph?: (entityId: EntityId) => void;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const POPOVER_WIDTH = 288;
+const POPOVER_ESTIMATED_HEIGHT = 360;
+const VIEWPORT_MARGIN = 8;
+
+function getDefaultTarget(card: CalendarCard): RescheduleTargetField {
+  if (card.kinds.length > 1) {
+    return "primary";
+  }
+  return card.primary_kind === "follow_up" ? "follow_up" : "primary";
+}
+
+export function CalendarReschedulePopover({
+  card,
+  today,
+  isOpen,
+  containerRef,
+  triggerRef,
+  onDismiss,
+  onSubmit,
+  onViewInGraph,
+}: CalendarReschedulePopoverProps): React.JSX.Element | null {
+  const isDesktop = useIsDesktop();
+  const isCoalesced = card.kinds.length > 1;
+  const headingId = useId();
+  const radioGroupName = useId();
+  const portalContentRef = useRef<HTMLDivElement | null>(null);
+
+  const [selectedTarget, setSelectedTarget] = useState<RescheduleTargetField>(() =>
+    getDefaultTarget(card),
+  );
+  const [customDate, setCustomDate] = useState<string>(card.date);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [desktopPosition, setDesktopPosition] = useState<{
+    readonly top: number;
+    readonly left: number;
+  }>({ top: VIEWPORT_MARGIN, left: VIEWPORT_MARGIN });
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedTarget(getDefaultTarget(card));
+      setCustomDate(card.date);
+      setIsSubmitting(false);
+    }
+  }, [isOpen, card]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !isDesktop) {
+      return;
+    }
+    const triggerEl = triggerRef.current;
+    if (triggerEl === null) {
+      return;
+    }
+    const rect = triggerEl.getBoundingClientRect();
+    const viewportWidth = window.innerWidth || 1280;
+    const viewportHeight = window.innerHeight || 800;
+
+    let left = rect.left;
+    if (left + POPOVER_WIDTH > viewportWidth - VIEWPORT_MARGIN) {
+      left = Math.max(VIEWPORT_MARGIN, rect.right - POPOVER_WIDTH);
+    }
+    left = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(left, viewportWidth - POPOVER_WIDTH - VIEWPORT_MARGIN),
+    );
+
+    const spaceBelow = viewportHeight - rect.bottom - VIEWPORT_MARGIN;
+    let top = rect.bottom + 6;
+    if (spaceBelow < POPOVER_ESTIMATED_HEIGHT && rect.top > spaceBelow) {
+      top = Math.max(VIEWPORT_MARGIN, rect.top - POPOVER_ESTIMATED_HEIGHT - 6);
+    }
+    top = Math.max(VIEWPORT_MARGIN, Math.min(top, viewportHeight - VIEWPORT_MARGIN - 200));
+
+    setDesktopPosition({ top, left });
+  }, [isOpen, isDesktop, triggerRef]);
+
+  useDismissiblePopover({
+    isOpen,
+    containerRef,
+    portalContentRef,
+    onDismiss,
+    returnFocusOnEscapeRef: triggerRef,
+  });
+
+  if (!isOpen) {
+    return null;
+  }
+
+  const activeTarget = isCoalesced ? selectedTarget : getDefaultTarget(card);
+  const showGateClearReassurance =
+    card.entity_type === "gate" && (activeTarget === "primary" || activeTarget === "both");
+
+  const tomorrow = addIsoDays(today, 1);
+  const plus3d = addIsoDays(today, 3);
+  const plus1w = addIsoDays(today, 7);
+
+  const presets: readonly { readonly label: string; readonly date: IsoDate }[] = [
+    { label: `Today (${formatShortDate(today, today)})`, date: today },
+    { label: `Tomorrow (${formatShortDate(tomorrow, today)})`, date: tomorrow },
+    { label: `+3d (${formatShortDate(plus3d, today)})`, date: plus3d },
+    { label: `+1w (${formatShortDate(plus1w, today)})`, date: plus1w },
+  ];
+
+  const handleCommit = async (
+    target: RescheduleTargetField,
+    nextDate: IsoDate | null,
+  ): Promise<void> => {
+    if (isSubmitting) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const ok = await onSubmit({ card, target, nextDate });
+      if (ok) {
+        onDismiss();
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCustomSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!ISO_DATE_RE.test(customDate)) {
+      return;
+    }
+    void handleCommit(activeTarget, customDate);
+  };
+
+  const primaryFieldLabel = card.entity_type === "task" ? "Scheduled date" : "Unlock date";
+
+  const content = (
+    <>
+      <div className={styles.header}>
+        <h3 id={headingId} className={styles.heading} title={card.title}>
+          Reschedule
+        </h3>
+        <button
+          type="button"
+          className={styles.closeButton}
+          onClick={onDismiss}
+          aria-label="Close reschedule menu"
+        >
+          ×
+        </button>
+      </div>
+
+      {isCoalesced && (
+        <fieldset className={styles.targetGroup}>
+          <legend className={styles.targetLegend}>Which date to change</legend>
+          <div className={styles.targetOptions} role="radiogroup" aria-label="Date field to change">
+            {(
+              [
+                { value: "primary", label: primaryFieldLabel },
+                { value: "follow_up", label: "Check-in date" },
+                { value: "both", label: "Both" },
+              ] as const
+            ).map((option) => (
+              <label
+                key={option.value}
+                className={`${styles.targetOption} ${
+                  selectedTarget === option.value ? styles.targetOptionActive : ""
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={radioGroupName}
+                  value={option.value}
+                  checked={selectedTarget === option.value}
+                  onChange={() => setSelectedTarget(option.value)}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {card.conflict !== null && (
+        <button
+          type="button"
+          className={styles.conflictFixButton}
+          disabled={isSubmitting}
+          onClick={() => {
+            if (card.conflict !== null) {
+              void handleCommit("primary", card.conflict.recommended_clear_date);
+            }
+          }}
+        >
+          Move after blocker ({formatShortDate(card.conflict.recommended_clear_date, today)})
+        </button>
+      )}
+
+      <div className={styles.presetGrid}>
+        {presets.map((preset) => (
+          <button
+            key={preset.date}
+            type="button"
+            className={styles.presetButton}
+            disabled={isSubmitting}
+            onClick={() => {
+              void handleCommit(activeTarget, preset.date);
+            }}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+
+      <form className={styles.customForm} onSubmit={handleCustomSubmit}>
+        <input
+          type="date"
+          aria-label="Custom date"
+          className={styles.dateInput}
+          value={customDate}
+          onChange={(event) => setCustomDate(event.target.value)}
+        />
+        <button
+          type="submit"
+          className={styles.applyButton}
+          disabled={isSubmitting || !ISO_DATE_RE.test(customDate)}
+        >
+          Apply
+        </button>
+      </form>
+
+      <div className={styles.clearSection}>
+        {showGateClearReassurance && (
+          <p className={styles.gateReassurance}>
+            Removes the unlock date; the Gate stays locked (tracked in Focus → Waiting → Passive
+            Watch if passive and dateless).
+          </p>
+        )}
+        <div className={styles.footerRow}>
+          <button
+            type="button"
+            className={styles.clearButton}
+            disabled={isSubmitting}
+            onClick={() => {
+              void handleCommit(activeTarget, null);
+            }}
+          >
+            Clear date
+          </button>
+          {onViewInGraph !== undefined && (
+            <button
+              type="button"
+              className={styles.graphLinkButton}
+              onClick={() => {
+                onViewInGraph(card.entity_id);
+                onDismiss();
+              }}
+            >
+              View in Graph
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+
+  if (!isDesktop) {
+    return createPortal(
+      <div className={styles.backdrop}>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          className={styles.backdropScrim}
+          onClick={onDismiss}
+        />
+        <div
+          ref={portalContentRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={headingId}
+          className={styles.sheetPanel}
+        >
+          {content}
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  return createPortal(
+    <div
+      ref={portalContentRef}
+      role="dialog"
+      aria-labelledby={headingId}
+      className={styles.desktopPopover}
+      style={{ top: desktopPosition.top, left: desktopPosition.left }}
+    >
+      {content}
+    </div>,
+    document.body,
+  );
+}

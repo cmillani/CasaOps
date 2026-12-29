@@ -1,0 +1,318 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useRef } from "react";
+import { describe, expect, it, vi } from "vitest";
+import type { CalendarCard } from "../../domain/calendar";
+import {
+  CalendarReschedulePopover,
+  type CalendarRescheduleRequest,
+} from "./CalendarReschedulePopover";
+
+function makeCard(overrides: Partial<CalendarCard> = {}): CalendarCard {
+  return {
+    card_id: "task-1:2026-05-14",
+    entity_id: "task-1",
+    entity_type: "task",
+    date: "2026-05-14",
+    primary_kind: "scheduled",
+    kinds: ["scheduled"],
+    title: "Paint hallway trim",
+    effective_priority: "P2",
+    is_priority_inherited: false,
+    blast_radius_total: 0,
+    ball_in_court: "me",
+    execution_type: "diy",
+    is_completed: false,
+    is_blocked: false,
+    is_ready_to_unlock: false,
+    open_child_count: 0,
+    locked_sub_gate_count: 0,
+    is_delegated_gate: false,
+    conflict: null,
+    blocked_context: null,
+    is_overdue: false,
+    is_today: false,
+    ...overrides,
+  };
+}
+
+function PopoverHarness({
+  card,
+  today = "2026-05-12",
+  isOpen = true,
+  onDismiss = vi.fn(),
+  onSubmit = vi.fn().mockResolvedValue(true),
+  onViewInGraph = vi.fn(),
+}: {
+  card: CalendarCard;
+  today?: string;
+  isOpen?: boolean;
+  onDismiss?: () => void;
+  onSubmit?: (req: CalendarRescheduleRequest) => Promise<boolean>;
+  onViewInGraph?: (entityId: string) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <div>
+      <button type="button">Outside target</button>
+      <div ref={containerRef}>
+        <button ref={triggerRef} type="button">
+          Reschedule trigger
+        </button>
+        <CalendarReschedulePopover
+          card={card}
+          today={today}
+          isOpen={isOpen}
+          containerRef={containerRef}
+          triggerRef={triggerRef}
+          onDismiss={onDismiss}
+          onSubmit={onSubmit}
+          onViewInGraph={onViewInGraph}
+        />
+      </div>
+    </div>
+  );
+}
+
+describe("CalendarReschedulePopover", () => {
+  it("renders nothing when closed", () => {
+    render(<PopoverHarness card={makeCard()} isOpen={false} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("renders explicit presets anchored to today with resolved dates and submits primary target", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const onDismiss = vi.fn();
+    const card = makeCard();
+    render(
+      <PopoverHarness card={card} today="2026-05-12" onSubmit={onSubmit} onDismiss={onDismiss} />,
+    );
+
+    expect(screen.getByRole("button", { name: "Today (May 12)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tomorrow (May 13)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+3d (May 15)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+1w (May 19)" })).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "+1w (May 19)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card,
+        target: "primary",
+        nextDate: "2026-05-19",
+      });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("submits follow_up target for a check-in-only card", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const card = makeCard({
+      primary_kind: "follow_up",
+      kinds: ["follow_up"],
+    });
+    render(<PopoverHarness card={card} onSubmit={onSubmit} />);
+
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow (May 13)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card,
+        target: "follow_up",
+        nextDate: "2026-05-13",
+      });
+    });
+  });
+
+  it("renders coalesced target selector defaulting to primary and supports follow_up and both", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const card = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled", "follow_up"],
+    });
+    render(<PopoverHarness card={card} onSubmit={onSubmit} />);
+
+    const scheduledRadio = screen.getByRole("radio", { name: "Scheduled date" });
+    const checkInRadio = screen.getByRole("radio", { name: "Check-in date" });
+    const bothRadio = screen.getByRole("radio", { name: "Both" });
+
+    expect(scheduledRadio).toBeChecked();
+    expect(checkInRadio).not.toBeChecked();
+    expect(bothRadio).not.toBeChecked();
+
+    fireEvent.click(bothRadio);
+    expect(bothRadio).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "+3d (May 15)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card,
+        target: "both",
+        nextDate: "2026-05-15",
+      });
+    });
+  });
+
+  it("renders Unlock date target option and Gate clear reassurance for Gate cards", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const gateCard = makeCard({
+      card_id: "gate-1:2026-05-14",
+      entity_id: "gate-1",
+      entity_type: "gate",
+      primary_kind: "gate_unlock",
+      kinds: ["gate_unlock", "follow_up"],
+      title: "City permit approval",
+    });
+    render(<PopoverHarness card={gateCard} onSubmit={onSubmit} />);
+
+    expect(screen.getByRole("radio", { name: "Unlock date" })).toBeChecked();
+    expect(
+      screen.getByText(
+        "Removes the unlock date; the Gate stays locked (tracked in Focus → Waiting → Passive Watch if passive and dateless).",
+      ),
+    ).toBeInTheDocument();
+
+    // Switching to Check-in date hides the Gate unlock clear reassurance
+    fireEvent.click(screen.getByRole("radio", { name: "Check-in date" }));
+    expect(
+      screen.queryByText(/Removes the unlock date; the Gate stays locked/),
+    ).not.toBeInTheDocument();
+
+    // Switching to Both shows the reassurance again and clears both
+    fireEvent.click(screen.getByRole("radio", { name: "Both" }));
+    expect(screen.getByText(/Removes the unlock date; the Gate stays locked/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear date" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card: gateCard,
+        target: "both",
+        nextDate: null,
+      });
+    });
+  });
+
+  it("shows 1-tap Move after blocker button when card has a conflict and submits primary target", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const onDismiss = vi.fn();
+    const card = makeCard({
+      is_blocked: true,
+      conflict: {
+        kind: "scheduled_before_gate_unlock",
+        blocker_id: "gate-permit",
+        blocker_type: "gate",
+        blocker_title: "Utility inspection",
+        blocker_date: "2026-05-18",
+        recommended_clear_date: "2026-05-18",
+        additional_dated_conflict_count: 0,
+        additional_blocker_count: 0,
+      },
+    });
+    render(
+      <PopoverHarness card={card} today="2026-05-12" onSubmit={onSubmit} onDismiss={onDismiss} />,
+    );
+
+    const moveBtn = screen.getByRole("button", { name: "Move after blocker (May 18)" });
+    fireEvent.click(moveBtn);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card,
+        target: "primary",
+        nextDate: "2026-05-18",
+      });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("submits custom date via native date input and Apply button", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const card = makeCard();
+    render(<PopoverHarness card={card} onSubmit={onSubmit} />);
+
+    const dateInput = screen.getByLabelText("Custom date");
+    fireEvent.change(dateInput, { target: { value: "2026-05-25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card,
+        target: "primary",
+        nextDate: "2026-05-25",
+      });
+    });
+  });
+
+  it("dismisses on Escape and outside pointerdown and supports View in Graph", () => {
+    const onDismiss = vi.fn();
+    const onViewInGraph = vi.fn();
+    const card = makeCard();
+    render(<PopoverHarness card={card} onDismiss={onDismiss} onViewInGraph={onViewInGraph} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "View in Graph" }));
+    expect(onViewInGraph).toHaveBeenCalledWith("task-1");
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Outside target" }));
+    expect(onDismiss).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps popover open when onSubmit returns false", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(false);
+    const onDismiss = vi.fn();
+    render(<PopoverHarness card={makeCard()} onSubmit={onSubmit} onDismiss={onDismiss} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Today (May 12)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("renders modal bottom sheet on mobile viewport and dismisses via backdrop scrim", () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const onDismiss = vi.fn();
+      render(<PopoverHarness card={makeCard()} onDismiss={onDismiss} />);
+
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveAttribute("aria-modal", "true");
+
+      const scrim = dialog.previousElementSibling;
+      expect(scrim?.tagName).toBe("BUTTON");
+      if (scrim !== null) {
+        fireEvent.click(scrim);
+      }
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+});
