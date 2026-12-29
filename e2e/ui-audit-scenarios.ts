@@ -210,4 +210,30 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       await expect(page.getByText(/STORAGE_TIMEOUT/i)).toBeVisible();
     },
   },
+  {
+    id: "multi-select-picker-staged",
+    label: "Multi-Select Picker — Staged Selections & Confirm Footer (Blocked By)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      // Open Kitchen Island Pendant Lighting (unblocked deliverable in Do Now)
+      await page.getByText("Kitchen Island Pendant Lighting").first().click();
+      const drawer = page.getByRole("dialog", {
+        name: /Kitchen Island Pendant Lighting/i,
+      });
+      await expect(drawer).toBeVisible();
+
+      // Open Blocked By multi-select picker
+      const blockedByHeading = drawer.getByRole("heading", { name: /^Blocked By$/i });
+      const blockedBySection = blockedByHeading.locator("xpath=ancestor::section[1]");
+      await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+
+      const pickerDialog = page.getByRole("dialog", { name: /Link prerequisite \(Blocked By\)/i });
+      await expect(pickerDialog).toBeVisible();
+
+      // Stage two prerequisites locally so sticky confirm CTA + blocking impact preview are rendered
+      await pickerDialog.getByRole("button", { name: /Permit Review Window Open/i }).click();
+      await pickerDialog.getByRole("button", { name: /City Rough-In Inspection Window/i }).click();
+      await expect(pickerDialog.getByRole("button", { name: /^Link 2 items$/i })).toBeVisible();
+    },
+  },
 ];

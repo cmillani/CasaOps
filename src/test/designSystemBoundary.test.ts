@@ -236,6 +236,22 @@ function findAdHocDocumentMouseDownListeners(uiDir: string): string[] {
   return offenders;
 }
 
+function findSilentDoneSelectingCloseButtons(uiDir: string): string[] {
+  const tsFiles = collectFilesWithSuffixes(uiDir, [".ts", ".tsx"]).filter(
+    (filePath) => !filePath.endsWith(".test.ts") && !filePath.endsWith(".test.tsx"),
+  );
+  const offenders: string[] = [];
+  const pattern = /["']Done selecting["']/;
+  for (const filePath of tsFiles) {
+    const relPath = relative(REPO_ROOT, filePath).replaceAll("\\", "/");
+    const content = readFileSync(filePath, "utf8");
+    if (pattern.test(content)) {
+      offenders.push(relPath);
+    }
+  }
+  return offenders;
+}
+
 describe("src/ui design-system boundary (docs/design-system.md)", () => {
   const tokensCss = readFileSync(TOKENS_FILE, "utf8");
   const tokensAudit = auditTokensSource(tokensCss);
@@ -322,6 +338,14 @@ describe("src/ui design-system boundary (docs/design-system.md)", () => {
     expect(
       offenders,
       `Found ad-hoc document.addEventListener("mousedown", ...) in: ${offenders.join(", ")}. Use src/ui/hooks/useDismissiblePopover.ts (docs/design-system.md Section 4.6).`,
+    ).toEqual([]);
+  });
+
+  it('forbids silent "Done selecting" close icons in src/ui/ (multi-select pickers must use explicit confirm footers)', () => {
+    const offenders = findSilentDoneSelectingCloseButtons(UI_DIR);
+    expect(
+      offenders,
+      `Found misleading "Done selecting" label in: ${offenders.join(", ")}. Multi-select pickers must stage selections locally and confirm via an explicit primary footer CTA (docs/ux-views.md §5.2).`,
     ).toEqual([]);
   });
 

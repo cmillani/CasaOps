@@ -98,6 +98,10 @@ import {
   saveFocusSessionState,
 } from "../focus/filters";
 import { BALL_IN_COURT_LABELS, BUNDLE_CONTACT_ROLE_LABELS } from "../format/labels";
+import {
+  applyRelationshipEdgeBatch,
+  type BatchRelationshipEdge,
+} from "../pickers/relationshipBatch";
 import { useHashRouter } from "../routing/hashRouter";
 import {
   type AtomicCommitFeedback,
@@ -2527,6 +2531,38 @@ export function CasaOpsAppProvider({
     [commitGraphMutation],
   );
 
+  const addRelationshipEdges = useCallback(
+    async (
+      edges: readonly BatchRelationshipEdge[],
+      feedback: {
+        readonly summary: string;
+        readonly undoLabel: string;
+        readonly targetEntityId: EntityId | null;
+        readonly targetEntityType?: "task" | "gate" | "deliverable" | null;
+      },
+    ): Promise<boolean> => {
+      if (edges.length === 0) {
+        return true;
+      }
+      const result = await commitGraphMutation(
+        (g) => applyRelationshipEdgeBatch(g, edges),
+        () => ({
+          undoLabel: feedback.undoLabel,
+          refinement: {
+            summary: feedback.summary,
+            targetEntityId: feedback.targetEntityId,
+            targetEntityType: feedback.targetEntityType ?? null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
   const addSpaceSpec = useCallback(
     async (
       spaceId: EntityId,
@@ -3898,6 +3934,7 @@ export function CasaOpsAppProvider({
       removeInSpaceEdge,
       addInBundleEdge,
       removeInBundleEdge,
+      addRelationshipEdges,
       addSpaceSpec,
       updateSpaceSpec,
       removeSpaceSpec,
@@ -3933,6 +3970,7 @@ export function CasaOpsAppProvider({
       addInBundleEdge,
       addInSpaceEdge,
       addNoteToEntity,
+      addRelationshipEdges,
       addSpaceSpec,
       bootError,
       bootStatus,

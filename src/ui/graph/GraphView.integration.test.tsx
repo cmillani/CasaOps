@@ -655,6 +655,7 @@ describe("GraphView integration", () => {
     if (blockedBySection === null) throw new Error("Expected Blocked By section");
     await user.click(within(blockedBySection).getByRole("button", { name: /\+ link/i }));
     await user.click(screen.getByRole("button", { name: /prime hallway walls/i }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     // Calm toast announces 2 unlinked items hidden with 1-tap Show standalone button
     await waitFor(() => {

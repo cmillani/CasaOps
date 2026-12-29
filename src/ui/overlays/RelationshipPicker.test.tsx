@@ -224,6 +224,7 @@ function renderPicker(
         entityId={props.entityId}
         mode={props.mode}
         onSelectCandidate={onSelectCandidate}
+        onConfirmCandidates={props.onConfirmCandidates}
         onLinkAsBlockedByInstead={props.onLinkAsBlockedByInstead}
         onClose={onClose}
       />
@@ -262,8 +263,10 @@ describe("RelationshipPicker", () => {
       within(alert).getByText(/remove or reverse one of the existing links in this loop/i),
     ).toBeInTheDocument();
 
-    // Selecting an allowed candidate invokes onSelectCandidate
+    // Selecting an allowed candidate stages locally and commits on Link 1 item
     await user.click(screen.getByRole("button", { name: /utility shutoff/i }));
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
     await waitFor(() => {
       expect(onSelectCandidate).toHaveBeenCalledWith("g_other");
     });
@@ -376,21 +379,24 @@ describe("RelationshipPicker", () => {
       screen.getByText(/research and quote outreach usually run before a deliverable/i),
     ).toBeInTheDocument();
 
-    // 1-tap Link as Blocked By instead
+    // 1-tap Link as Blocked By instead stages the override (no mutation until confirmed)
     await user.click(screen.getByRole("button", { name: /link as blocked by instead/i }));
-    await waitFor(() => {
-      expect(onLinkAsBlockedByInstead).toHaveBeenCalledWith("d_1", "t_outreach");
-    });
+    expect(onLinkAsBlockedByInstead).not.toHaveBeenCalled();
 
-    // Keep as delivery step calls onSelectCandidate
+    // Keep as delivery step stages the second task alongside the override
     await user.click(screen.getByRole("button", { name: /research cabinet hinges/i }));
     await user.click(screen.getByRole("button", { name: /keep as delivery step/i }));
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+
+    // Confirming via Link 2 items commits both staged edges
+    await user.click(screen.getByRole("button", { name: /^Link 2 items$/i }));
     await waitFor(() => {
+      expect(onLinkAsBlockedByInstead).toHaveBeenCalledWith("d_1", "t_outreach");
       expect(onSelectCandidate).toHaveBeenCalledWith("t_discovery");
     });
     unmount();
 
-    // Task (discovery) -> Delivers: allowed deliverable triggers advisory with 1-tap Link as Blocked By instead
+    // Task (discovery) -> Delivers: allowed deliverable triggers advisory with Link as Blocked By instead
     const onSelect2 = vi.fn(async () => undefined);
     const onBlockedBy2 = vi.fn(async () => undefined);
     const { unmount: unmountDelivers } = renderPicker({
@@ -402,6 +408,7 @@ describe("RelationshipPicker", () => {
 
     await user.click(screen.getByRole("button", { name: /install countertop/i }));
     await user.click(screen.getByRole("button", { name: /link as blocked by instead/i }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
     await waitFor(() => {
       expect(onBlockedBy2).toHaveBeenCalledWith("d_2", "t_discovery");
     });
@@ -496,9 +503,13 @@ describe("RelationshipPicker", () => {
     expect(kitchenBtn).toHaveAttribute("aria-disabled", "true");
     expect(within(kitchenBtn).getByText(/linked/i)).toBeInTheDocument();
 
-    // Garage can be selected
+    // Garage can be staged and committed via Link 1 item
     await user.click(screen.getByRole("button", { name: /garage/i }));
-    expect(onSelectCandidate).toHaveBeenCalledWith("s_other");
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
+    await waitFor(() => {
+      expect(onSelectCandidate).toHaveBeenCalledWith("s_other");
+    });
     unmount();
 
     // in_bundle shows calm reminder
@@ -534,7 +545,8 @@ describe("RelationshipPicker", () => {
     expect(pointerDownEvent.defaultPrevented).toBe(true);
   });
 
-  it("links the first allowed candidate when Enter is pressed in the search input", () => {
+  it("stages the first allowed candidate when Enter is pressed in the search input and commits on Link 1 item", async () => {
+    const user = userEvent.setup();
     const { onSelectCandidate } = renderPicker({
       entityId: "d_2",
       mode: "blocked_by",
@@ -544,7 +556,16 @@ describe("RelationshipPicker", () => {
     fireEvent.change(searchInput, { target: { value: "City" } });
     fireEvent.keyDown(searchInput, { key: "Enter" });
 
-    expect(onSelectCandidate).toHaveBeenCalledWith("g_parent");
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /city permit/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
+    await waitFor(() => {
+      expect(onSelectCandidate).toHaveBeenCalledWith("g_parent");
+    });
   });
 
   it("renders an explicit action badge (+ Link) on allowed candidate rows", () => {
@@ -590,7 +611,7 @@ describe("RelationshipPicker", () => {
     expect(dismissErrorNotice).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces and dismisses local error when candidate selection fails", async () => {
+  it("surfaces and dismisses local error when committing staged selection fails", async () => {
     const user = userEvent.setup();
     renderPicker({
       entityId: "d_2",
@@ -602,11 +623,88 @@ describe("RelationshipPicker", () => {
 
     const candidateBtn = screen.getByRole("button", { name: /city permit/i });
     await user.click(candidateBtn);
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/quota exceeded/i);
 
     // Dismissing local error clears alert
     await user.click(screen.getByRole("button", { name: /dismiss error/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("stages multiple candidates in blocked_by mode with live blocking impact preview, guards dirty close, and commits atomically on Link N items", async () => {
+    const user = userEvent.setup();
+    const onConfirmCandidates = vi.fn(async () => true);
+    const onSelectCandidate = vi.fn(async () => true);
+    const onClose = vi.fn();
+
+    renderPicker({
+      entityId: "d_2",
+      mode: "blocked_by",
+      onSelectCandidate,
+      onConfirmCandidates,
+      onClose,
+    });
+
+    // Renders as Layer 5 modal dialog
+    const dialog = screen.getByRole("dialog", { name: /link prerequisite/i });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+
+    // Primary button disabled when 0 staged
+    expect(within(dialog).getByRole("button", { name: /^Link items$/i })).toBeDisabled();
+
+    // Tapping candidates stages them without mutating yet
+    const permitBtn = within(dialog).getByRole("button", { name: /city permit/i });
+    const shutoffBtn = within(dialog).getByRole("button", { name: /utility shutoff/i });
+    await user.click(permitBtn);
+    await user.click(shutoffBtn);
+
+    expect(permitBtn).toHaveAttribute("aria-pressed", "true");
+    expect(shutoffBtn).toHaveAttribute("aria-pressed", "true");
+    expect(onConfirmCandidates).not.toHaveBeenCalled();
+    expect(onSelectCandidate).not.toHaveBeenCalled();
+
+    // Blocking impact preview surfaces before confirming
+    expect(within(dialog).getByText(/Will block 1 item/i)).toBeInTheDocument();
+
+    // Escape when dirty prompts "Link 2 items?" / "Discard"
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    const prompt = screen.getByRole("alertdialog", { name: /unsaved selections/i });
+    expect(within(prompt).getByText(/Link 2 items\?/i)).toBeInTheDocument();
+
+    // Keep selecting returns to picker, then clicking footer Link 2 items commits once
+    await user.click(within(prompt).getByRole("button", { name: /keep selecting/i }));
+    await user.click(within(dialog).getByRole("button", { name: /^Link 2 items$/i }));
+
+    await waitFor(() => {
+      expect(onConfirmCandidates).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirmCandidates).toHaveBeenCalledWith({
+      candidateIds: ["g_parent", "g_other"],
+      blockedByOverrides: [],
+    });
+  });
+
+  it("prioritizes specific provider errorNotice over generic localError when commit returns false", async () => {
+    const user = userEvent.setup();
+    renderPicker(
+      {
+        entityId: "d_2",
+        mode: "blocked_by",
+        onConfirmCandidates: vi.fn(async () => false),
+      },
+      {
+        errorNotice: "Cannot create dependency cycle: City Permit waits on Install Countertop.",
+      },
+    );
+
+    const dialog = screen.getByRole("dialog", { name: /link prerequisite/i });
+    await user.click(within(dialog).getByRole("button", { name: /city permit/i }));
+    await user.click(within(dialog).getByRole("button", { name: /^Link 1 item$/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Cannot create dependency cycle: City Permit waits on Install Countertop\./i,
+    );
   });
 });

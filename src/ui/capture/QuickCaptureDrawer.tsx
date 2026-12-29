@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Link2, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Link2, Plus, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -24,6 +24,7 @@ import {
   EXECUTION_TYPE_LABELS,
   PRIORITY_LABELS,
 } from "../format/labels";
+import { StagedOptionPickerSheet } from "../pickers/StagedOptionPickerSheet";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import {
   type PrecedenceCandidateOption,
@@ -252,7 +253,9 @@ function QuickCaptureDrawerContent({
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [inlinePopover, setInlinePopover] = useState<ActiveInlinePopover>(null);
   const [activePicker, setActivePicker] = useState<ActiveLayer5Picker>(null);
-  const [pickerSearch, setPickerSearch] = useState("");
+  const [preservedContactStagedIds, setPreservedContactStagedIds] = useState<
+    readonly EntityId[] | null
+  >(null);
   const [showInlineNewContact, setShowInlineNewContact] = useState(false);
   const [editingPendingContact, setEditingPendingContact] = useState<PendingContactDraft | null>(
     null,
@@ -281,7 +284,6 @@ function QuickCaptureDrawerContent({
   const emailInputId = `${drawerId}-email`;
   const unlockDateId = `${drawerId}-unlock-date`;
   const checkInDateId = `${drawerId}-checkin-date`;
-  const layer5TitleId = `${drawerId}-layer5-title`;
 
   const isDirty = useMemo(() => isCaptureDraftDirty(draft, baseline), [draft, baseline]);
   const isDirtyRef = useRef(isDirty);
@@ -547,34 +549,6 @@ function QuickCaptureDrawerContent({
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [requestClose]);
-
-  // Layer 5 capture-phase Escape handler for Space / Bundle / Contact list pickers (yields to InlineNewContactForm when open)
-  useEffect(() => {
-    if (
-      activePicker === null ||
-      activePicker === "blocked_by" ||
-      (activePicker === "contact" && showInlineNewContact)
-    ) {
-      return;
-    }
-
-    const handleLayer5KeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      setActivePicker(null);
-      setPickerSearch("");
-      setLayer5BackdropGuard(false);
-    };
-
-    window.addEventListener("keydown", handleLayer5KeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleLayer5KeyDown, true);
-    };
-  }, [activePicker, showInlineNewContact]);
 
   const activeTabHint =
     ENTITY_TABS.find((t) => t.id === draft.entityType)?.hint ??
@@ -1016,11 +990,14 @@ function QuickCaptureDrawerContent({
       const exists = prev.pendingContacts.some((c) => c.tempId === staged.tempId);
       return {
         ...prev,
+        contactIds:
+          preservedContactStagedIds !== null ? [...preservedContactStagedIds] : prev.contactIds,
         pendingContacts: exists
           ? prev.pendingContacts.map((c) => (c.tempId === staged.tempId ? staged : c))
           : [...prev.pendingContacts, staged],
       };
     });
+    setPreservedContactStagedIds(null);
     setShowInlineNewContact(false);
     setEditingPendingContact(null);
     setInlineContactDirty(false);
@@ -1034,11 +1011,11 @@ function QuickCaptureDrawerContent({
       return;
     }
     setActivePicker(null);
+    setPreservedContactStagedIds(null);
     setShowInlineNewContact(false);
     setEditingPendingContact(null);
     setInlineContactDirty(false);
     setLayer5BackdropGuard(false);
-    setPickerSearch("");
   };
 
   const renderCheckInControl = () => (
@@ -1174,26 +1151,6 @@ function QuickCaptureDrawerContent({
       </fieldset>
     );
   };
-
-  const filteredContacts = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    if (q === "") return sortedContacts;
-    return sortedContacts.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.role_or_trade.toLowerCase().includes(q),
-    );
-  }, [pickerSearch, sortedContacts]);
-
-  const filteredSpaces = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    if (q === "") return indentedSpaces;
-    return indentedSpaces.filter((s) => s.title.toLowerCase().includes(q));
-  }, [indentedSpaces, pickerSearch]);
-
-  const filteredBundles = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    if (q === "") return sortedBundles;
-    return sortedBundles.filter((b) => b.title.toLowerCase().includes(q));
-  }, [pickerSearch, sortedBundles]);
 
   return (
     <>
@@ -1669,7 +1626,6 @@ function QuickCaptureDrawerContent({
                     onClick={() => {
                       setEditingPendingContact(null);
                       setShowInlineNewContact(false);
-                      setPickerSearch("");
                       setActivePicker("contact");
                     }}
                   >
@@ -1742,7 +1698,6 @@ function QuickCaptureDrawerContent({
                       spaceCount > 0 ? styles.chipButtonActive : ""
                     }`}
                     onClick={() => {
-                      setPickerSearch("");
                       setActivePicker("space");
                     }}
                   >
@@ -1816,7 +1771,6 @@ function QuickCaptureDrawerContent({
                     onClick={() => {
                       setEditingPendingContact(null);
                       setShowInlineNewContact(false);
-                      setPickerSearch("");
                       setActivePicker("contact");
                     }}
                   >
@@ -1856,7 +1810,6 @@ function QuickCaptureDrawerContent({
                         spaceCount > 0 ? styles.chipButtonActive : ""
                       }`}
                       onClick={() => {
-                        setPickerSearch("");
                         setActivePicker("space");
                       }}
                     >
@@ -1871,7 +1824,6 @@ function QuickCaptureDrawerContent({
                         bundleCount > 0 ? styles.chipButtonActive : ""
                       }`}
                       onClick={() => {
-                        setPickerSearch("");
                         setActivePicker("bundle");
                       }}
                     >
@@ -1978,12 +1930,18 @@ function QuickCaptureDrawerContent({
                 : [...prev.blockedByIds, id],
             }));
           }}
+          onConfirmSelection={(nextIds) => {
+            setDraft((prev) => ({
+              ...prev,
+              blockedByIds: [...nextIds],
+            }));
+          }}
           onClose={() => setActivePicker(null)}
         />
       ) : null}
 
       {/* Layer 5: Contact Picker + Inline + New Contact */}
-      {activePicker === "contact" ? (
+      {activePicker === "contact" && showInlineNewContact ? (
         <div className={styles.layer5Backdrop}>
           <button
             type="button"
@@ -1995,326 +1953,168 @@ function QuickCaptureDrawerContent({
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby={layer5TitleId}
+            aria-label={editingPendingContact !== null ? "Edit Contact" : "New Contact"}
             className={styles.layer5Sheet}
           >
-            {showInlineNewContact ? (
-              <div className={styles.layer5Body}>
-                {layer5BackdropGuard ? (
-                  <div
-                    className={styles.discardBar}
-                    role="alertdialog"
-                    aria-label="Discard contact"
-                  >
-                    <p className={styles.discardText}>Discard unsaved contact?</p>
-                    <div className={styles.bannerActions}>
-                      <button
-                        type="button"
-                        className={styles.secondaryButton}
-                        onClick={() => setLayer5BackdropGuard(false)}
-                      >
-                        Keep Editing
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.dangerButton}
-                        onClick={() => {
-                          setLayer5BackdropGuard(false);
-                          setShowInlineNewContact(false);
-                          setEditingPendingContact(null);
-                          setInlineContactDirty(false);
+            <div className={styles.layer5Body}>
+              {layer5BackdropGuard ? (
+                <div className={styles.discardBar} role="alertdialog" aria-label="Discard contact">
+                  <p className={styles.discardText}>Discard unsaved contact?</p>
+                  <div className={styles.bannerActions}>
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      onClick={() => setLayer5BackdropGuard(false)}
+                    >
+                      Keep Editing
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dangerButton}
+                      onClick={() => {
+                        setLayer5BackdropGuard(false);
+                        setShowInlineNewContact(false);
+                        setEditingPendingContact(null);
+                        setInlineContactDirty(false);
+                        if (preservedContactStagedIds === null) {
                           setActivePicker(null);
-                        }}
-                      >
-                        Discard Contact
-                      </button>
-                    </div>
+                        }
+                      }}
+                    >
+                      Discard Contact
+                    </button>
                   </div>
-                ) : null}
-                <InlineNewContactForm
-                  targetLabel={draft.entityType === "gate" ? "Gate" : "Task"}
-                  existingContacts={sortedContacts}
-                  initialDraft={editingPendingContact}
-                  nextTempId={() => {
-                    const id = `pending_contact_${pendingCounterRef.current}`;
-                    pendingCounterRef.current += 1;
-                    return id;
-                  }}
-                  onSaveDraft={handleSaveStagedContact}
-                  onSelectExisting={(contactId) => {
-                    setDraft((prev) => ({
+                </div>
+              ) : null}
+              <InlineNewContactForm
+                targetLabel={draft.entityType === "gate" ? "Gate" : "Task"}
+                existingContacts={sortedContacts}
+                initialDraft={editingPendingContact}
+                nextTempId={() => {
+                  const id = `pending_contact_${pendingCounterRef.current}`;
+                  pendingCounterRef.current += 1;
+                  return id;
+                }}
+                onSaveDraft={handleSaveStagedContact}
+                onSelectExisting={(contactId) => {
+                  setDraft((prev) => {
+                    const baseIds =
+                      preservedContactStagedIds !== null
+                        ? [...preservedContactStagedIds]
+                        : [...prev.contactIds];
+                    return {
                       ...prev,
-                      contactIds: prev.contactIds.includes(contactId)
-                        ? prev.contactIds
-                        : [...prev.contactIds, contactId],
-                    }));
-                    setShowInlineNewContact(false);
-                    setEditingPendingContact(null);
-                    setInlineContactDirty(false);
+                      contactIds: baseIds.includes(contactId) ? baseIds : [...baseIds, contactId],
+                    };
+                  });
+                  setPreservedContactStagedIds(null);
+                  setShowInlineNewContact(false);
+                  setEditingPendingContact(null);
+                  setInlineContactDirty(false);
+                  setActivePicker(null);
+                }}
+                onCancel={() => {
+                  const wasEditing = editingPendingContact !== null;
+                  setShowInlineNewContact(false);
+                  setEditingPendingContact(null);
+                  setInlineContactDirty(false);
+                  setLayer5BackdropGuard(false);
+                  if (wasEditing) {
+                    setPreservedContactStagedIds(null);
                     setActivePicker(null);
-                  }}
-                  onCancel={() => {
-                    const wasEditing = editingPendingContact !== null;
-                    setShowInlineNewContact(false);
-                    setEditingPendingContact(null);
-                    setInlineContactDirty(false);
-                    setLayer5BackdropGuard(false);
-                    if (wasEditing) {
-                      setActivePicker(null);
-                    }
-                  }}
-                  onDirtyChange={setInlineContactDirty}
-                />
-              </div>
-            ) : (
-              <>
-                <div className={styles.layer5Header}>
-                  <h3 id={layer5TitleId} className={styles.layer5Title}>
-                    Select Contacts
-                  </h3>
-                  <button
-                    type="button"
-                    className={styles.closeButton}
-                    aria-label="Close contact picker"
-                    onClick={handleCloseLayer5}
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
-                </div>
-                <div className={styles.layer5Body}>
-                  <input
-                    type="search"
-                    aria-label="Search contacts"
-                    className={styles.textInput}
-                    placeholder="Search contacts..."
-                    value={pickerSearch}
-                    onChange={(event) => setPickerSearch(event.target.value)}
-                  />
-                  {filteredContacts.length === 0 ? (
-                    <p className={styles.layer5Empty}>No matching contacts.</p>
-                  ) : (
-                    <ul className={styles.layer5List}>
-                      {filteredContacts.map((contact) => {
-                        const selected = draft.contactIds.includes(contact.id);
-                        return (
-                          <li key={contact.id}>
-                            <button
-                              type="button"
-                              aria-pressed={selected}
-                              className={`${styles.layer5Option} ${
-                                selected ? styles.layer5OptionSelected : ""
-                              }`}
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  contactIds: prev.contactIds.includes(contact.id)
-                                    ? prev.contactIds.filter((id) => id !== contact.id)
-                                    : [...prev.contactIds, contact.id],
-                                }))
-                              }
-                            >
-                              <span>
-                                <span>{contact.name}</span>
-                                {contact.role_or_trade !== "" ? (
-                                  <span className={styles.layer5OptionSub}>
-                                    {" "}
-                                    · {contact.role_or_trade}
-                                  </span>
-                                ) : null}
-                              </span>
-                              {selected ? <Check size={16} aria-hidden="true" /> : null}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-                <div className={styles.layer5Footer}>
-                  <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    onClick={() => {
-                      setEditingPendingContact(null);
-                      setShowInlineNewContact(true);
-                    }}
-                  >
-                    <Plus size={15} aria-hidden="true" /> + New Contact
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.primaryButton}
-                    onClick={handleCloseLayer5}
-                  >
-                    Done
-                  </button>
-                </div>
-              </>
-            )}
+                  }
+                }}
+                onDirtyChange={setInlineContactDirty}
+              />
+            </div>
           </div>
         </div>
+      ) : null}
+
+      {activePicker === "contact" && !showInlineNewContact ? (
+        <StagedOptionPickerSheet
+          title="Select Contacts"
+          searchLabel="Search contacts"
+          searchPlaceholder="Search contacts..."
+          emptyText="No matching contacts."
+          options={sortedContacts.map((contact) => ({
+            id: contact.id,
+            label: contact.name,
+            subtitle: contact.role_or_trade || undefined,
+          }))}
+          initialSelectedIds={draft.contactIds}
+          initialStagedIds={preservedContactStagedIds ?? undefined}
+          leadingAction={({ stagedIds }) => (
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setPreservedContactStagedIds(stagedIds);
+                setEditingPendingContact(null);
+                setShowInlineNewContact(true);
+              }}
+            >
+              <Plus size={15} aria-hidden="true" /> + New Contact
+            </button>
+          )}
+          onConfirm={(nextIds) => {
+            setPreservedContactStagedIds(null);
+            setDraft((prev) => ({
+              ...prev,
+              contactIds: [...nextIds],
+            }));
+          }}
+          onClose={() => {
+            setPreservedContactStagedIds(null);
+            setActivePicker(null);
+          }}
+        />
       ) : null}
 
       {/* Layer 5: Space Picker (tree-indented multi-select) */}
       {activePicker === "space" ? (
-        <div className={styles.layer5Backdrop}>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            className={styles.backdropScrim}
-            onClick={handleCloseLayer5}
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={layer5TitleId}
-            className={styles.layer5Sheet}
-          >
-            <div className={styles.layer5Header}>
-              <h3 id={layer5TitleId} className={styles.layer5Title}>
-                Select Spaces
-              </h3>
-              <button
-                type="button"
-                className={styles.closeButton}
-                aria-label="Close space picker"
-                onClick={handleCloseLayer5}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <div className={styles.layer5Body}>
-              <input
-                type="search"
-                aria-label="Search spaces"
-                className={styles.textInput}
-                placeholder="Search spaces..."
-                value={pickerSearch}
-                onChange={(event) => setPickerSearch(event.target.value)}
-              />
-              {filteredSpaces.length === 0 ? (
-                <p className={styles.layer5Empty}>No matching spaces.</p>
-              ) : (
-                <ul className={styles.layer5List}>
-                  {filteredSpaces.map((space) => {
-                    const selected = draft.spaceIds.includes(space.id);
-                    const indentPx = Math.min(space.depth, 4) * 14;
-                    return (
-                      <li key={space.id}>
-                        <button
-                          type="button"
-                          aria-pressed={selected}
-                          style={indentPx > 0 ? { paddingLeft: `${12 + indentPx}px` } : undefined}
-                          className={`${styles.layer5Option} ${
-                            selected ? styles.layer5OptionSelected : ""
-                          }`}
-                          onClick={() =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              spaceIds: prev.spaceIds.includes(space.id)
-                                ? prev.spaceIds.filter((id) => id !== space.id)
-                                : [...prev.spaceIds, space.id],
-                            }))
-                          }
-                        >
-                          <span>{space.title}</span>
-                          {selected ? <Check size={16} aria-hidden="true" /> : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            <div className={styles.layer5Footer}>
-              <span />
-              <button type="button" className={styles.primaryButton} onClick={handleCloseLayer5}>
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
+        <StagedOptionPickerSheet
+          title="Select Spaces"
+          searchLabel="Search spaces"
+          searchPlaceholder="Search spaces..."
+          emptyText="No matching spaces."
+          options={indentedSpaces.map((space) => ({
+            id: space.id,
+            label: space.title,
+            depth: space.depth,
+          }))}
+          initialSelectedIds={draft.spaceIds}
+          onConfirm={(nextIds) => {
+            setDraft((prev) => ({
+              ...prev,
+              spaceIds: [...nextIds],
+            }));
+          }}
+          onClose={() => setActivePicker(null)}
+        />
       ) : null}
 
       {/* Layer 5: Bundle Picker */}
       {activePicker === "bundle" ? (
-        <div className={styles.layer5Backdrop}>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            className={styles.backdropScrim}
-            onClick={handleCloseLayer5}
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={layer5TitleId}
-            className={styles.layer5Sheet}
-          >
-            <div className={styles.layer5Header}>
-              <h3 id={layer5TitleId} className={styles.layer5Title}>
-                Select Bundles
-              </h3>
-              <button
-                type="button"
-                className={styles.closeButton}
-                aria-label="Close bundle picker"
-                onClick={handleCloseLayer5}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <div className={styles.layer5Body}>
-              <input
-                type="search"
-                aria-label="Search bundles"
-                className={styles.textInput}
-                placeholder="Search bundles..."
-                value={pickerSearch}
-                onChange={(event) => setPickerSearch(event.target.value)}
-              />
-              {filteredBundles.length === 0 ? (
-                <p className={styles.layer5Empty}>No matching bundles.</p>
-              ) : (
-                <ul className={styles.layer5List}>
-                  {filteredBundles.map((bundle) => {
-                    const selected = draft.bundleIds.includes(bundle.id);
-                    return (
-                      <li key={bundle.id}>
-                        <button
-                          type="button"
-                          aria-pressed={selected}
-                          className={`${styles.layer5Option} ${
-                            selected ? styles.layer5OptionSelected : ""
-                          }`}
-                          onClick={() =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              bundleIds: prev.bundleIds.includes(bundle.id)
-                                ? prev.bundleIds.filter((id) => id !== bundle.id)
-                                : [...prev.bundleIds, bundle.id],
-                            }))
-                          }
-                        >
-                          <span>{bundle.title}</span>
-                          {selected ? <Check size={16} aria-hidden="true" /> : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            <div className={styles.layer5Footer}>
-              <span />
-              <button type="button" className={styles.primaryButton} onClick={handleCloseLayer5}>
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
+        <StagedOptionPickerSheet
+          title="Select Bundles"
+          searchLabel="Search bundles"
+          searchPlaceholder="Search bundles..."
+          emptyText="No matching bundles."
+          options={sortedBundles.map((bundle) => ({
+            id: bundle.id,
+            label: bundle.title,
+          }))}
+          initialSelectedIds={draft.bundleIds}
+          onConfirm={(nextIds) => {
+            setDraft((prev) => ({
+              ...prev,
+              bundleIds: [...nextIds],
+            }));
+          }}
+          onClose={() => setActivePicker(null)}
+        />
       ) : null}
     </>
   );

@@ -216,6 +216,7 @@ export function createMockAppContext(
     removeInSpaceEdge: vi.fn(async () => true),
     addInBundleEdge: vi.fn(async () => true),
     removeInBundleEdge: vi.fn(async () => true),
+    addRelationshipEdges: vi.fn(async () => true),
     addSpaceSpec: vi.fn(async () => true),
     updateSpaceSpec: vi.fn(async () => true),
     removeSpaceSpec: vi.fn(async () => true),

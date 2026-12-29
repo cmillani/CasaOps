@@ -853,3 +853,178 @@ test.describe("UI Invariants: Real-Browser IndexedDB Silent Hang Recovery", () =
     await expect(recoveryHeading).toBeHidden();
   });
 });
+
+test.describe("UI Invariants: Multi-Select Relationship Pickers (Staged Selection, Sticky Confirm & Dirty Guard)", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const viewport of AUDIT_VIEWPORTS) {
+    for (const theme of AUDIT_THEMES) {
+      const matrixKey = `${viewport.id}:${theme}`;
+
+      test(`[${matrixKey}] stages selections, guards dirty close, commits atomically with single Undo, and keeps sticky footer >= 44px & unobstructed`, async ({
+        page,
+      }) => {
+        await bootScenario(page, viewport, theme, true);
+
+        // Open Kitchen Island Pendant Lighting in Entity Inspection Drawer
+        await page.getByText("Kitchen Island Pendant Lighting").first().click();
+        const drawer = page.getByRole("dialog", {
+          name: /Kitchen Island Pendant Lighting/i,
+        });
+        await expect(drawer).toBeVisible();
+
+        const blockedBySection = drawer
+          .getByRole("heading", { name: /^Blocked By$/i })
+          .locator("xpath=ancestor::section[1]");
+
+        // 1. Open Blocked By picker -> with 0 staged, Escape closes immediately without prompt
+        await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+        const pickerDialog = page.getByRole("dialog", {
+          name: /Link prerequisite \(Blocked By\)/i,
+        });
+        await expect(pickerDialog).toBeVisible();
+        await expect(pickerDialog.getByRole("button", { name: /^Link items$/i })).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(pickerDialog).toBeHidden();
+        // Drawer underneath must stay open
+        await expect(drawer).toBeVisible();
+
+        // 2. Reopen and stage 2 prerequisites -> zero graph mutation until confirmed
+        await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+        await expect(pickerDialog).toBeVisible();
+        const permitOption = pickerDialog.getByRole("button", {
+          name: /Permit Review Window Open/i,
+        });
+        const inspectionOption = pickerDialog.getByRole("button", {
+          name: /City Rough-In Inspection Window/i,
+        });
+        await permitOption.click();
+        await inspectionOption.click();
+
+        await expect(permitOption).toHaveAttribute("aria-pressed", "true");
+        await expect(inspectionOption).toHaveAttribute("aria-pressed", "true");
+        await expect(pickerDialog.getByText(/Will block 1 item/i)).toBeVisible();
+
+        // Audit sticky footer & dialog geometry, >= 44px touch targets, and unobstructed hit-testing
+        const geometry = await page.evaluate(() => {
+          const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+          const picker =
+            dialogs.find((d) => /Link prerequisite/i.test(d.textContent ?? "")) ?? null;
+          if (!picker) return { found: false, failures: ["Picker dialog not found"] };
+
+          const failures: string[] = [];
+          const pickerRect = picker.getBoundingClientRect();
+          if (
+            pickerRect.left < -1 ||
+            pickerRect.right > window.innerWidth + 1 ||
+            pickerRect.top < -1 ||
+            pickerRect.bottom > window.innerHeight + 1
+          ) {
+            failures.push(
+              `Picker exceeds viewport bounds: rect=${JSON.stringify(pickerRect)}, viewport=${window.innerWidth}x${window.innerHeight}`,
+            );
+          }
+
+          const footer = picker.querySelector<HTMLElement>(
+            '[data-testid="multi-select-picker-footer"]',
+          );
+          if (!footer) {
+            failures.push("Missing sticky [data-testid='multi-select-picker-footer']");
+          } else {
+            const footerButtons = Array.from(footer.querySelectorAll<HTMLButtonElement>("button"));
+            for (const btn of footerButtons) {
+              const rect = btn.getBoundingClientRect();
+              const label = (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim();
+              if (rect.height < 43.5) {
+                failures.push(`Footer button "${label}" height=${rect.height.toFixed(1)}px < 44px`);
+              }
+              const cx = rect.left + rect.width / 2;
+              const cy = rect.top + rect.height / 2;
+              const hitEl = document.elementFromPoint(cx, cy);
+              if (!hitEl || (hitEl !== btn && !btn.contains(hitEl))) {
+                failures.push(
+                  `Footer button "${label}" occluded at (${cx.toFixed(1)}, ${cy.toFixed(1)}) by ${hitEl?.tagName ?? "null"}`,
+                );
+              }
+            }
+          }
+
+          return { found: true, failures };
+        });
+
+        expect(geometry.found).toBe(true);
+        expect(geometry.failures, `Multi-select picker geometry failures (${matrixKey})`).toEqual(
+          [],
+        );
+
+        // 3. Pressing Escape while dirty shows "Link 2 items?" / "Discard" prompt (never silently saves/discards)
+        await page.keyboard.press("Escape");
+        const dirtyPrompt = pickerDialog.getByRole("alertdialog", { name: /unsaved selections/i });
+        await expect(dirtyPrompt).toBeVisible();
+        await expect(dirtyPrompt.getByText(/Link 2 items\?/i)).toBeVisible();
+        await maybeSaveEvidence(
+          page,
+          `multi-select-picker-dirty-prompt-${viewport.id}-${theme}.png`,
+        );
+
+        // Clicking Discard closes without saving either prerequisite
+        await dirtyPrompt.getByRole("button", { name: /^Discard$/i }).click();
+        await expect(pickerDialog).toBeHidden();
+        await expect(blockedBySection.getByText("No prerequisites linked.")).toBeVisible();
+
+        // 4. Reopen, stage 2 prerequisites, click sticky "Link 2 items" -> commits atomically with single Undo
+        await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+        await expect(pickerDialog).toBeVisible();
+        await pickerDialog.getByRole("button", { name: /Permit Review Window Open/i }).click();
+        await pickerDialog
+          .getByRole("button", { name: /City Rough-In Inspection Window/i })
+          .click();
+        await pickerDialog.getByRole("button", { name: /^Link 2 items$/i }).click();
+        await expect(pickerDialog).toBeHidden();
+
+        await expect(blockedBySection.getByText("Permit Review Window Open")).toBeVisible();
+        await expect(blockedBySection.getByText("City Rough-In Inspection Window")).toBeVisible();
+
+        // Single Undo notice announces the atomic batch; verify opening a picker while RefinementBar
+        // (--z-toast: 80) is visibly mounted still paints the Layer 5 picker (--z-picker: 100) cleanly above it!
+        await expect(page.getByText(/Linked 2 prerequisites/i)).toBeVisible();
+        await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+        await expect(pickerDialog).toBeVisible();
+
+        const overlayStackCheck = await page.evaluate(() => {
+          const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+          const picker =
+            dialogs.find((d) => /Link prerequisite/i.test(d.textContent ?? "")) ?? null;
+          if (!picker) return { ok: false, reason: "Picker dialog not found" };
+          const footer = picker.querySelector<HTMLElement>(
+            '[data-testid="multi-select-picker-footer"]',
+          );
+          if (!footer) return { ok: false, reason: "Picker footer not found" };
+          const buttons = Array.from(footer.querySelectorAll<HTMLButtonElement>("button"));
+          for (const btn of buttons) {
+            const rect = btn.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            if (!hit || (hit !== btn && !btn.contains(hit))) {
+              return {
+                ok: false,
+                reason: `Footer button "${btn.textContent?.trim()}" occluded by ${hit?.tagName ?? "null"}.${hit?.className ?? ""} while RefinementBar is mounted`,
+              };
+            }
+          }
+          return { ok: true, reason: "" };
+        });
+        expect(overlayStackCheck.ok, overlayStackCheck.reason).toBe(true);
+
+        // Close picker cleanly (0 staged) -> RefinementBar Undo still reverts BOTH edges atomically
+        await page.keyboard.press("Escape");
+        await expect(pickerDialog).toBeHidden();
+        const undoButton = page.getByRole("button", { name: /^Undo\b/i });
+        await expect(undoButton).toBeVisible();
+        await undoButton.click();
+        await expect(blockedBySection.getByText("No prerequisites linked.")).toBeVisible();
+      });
+    }
+  }
+});

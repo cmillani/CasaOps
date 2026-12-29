@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Plus, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Plus, RotateCcw, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -16,6 +16,7 @@ import {
 import { InlineNewContactForm } from "../capture/InlineNewContactForm";
 import type { PendingContactDraft } from "../capture/types";
 import { BALL_IN_COURT_LABELS, EXECUTION_TYPE_LABELS, PRIORITY_LABELS } from "../format/labels";
+import { StagedOptionPickerSheet } from "../pickers/StagedOptionPickerSheet";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import {
   type PrecedenceCandidateOption,
@@ -175,7 +176,9 @@ export function DiscoveryExpansionDrawer(
   const [expandedCycleKeys, setExpandedCycleKeys] = useState<ReadonlySet<string>>(new Set());
 
   const [activePicker, setActivePicker] = useState<ActivePickerState | null>(null);
-  const [pickerSearch, setPickerSearch] = useState<string>("");
+  const [preservedContactStagedIds, setPreservedContactStagedIds] = useState<
+    readonly EntityId[] | null
+  >(null);
   const [drawerUndoBanner, setDrawerUndoBanner] = useState<DrawerUndoBannerState | null>(null);
   const [externalSyncNotices, setExternalSyncNotices] = useState<readonly string[]>([]);
   const [warningRowTempKeys, setWarningRowTempKeys] = useState<ReadonlySet<string>>(new Set());
@@ -232,7 +235,6 @@ export function DiscoveryExpansionDrawer(
     setDismissedHints(new Set());
     setExpandedCycleKeys(new Set());
     setActivePicker(null);
-    setPickerSearch("");
     setDrawerUndoBanner(null);
     setExternalSyncNotices([]);
     setWarningRowTempKeys(new Set());
@@ -499,32 +501,6 @@ export function DiscoveryExpansionDrawer(
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [discoveryExpansionTaskId]);
-
-  // Capture-phase Escape for simple Layer 5 sheets (Contact list, Space, Bundle)
-  const isSimpleLayer5Open =
-    activePicker !== null &&
-    (activePicker.kind === "space" ||
-      activePicker.kind === "bundle" ||
-      (activePicker.kind === "contact" && activePicker.mode === "list"));
-
-  useEffect(() => {
-    if (!isSimpleLayer5Open) {
-      return;
-    }
-    const handleLayer5KeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-        setActivePicker(null);
-        setPickerSearch("");
-      }
-    };
-    window.addEventListener("keydown", handleLayer5KeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleLayer5KeyDown, true);
-    };
-  }, [isSimpleLayer5Open]);
 
   const updateRow = useCallback(
     (tempKey: string, updater: (row: DiscoveryDraftRow) => DiscoveryDraftRow) => {
@@ -1000,7 +976,6 @@ export function DiscoveryExpansionDrawer(
             type="button"
             className={styles.chipButton}
             onClick={() => {
-              setPickerSearch("");
               setActivePicker({ kind: "space", rowTempKey: row.tempKey });
             }}
           >
@@ -1035,7 +1010,6 @@ export function DiscoveryExpansionDrawer(
             type="button"
             className={styles.chipButton}
             onClick={() => {
-              setPickerSearch("");
               setActivePicker({ kind: "bundle", rowTempKey: row.tempKey });
             }}
           >
@@ -1282,7 +1256,6 @@ export function DiscoveryExpansionDrawer(
         type="button"
         className={styles.chipButton}
         onClick={() => {
-          setPickerSearch("");
           setActivePicker({ kind: "contact", rowTempKey: row.tempKey, mode: "list" });
         }}
       >
@@ -2229,6 +2202,23 @@ export function DiscoveryExpansionDrawer(
               };
             });
           }}
+          onConfirmSelection={(nextIds) => {
+            const nextTempKeys: string[] = [];
+            const nextTargetIds: EntityId[] = [];
+            for (const selectedId of nextIds) {
+              const tempKey = deliversPickerData.previewIdToTempKey.get(selectedId);
+              if (tempKey !== undefined) {
+                nextTempKeys.push(tempKey);
+              } else {
+                nextTargetIds.push(selectedId);
+              }
+            }
+            updateRow(deliversPickerData.row.tempKey, (r) => ({
+              ...r,
+              fulfillsTempKeys: nextTempKeys,
+              fulfillsTargetIds: nextTargetIds,
+            }));
+          }}
           onClose={() => setActivePicker(null)}
         />
       ) : null}
@@ -2263,12 +2253,76 @@ export function DiscoveryExpansionDrawer(
               };
             });
           }}
+          onConfirmSelection={(nextIds) => {
+            const nextTempKeys: string[] = [];
+            const nextTargetIds: EntityId[] = [];
+            for (const selectedId of nextIds) {
+              const tempKey = afterPickerData.previewIdToTempKey.get(selectedId);
+              if (tempKey !== undefined) {
+                nextTempKeys.push(tempKey);
+              } else {
+                nextTargetIds.push(selectedId);
+              }
+            }
+            updateRow(afterPickerData.row.tempKey, (r) => ({
+              ...r,
+              dependsOnTempKeys: nextTempKeys,
+              dependsOnTargetIds: nextTargetIds,
+            }));
+          }}
           onClose={() => setActivePicker(null)}
         />
       ) : null}
 
-      {/* Layer 5: Contact Picker + Staged InlineNewContactForm */}
-      {activePicker?.kind === "contact" ? (
+      {/* Layer 5: Contact Picker (list mode via StagedOptionPickerSheet) */}
+      {activePicker?.kind === "contact" && activePicker.mode === "list" ? (
+        <StagedOptionPickerSheet
+          title="Select Contact"
+          searchLabel="Search contacts"
+          searchPlaceholder="Search contacts..."
+          emptyText="No matching contacts."
+          options={allContacts.map((contact) => ({
+            id: contact.id,
+            label: contact.name,
+            subtitle: contact.role_or_trade || undefined,
+          }))}
+          initialSelectedIds={
+            rows.find((r) => r.tempKey === activePicker.rowTempKey)?.contactIds ?? []
+          }
+          initialStagedIds={preservedContactStagedIds ?? undefined}
+          leadingAction={({ stagedIds }) => (
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setPreservedContactStagedIds(stagedIds);
+                setActivePicker({
+                  kind: "contact",
+                  rowTempKey: activePicker.rowTempKey,
+                  mode: "new",
+                });
+              }}
+            >
+              + New Contact
+            </button>
+          )}
+          onConfirm={(nextIds) => {
+            setPreservedContactStagedIds(null);
+            updateRow(activePicker.rowTempKey, (r) => ({
+              ...r,
+              contactIds: [...nextIds],
+            }));
+          }}
+          onClose={() => {
+            setPreservedContactStagedIds(null);
+            setActivePicker(null);
+          }}
+        />
+      ) : null}
+
+      {/* Layer 5: Staged InlineNewContactForm */}
+      {activePicker?.kind === "contact" && activePicker.mode !== "list" ? (
         <div className={styles.layer5Backdrop}>
           <button
             type="button"
@@ -2276,9 +2330,7 @@ export function DiscoveryExpansionDrawer(
             aria-hidden="true"
             className={styles.backdropScrim}
             onClick={() => {
-              if (activePicker.mode === "list") {
-                setActivePicker(null);
-              }
+              /* InlineNewContactForm owns its own dirty guard */
             }}
           />
           <div
@@ -2287,208 +2339,106 @@ export function DiscoveryExpansionDrawer(
             aria-label="Select Contact"
             className={styles.layer5Sheet}
           >
-            {activePicker.mode === "list" ? (
-              <>
-                <div className={styles.header} style={{ padding: 0, borderBottom: 0 }}>
-                  <h3 className={styles.title}>Select Contact</h3>
-                  <button
-                    type="button"
-                    className={styles.iconButton}
-                    aria-label="Close contact picker"
-                    onClick={() => setActivePicker(null)}
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <input
-                  type="search"
-                  className={styles.input}
-                  aria-label="Search contacts"
-                  placeholder="Search contacts..."
-                  value={pickerSearch}
-                  onChange={(event) => setPickerSearch(event.target.value)}
-                />
-
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  onClick={() =>
-                    setActivePicker({
-                      kind: "contact",
-                      rowTempKey: activePicker.rowTempKey,
-                      mode: "new",
-                    })
+            <InlineNewContactForm
+              targetLabel={`Step #${Math.max(
+                1,
+                rows.findIndex((r) => r.tempKey === activePicker.rowTempKey) + 1,
+              )}`}
+              existingContacts={allContacts}
+              initialDraft={
+                activePicker.mode === "edit" && activePicker.editingTempId !== undefined
+                  ? (pendingContacts.find((c) => c.tempId === activePicker.editingTempId) ?? null)
+                  : null
+              }
+              nextTempId={() => {
+                contactSeqRef.current += 1;
+                return `pending_contact_${contactSeqRef.current}`;
+              }}
+              onSaveDraft={(draft) => {
+                setPendingContacts((prev) => {
+                  const exists = prev.some((c) => c.tempId === draft.tempId);
+                  if (exists) {
+                    return prev.map((c) => (c.tempId === draft.tempId ? draft : c));
                   }
-                >
-                  + New Contact
-                </button>
-
-                <ul className={styles.layer5List}>
-                  {allContacts
-                    .filter((c) => {
-                      const q = pickerSearch.trim().toLowerCase();
-                      if (q.length === 0) return true;
-                      return (
-                        c.name.toLowerCase().includes(q) ||
-                        c.role_or_trade.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((contact) => {
-                      const row = rows.find((r) => r.tempKey === activePicker.rowTempKey);
-                      const isSelected = row?.contactIds.includes(contact.id) ?? false;
-                      return (
-                        <li key={contact.id}>
-                          <button
-                            type="button"
-                            className={`${styles.layer5OptionButton} ${
-                              isSelected ? styles.layer5OptionSelected : ""
-                            }`}
-                            onClick={() => {
-                              updateRow(activePicker.rowTempKey, (r) => ({
-                                ...r,
-                                contactIds: isSelected
-                                  ? r.contactIds.filter((id) => id !== contact.id)
-                                  : [...r.contactIds, contact.id],
-                              }));
-                            }}
-                          >
-                            <span>
-                              {contact.name}
-                              {contact.role_or_trade ? ` · ${contact.role_or_trade}` : ""}
-                            </span>
-                            {isSelected ? <Check size={16} aria-hidden="true" /> : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                </ul>
-              </>
-            ) : (
-              <InlineNewContactForm
-                targetLabel={`Step #${Math.max(
-                  1,
-                  rows.findIndex((r) => r.tempKey === activePicker.rowTempKey) + 1,
-                )}`}
-                existingContacts={allContacts}
-                initialDraft={
-                  activePicker.mode === "edit" && activePicker.editingTempId !== undefined
-                    ? (pendingContacts.find((c) => c.tempId === activePicker.editingTempId) ?? null)
-                    : null
-                }
-                nextTempId={() => {
-                  contactSeqRef.current += 1;
-                  return `pending_contact_${contactSeqRef.current}`;
-                }}
-                onSaveDraft={(draft) => {
-                  setPendingContacts((prev) => {
-                    const exists = prev.some((c) => c.tempId === draft.tempId);
-                    if (exists) {
-                      return prev.map((c) => (c.tempId === draft.tempId ? draft : c));
-                    }
-                    return [...prev, draft];
+                  return [...prev, draft];
+                });
+                updateRow(activePicker.rowTempKey, (r) => ({
+                  ...r,
+                  contactIds:
+                    preservedContactStagedIds !== null
+                      ? [...preservedContactStagedIds]
+                      : r.contactIds,
+                  pendingContactTempIds: r.pendingContactTempIds.includes(draft.tempId)
+                    ? r.pendingContactTempIds
+                    : [...r.pendingContactTempIds, draft.tempId],
+                }));
+                setPreservedContactStagedIds(null);
+                setActivePicker(null);
+              }}
+              onSelectExisting={(contactId) => {
+                updateRow(activePicker.rowTempKey, (r) => {
+                  const baseIds =
+                    preservedContactStagedIds !== null
+                      ? [...preservedContactStagedIds]
+                      : [...r.contactIds];
+                  return {
+                    ...r,
+                    contactIds: baseIds.includes(contactId) ? baseIds : [...baseIds, contactId],
+                  };
+                });
+                setPreservedContactStagedIds(null);
+                setActivePicker(null);
+              }}
+              onCancel={() => {
+                if (activePicker.mode === "edit") {
+                  setPreservedContactStagedIds(null);
+                  setActivePicker(null);
+                } else {
+                  setActivePicker({
+                    kind: "contact",
+                    rowTempKey: activePicker.rowTempKey,
+                    mode: "list",
                   });
-                  updateRow(activePicker.rowTempKey, (r) => ({
-                    ...r,
-                    pendingContactTempIds: r.pendingContactTempIds.includes(draft.tempId)
-                      ? r.pendingContactTempIds
-                      : [...r.pendingContactTempIds, draft.tempId],
-                  }));
-                  setActivePicker(null);
-                }}
-                onSelectExisting={(contactId) => {
-                  updateRow(activePicker.rowTempKey, (r) => ({
-                    ...r,
-                    contactIds: r.contactIds.includes(contactId)
-                      ? r.contactIds
-                      : [...r.contactIds, contactId],
-                  }));
-                  setActivePicker(null);
-                }}
-                onCancel={() =>
-                  setActivePicker(
-                    activePicker.mode === "edit"
-                      ? null
-                      : { kind: "contact", rowTempKey: activePicker.rowTempKey, mode: "list" },
-                  )
                 }
-              />
-            )}
+              }}
+            />
           </div>
         </div>
       ) : null}
 
       {/* Layer 5: Space / Bundle Picker Sheet */}
       {activePicker?.kind === "space" || activePicker?.kind === "bundle" ? (
-        <div className={styles.layer5Backdrop}>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            className={styles.backdropScrim}
-            onClick={() => setActivePicker(null)}
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={activePicker.kind === "space" ? "Select Spaces" : "Select Bundles"}
-            className={styles.layer5Sheet}
-          >
-            <div className={styles.header} style={{ padding: 0, borderBottom: 0 }}>
-              <h3 className={styles.title}>
-                {activePicker.kind === "space" ? "Select Spaces" : "Select Bundles"}
-              </h3>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label="Close selector"
-                onClick={() => setActivePicker(null)}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-
-            <ul className={styles.layer5List}>
-              {(activePicker.kind === "space" ? allSpaces : allBundles).map((item) => {
-                const row = rows.find((r) => r.tempKey === activePicker.rowTempKey);
-                const isSelected =
-                  activePicker.kind === "space"
-                    ? (row?.spaceIds.includes(item.id) ?? false)
-                    : (row?.bundleIds.includes(item.id) ?? false);
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className={`${styles.layer5OptionButton} ${
-                        isSelected ? styles.layer5OptionSelected : ""
-                      }`}
-                      onClick={() => {
-                        if (activePicker.kind === "space") {
-                          updateRow(activePicker.rowTempKey, (r) => ({
-                            ...r,
-                            spaceIds: isSelected
-                              ? r.spaceIds.filter((id) => id !== item.id)
-                              : [...r.spaceIds, item.id],
-                          }));
-                        } else {
-                          updateRow(activePicker.rowTempKey, (r) => ({
-                            ...r,
-                            bundleIds: isSelected
-                              ? r.bundleIds.filter((id) => id !== item.id)
-                              : [...r.bundleIds, item.id],
-                          }));
-                        }
-                      }}
-                    >
-                      <span>{item.title}</span>
-                      {isSelected ? <Check size={16} aria-hidden="true" /> : null}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
+        <StagedOptionPickerSheet
+          title={activePicker.kind === "space" ? "Select Spaces" : "Select Bundles"}
+          searchLabel={activePicker.kind === "space" ? "Search spaces" : "Search bundles"}
+          searchPlaceholder={
+            activePicker.kind === "space" ? "Search spaces..." : "Search bundles..."
+          }
+          emptyText={activePicker.kind === "space" ? "No matching spaces." : "No matching bundles."}
+          options={(activePicker.kind === "space" ? allSpaces : allBundles).map((item) => ({
+            id: item.id,
+            label: item.title,
+          }))}
+          initialSelectedIds={
+            activePicker.kind === "space"
+              ? (rows.find((r) => r.tempKey === activePicker.rowTempKey)?.spaceIds ?? [])
+              : (rows.find((r) => r.tempKey === activePicker.rowTempKey)?.bundleIds ?? [])
+          }
+          onConfirm={(nextIds) => {
+            if (activePicker.kind === "space") {
+              updateRow(activePicker.rowTempKey, (r) => ({
+                ...r,
+                spaceIds: [...nextIds],
+              }));
+            } else {
+              updateRow(activePicker.rowTempKey, (r) => ({
+                ...r,
+                bundleIds: [...nextIds],
+              }));
+            }
+          }}
+          onClose={() => setActivePicker(null)}
+        />
       ) : null}
     </div>
   );

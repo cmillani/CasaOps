@@ -1423,6 +1423,8 @@ describe("EntityInspectionDrawer", () => {
     await user.click(screen.getByRole("button", { name: /link existing task/i }));
     await user.click(screen.getByRole("button", { name: /get range hood quote/i }));
     await user.click(screen.getByRole("button", { name: /link as blocked by instead/i }));
+    expect(delivCtx.addDependencyEdge).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
     await waitFor(() => {
       expect(delivCtx.addDependencyEdge).toHaveBeenCalledWith("deliv_1", "t_outreach");
     });
@@ -2093,13 +2095,79 @@ describe("EntityInspectionDrawer", () => {
     const linkButton = within(blockedBySection).getByRole("button", { name: /\+ link/i });
     await user.click(linkButton);
 
-    // Picker should be open
-    expect(screen.getByRole("region", { name: /link prerequisite/i })).toBeInTheDocument();
+    // Picker should be open as Layer 5 modal dialog
+    const pickerDialog = screen.getByRole("dialog", { name: /link prerequisite/i });
+    expect(pickerDialog).toBeInTheDocument();
 
-    // Select candidate
-    const candidateBtn = screen.getByRole("button", { name: /permit clearance/i });
+    // Stage candidate (no mutation until confirmed)
+    const candidateBtn = within(pickerDialog).getByRole("button", { name: /permit clearance/i });
     await user.click(candidateBtn);
+    expect(addDependencyEdge).not.toHaveBeenCalled();
 
-    expect(addDependencyEdge).toHaveBeenCalledWith("task_1", "gate_test");
+    // Explicit confirm commits the staged edge
+    await user.click(within(pickerDialog).getByRole("button", { name: /^Link 1 item$/i }));
+    await waitFor(() => {
+      expect(addDependencyEdge).toHaveBeenCalledWith("task_1", "gate_test");
+    });
+  });
+
+  it("commits multiple staged Blocked By prerequisites atomically via addRelationshipEdges", async () => {
+    const user = userEvent.setup();
+    const addRelationshipEdges = vi.fn(async () => true);
+    let graph = buildRichGraph();
+    const gateA = createGate(
+      graph,
+      { title: "Permit Alpha", ball_in_court: "me" },
+      { now: NOW, nextId: () => "gate_a" },
+    );
+    if (!gateA.ok) throw new Error(gateA.error.message);
+    graph = gateA.value.graph;
+    const gateB = createGate(
+      graph,
+      { title: "Permit Beta", ball_in_court: "me" },
+      { now: NOW, nextId: () => "gate_b" },
+    );
+    if (!gateB.ok) throw new Error(gateB.error.message);
+    graph = gateB.value.graph;
+
+    const ctx = createMockAppContext({
+      graph,
+      today: TODAY,
+      drawerStack: ["task_1"],
+      addRelationshipEdges,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <EntityInspectionDrawer />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const blockedBySection = screen
+      .getByRole("heading", { name: /blocked by/i })
+      .closest("section");
+    if (blockedBySection === null) throw new Error("Blocked by section not found");
+    await user.click(within(blockedBySection).getByRole("button", { name: /\+ link/i }));
+
+    const pickerDialog = screen.getByRole("dialog", { name: /link prerequisite/i });
+    await user.click(within(pickerDialog).getByRole("button", { name: /permit alpha/i }));
+    await user.click(within(pickerDialog).getByRole("button", { name: /permit beta/i }));
+    expect(addRelationshipEdges).not.toHaveBeenCalled();
+
+    await user.click(within(pickerDialog).getByRole("button", { name: /^Link 2 items$/i }));
+    await waitFor(() => {
+      expect(addRelationshipEdges).toHaveBeenCalledTimes(1);
+    });
+    expect(addRelationshipEdges).toHaveBeenCalledWith(
+      [
+        { kind: "depends_on", fromId: "task_1", toId: "gate_a" },
+        { kind: "depends_on", fromId: "task_1", toId: "gate_b" },
+      ],
+      expect.objectContaining({
+        summary: "Linked 2 prerequisites",
+        undoLabel: "Link 2 items",
+        targetEntityId: "task_1",
+      }),
+    );
   });
 });

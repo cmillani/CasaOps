@@ -442,11 +442,11 @@ describe("DiscoveryExpansionDrawer & DiscoveryFulfillsRepairBanner", () => {
     });
     expect(doneOption).toHaveAttribute("aria-disabled", "true");
 
-    // Select active deliverable Skylight Glass Sealed
+    // Select active deliverable Skylight Glass Sealed and confirm explicitly
     await user.click(
       within(deliversPicker).getByRole("button", { name: /Skylight Glass Sealed/i }),
     );
-    await user.click(within(deliversPicker).getByRole("button", { name: /Done selecting/i }));
+    await user.click(within(deliversPicker).getByRole("button", { name: /^Link 1 item$/i }));
 
     // Outreach + Delivers triggers Switch to Prerequisite suggestion
     expect(within(dialog).getByText(/Switch to Prerequisite/i)).toBeInTheDocument();
@@ -779,11 +779,16 @@ describe("DiscoveryExpansionDrawer & DiscoveryFulfillsRepairBanner", () => {
     await user.click(within(dialog).getByRole("button", { name: "Clear" }));
     expect(within(dialog).getByLabelText(/Step #1 check-in date/i)).toHaveValue("");
 
-    // Space & Bundle pickers (including Layer 5 Escape isolation)
+    // Space & Bundle pickers (including Layer 5 dirty Escape guard & clean close isolation)
     await user.click(within(dialog).getByRole("button", { name: "+ Space" }));
     const spaceSheet = await screen.findByRole("dialog", { name: "Select Spaces" });
     await user.click(within(spaceSheet).getByRole("button", { name: "Hall Bathroom" }));
+    // Pressing Escape when dirty opens Link 1 item? / Discard guard without silently saving or closing Layer 4
     fireEvent.keyDown(window, { key: "Escape" });
+    const spacePrompt = within(spaceSheet).getByRole("alertdialog", {
+      name: /unsaved selections/i,
+    });
+    await user.click(within(spacePrompt).getByRole("button", { name: /^Link 1 item$/i }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Select Spaces" })).not.toBeInTheDocument();
     });
@@ -791,7 +796,7 @@ describe("DiscoveryExpansionDrawer & DiscoveryFulfillsRepairBanner", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "+ Bundle" }));
     const bundleSheet = await screen.findByRole("dialog", { name: "Select Bundles" });
-    await user.click(within(bundleSheet).getByRole("button", { name: "Close selector" }));
+    await user.click(within(bundleSheet).getByRole("button", { name: "Close picker" }));
 
     // Stage and tap-to-edit a new contact
     await user.click(within(dialog).getByRole("button", { name: "+ Contact" }));
@@ -820,7 +825,7 @@ describe("DiscoveryExpansionDrawer & DiscoveryFulfillsRepairBanner", () => {
     await user.click(
       within(afterPicker).getByRole("button", { name: /Confirm Flashing Delivery/i }),
     );
-    await user.click(within(afterPicker).getByRole("button", { name: /Done selecting/i }));
+    await user.click(within(afterPicker).getByRole("button", { name: /^Link 1 item$/i }));
     expect(within(dialog).getByText("After: Confirm Flashing Delivery")).toBeInTheDocument();
 
     // Save 2 follow-up items cleanly (mark_discovery_done: false)

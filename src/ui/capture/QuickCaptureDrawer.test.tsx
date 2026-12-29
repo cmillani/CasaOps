@@ -778,11 +778,11 @@ describe("QuickCaptureDrawer", () => {
 
     await user.click(screen.getByRole("button", { name: /^Space/i }));
     await user.click(screen.getByRole("button", { name: "Bath 1" }));
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     await user.click(screen.getByRole("button", { name: /^Bundle/i }));
     await user.click(screen.getByRole("button", { name: "Glass Vendor Batch" }));
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: /^Link 1 item$/i }));
 
     await user.click(screen.getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {
@@ -803,5 +803,41 @@ describe("QuickCaptureDrawer", () => {
         (e) => e.entity_id === created?.id && e.bundle_id === "bd_glass",
       ),
     ).toBe(true);
+  });
+
+  it("preserves staged existing contacts when switching to + New Contact and back or saving the inline contact", async () => {
+    const user = userEvent.setup();
+    await renderWithProvider({ isDesktop: true });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+    await user.click(screen.getByRole("button", { name: /^Contact/i }));
+
+    // Stage existing contact "Alex Rivera" locally without confirming yet
+    const contactDialog = screen.getByRole("dialog", { name: "Select Contacts" });
+    await user.click(within(contactDialog).getByRole("button", { name: /Alex Rivera/i }));
+    expect(within(contactDialog).getByRole("button", { name: /^Link 1 item$/i })).toBeEnabled();
+
+    // Switch to + New Contact, then cancel back -> Alex Rivera remains staged!
+    await user.click(within(contactDialog).getByRole("button", { name: /\+ New Contact/i }));
+    const newContactDialog = screen.getByRole("dialog", { name: "New Contact" });
+    await user.click(within(newContactDialog).getByRole("button", { name: /^Cancel$/i }));
+
+    const restoredContactDialog = screen.getByRole("dialog", { name: "Select Contacts" });
+    expect(
+      within(restoredContactDialog).getByRole("button", { name: /Alex Rivera/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(restoredContactDialog).getByRole("button", { name: /^Link 1 item$/i }),
+    ).toBeEnabled();
+
+    // Now create a new inline contact -> both staged existing contact and new contact are attached!
+    await user.click(
+      within(restoredContactDialog).getByRole("button", { name: /\+ New Contact/i }),
+    );
+    await user.type(screen.getByLabelText(/^Name/i), "Samira Patel");
+    await user.click(screen.getByRole("button", { name: /Add to Task/i }));
+
+    expect(screen.getByText(/Contact: Alex Rivera/i)).toBeInTheDocument();
+    expect(screen.getByText(/New: Samira Patel/i)).toBeInTheDocument();
   });
 });
