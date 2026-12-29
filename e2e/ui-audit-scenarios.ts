@@ -110,7 +110,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     },
     navigate: async (page) => {
       // Wait for initial pull of the populated Sample Household from the fake sync harness
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: /Focus queues/i }).waitFor({ state: "visible" });
 
       // Trigger one local edit via Quick Capture so SyncCoordinator pushes and hits OFFLINE
       await page.getByRole("button", { name: /^Capture( new item)?$/i }).click();
@@ -153,7 +153,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
     },
     navigate: async (page) => {
       // Wait for initial pull of rev 2 Sample Household from the fake sync harness
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: /Focus queues/i }).waitFor({ state: "visible" });
       await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
         timeout: 5_000,
       });
@@ -267,7 +267,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       });
     },
     navigate: async (page) => {
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
       await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
         timeout: 5_000,
       });
@@ -315,7 +315,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       });
     },
     navigate: async (page) => {
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
       const syncTrigger = page.getByRole("button", { name: /Cloud sync up to date/i });
       await expect(syncTrigger).toBeVisible({ timeout: 5_000 });
       await syncTrigger.click();
@@ -548,6 +548,57 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       await modeTabs.getByRole("tab", { name: "Map" }).click();
       await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
       await expect(page.getByText(/Plan image missing/i)).toBeVisible();
+    },
+  },
+  {
+    id: "focus-calendar",
+    label: "Focus — Calendar (Sample Household 7-Day Strip + Clash + Further Ahead)",
+    loadSampleHousehold: true,
+    hasSegmentedTablist: true,
+    navigate: async (page) => {
+      const calendarTab = page.getByRole("tab", { name: /^Calendar/i });
+      await calendarTab.click();
+      await expect(calendarTab).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("region", { name: /^Overdue$/i })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: /^Further ahead$/i })).toBeVisible();
+      await expect(page.getByText(/Blocked by City Rough-In Inspection Window/i)).toBeVisible();
+    },
+  },
+  {
+    id: "focus-calendar-reminders-popover",
+    label: "Focus — Calendar with Reminder Settings Open",
+    loadSampleHousehold: true,
+    hasSegmentedTablist: true,
+    navigate: async (page) => {
+      const calendarTab = page.getByRole("tab", { name: /^Calendar/i });
+      await calendarTab.click();
+      await expect(calendarTab).toHaveAttribute("aria-selected", "true");
+      await page
+        .getByRole("region", { name: /^Calendar$/i })
+        .getByRole("button", { name: /Reminder settings/i })
+        .click();
+      await expect(page.getByRole("dialog", { name: /Reminder settings/i })).toBeVisible();
+    },
+  },
+  {
+    id: "focus-calendar-reschedule-popover",
+    label: "Focus — Calendar with Inline Reschedule Open on Conflicted Task",
+    loadSampleHousehold: true,
+    hasSegmentedTablist: true,
+    navigate: async (page) => {
+      const calendarTab = page.getByRole("tab", { name: /^Calendar/i });
+      await calendarTab.click();
+      await expect(calendarTab).toHaveAttribute("aria-selected", "true");
+      const rescheduleBtn = page.getByRole("button", {
+        name: /Reschedule Install kitchen backsplash tile/i,
+      });
+      await rescheduleBtn.scrollIntoViewIfNeeded();
+      await rescheduleBtn.click();
+      const rescheduleDialog = page.getByRole("dialog", { name: /^Reschedule$/i });
+      await expect(rescheduleDialog).toBeVisible();
+      await expect(
+        rescheduleDialog.getByRole("button", { name: /Move to unlock date/i }),
+      ).toBeVisible();
     },
   },
 ];

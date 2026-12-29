@@ -1012,4 +1012,62 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
 
     expect(screen.getByRole("dialog", { name: "Data and Sync" })).toBeTruthy();
   });
+
+  it("renders compact Reminders row with accurate status copy and opens reminder settings (AC-7)", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const openReminderSettings = vi.fn();
+
+    // Default: In-app active
+    const { unmount: u1 } = renderMenu({
+      graph,
+      reminderPermission: "default",
+      openReminderSettings,
+    });
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(screen.getByText("Preferences")).toBeTruthy();
+    const inAppRow = screen.getByRole("button", { name: /Reminders.*In-app active/i });
+    expect(inAppRow).toBeTruthy();
+    await user.click(inAppRow);
+    expect(openReminderSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: /Data and Backup/i })).toBeNull();
+    u1();
+
+    // Granted + enabled: Browser alerts on
+    const { unmount: u2 } = renderMenu({
+      graph,
+      reminderPermission: "granted",
+      reminderPrefs: {
+        browser_notifications_enabled: true,
+        notify_scheduled: true,
+        notify_follow_ups: true,
+        notify_gate_unlocks: true,
+        scheduled_lead_days: 1,
+      },
+    });
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(screen.getByRole("button", { name: /Reminders.*Browser alerts on/i })).toBeTruthy();
+    u2();
+
+    // Denied: Browser alerts blocked
+    const { unmount: u3 } = renderMenu({
+      graph,
+      reminderPermission: "denied",
+    });
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(screen.getByRole("button", { name: /Reminders.*Browser alerts blocked/i })).toBeTruthy();
+    u3();
+
+    // Regression (PR #123): clicking Backup trigger while ReminderSettingsPopover is open closes reminder settings without stacking DataBackupMenu
+    const closeReminderSettings = vi.fn();
+    renderMenu({
+      graph,
+      reminderSettingsOpen: true,
+      closeReminderSettings,
+    });
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    expect(closeReminderSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: /Data and Backup/i })).toBeNull();
+  });
 });

@@ -51,7 +51,7 @@ async function bootScenario(
     const loadSampleButton = page.getByRole("button", { name: /Load Sample Household/i });
     await loadSampleButton.waitFor({ state: "visible" });
     await loadSampleButton.click();
-    await page.getByRole("tablist").waitFor({ state: "visible" });
+    await page.getByRole("tablist", { name: /Focus queues/i }).waitFor({ state: "visible" });
   }
 }
 
@@ -711,7 +711,7 @@ async function bootAndTriggerWaitingSwUpdate(
   const loadSampleButton = page.getByRole("button", { name: /Load Sample Household/i });
   await loadSampleButton.waitFor({ state: "visible" });
   await loadSampleButton.click();
-  await page.getByRole("tablist").waitFor({ state: "visible" });
+  await page.getByRole("tablist", { name: /Focus queues/i }).waitFor({ state: "visible" });
 
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
@@ -808,7 +808,7 @@ test.describe("UI Invariants: Real-Browser IndexedDB Silent Hang Recovery", () =
     const loadSampleBtn = page.getByRole("button", { name: /Load Sample Household/i });
     await expect(loadSampleBtn).toBeVisible();
     await loadSampleBtn.click();
-    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.getByRole("tablist", { name: /Focus queues/i })).toBeVisible();
 
     // 2. Simulate Chrome Android's silent indexedDB.open("casaops", 1) hang on the next page load
     await page.addInitScript(() => {
@@ -852,7 +852,9 @@ test.describe("UI Invariants: Real-Browser IndexedDB Silent Hang Recovery", () =
 
     // 4. Tap Retry -> second indexedDB.open hits real Chromium IndexedDB -> intact household loads!
     await page.getByRole("button", { name: /^Retry$/i }).click();
-    await expect(page.getByRole("tablist")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("tablist", { name: /Focus queues/i })).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(recoveryHeading).toBeHidden();
   });
 });
@@ -1043,7 +1045,7 @@ test.describe("UI Invariants: Blueprint Map Mobile Non-Occlusion & Pan/Zoom", ()
     await page.goto("/");
 
     await page.getByRole("button", { name: /Load Sample Household/i }).click();
-    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Focus queues" })).toBeVisible();
 
     await page.getByRole("button", { name: /^Explore$/i }).click();
     const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });

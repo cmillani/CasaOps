@@ -954,14 +954,16 @@ describe("QuickCaptureDrawer", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
-    expect(screen.getByText("Scheduled: May 15")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scheduled: May 15" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Scheduled$/i })).toBeNull();
 
     // Open Scheduled inline popover and clear via native date input -> popover stays open & records removedInheritedKeys
-    await user.click(screen.getByRole("button", { name: /^Scheduled$/i }));
+    await user.click(screen.getByRole("button", { name: "Scheduled: May 15" }));
     const dateInput = screen.getByLabelText(/Pick scheduled date/i);
     fireEvent.change(dateInput, { target: { value: "" } });
     expect(screen.getByLabelText(/Pick scheduled date/i)).toBeInTheDocument();
     expect(screen.queryByText("Scheduled: May 15")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Scheduled$/i })).toBeInTheDocument();
 
     // Typing/changing date via native input keeps popover open until Done is clicked
     fireEvent.change(dateInput, { target: { value: "2026-05-20" } });

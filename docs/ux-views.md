@@ -88,22 +88,26 @@ To keep capture and triage intuitive without memorizing raw enum keys, the UI ma
 
 ---
 
-## 4. Operational Queues (`Focus` View)
+## 4. Operational Queues & Calendar (`Focus` View)
 
-`Focus` maps every deterministic operational state from `docs/domain-model.md` §5.6 into **3 top-level segments**, eliminating tab sprawl while ensuring zero actionable, overdue, or conflicting items ever get buried.
+`Focus` preserves the 3-pillar navigation cap (`Focus | Explore | Graph`) while exposing a compact top-level **`Queues | Calendar`** mode switcher:
+- **`Queues`** *(default)* — maps every deterministic operational state from `docs/domain-model.md` §5.6 into **3 top-level segments** (`Do Now`, `Waiting`, `Blocked & Parked`), plus a calm, dismissible **Daily Reminder Banner** at the top of `Queues` (hidden inside `Calendar` mode) whenever due, overdue, or tomorrow-scheduled items exist.
+- **`Calendar`** (`#/focus/calendar`) — left-to-right 7-day rolling schedule strip showing scheduled tasks, follow-up check-ins, and `Gate` unlock dates with inline rescheduling, date-clash conflict warnings, and opt-in browser reminder settings (full spec: `docs/specs/reminders-and-calendar.md`). The `Calendar` tab displays a single calm `CalendarToggleBadge` when overdue, date-clashed, or due-today items exist.
 
 - **Calm Segment Header Badges:** Segment tabs stay clean by default and show compact conditional alert badges when attention is needed elsewhere—specifically **`Waiting · N overdue`** (when ≥ 1 item in `Waiting` has `follow_up_date <= today`) and **`Blocked & Parked · N conflicts`** (when ≥ 1 deferred node blocks active unresolved work)—making overdue follow-ups and deferral conflicts visible immediately from `Do Now`.
 
 ```mermaid
 flowchart TD
-  FOCUS["Focus (Daily Home)"] --> DO_NOW["Segment 1: Do Now"]
-  FOCUS --> WAITING["Segment 2: Waiting (badge if overdue)"]
-  FOCUS --> BLOCKED["Segment 3: Blocked & Parked (badge if conflicts)"]
+  FOCUS["Focus (Daily Home): Queues | Calendar (badge)"] --> BANNER["Queues Only: Daily Reminder Banner (dismissible per day)"]
+  BANNER --> DO_NOW["Segment 1: Do Now"]
+  BANNER --> WAITING["Segment 2: Waiting (badge if overdue)"]
+  BANNER --> BLOCKED["Segment 3: Blocked & Parked (badge if conflicts)"]
+  FOCUS --> CAL["Calendar Mode (#/focus/calendar): 7-Day Left-to-Right Strip"]
 
   DO_NOW --> STRIP_READY["Top Strip (if non-empty, cap 3 + Show all): Ready to Complete / Ready to Unlock"]
   DO_NOW --> STRIP_NEXT["Top Strip (if non-empty, cap 3 + Show all): Needs Next Action"]
   DO_NOW --> STRIP_REVIEW["Top Strip (if non-empty, cap 3 + Show all): Prerequisite Canceled — Review"]
-  DO_NOW --> Q_ACTIONABLE["Primary List: Actionable Now"]
+  DO_NOW --> Q_ACTIONABLE["Primary List: Actionable Now + Quiet Scheduled Ahead Band"]
 
   WAITING --> Q_EXTERNAL["Primary List: Waiting on Third Parties (Overdue pinned)"]
   WAITING --> SEC_UPCOMING["Collapsible Section: Upcoming / Waiting for Date (Date-only Future Gates)"]
@@ -133,7 +137,8 @@ Designed to answer *"What can I move forward right now?"*
 2. **Primary List — Actionable Now:**
    - Unblocked active leaf `Task`s (`todo | in_progress`, `is_blocked === false`, `is_effectively_deferred === false`) with `ball_in_court === "me"`—explicitly **including** parent `Task`s whose children are all `canceled` (0 `done`), which return to active leaf routing (`docs/domain-model.md` §5.4).
    - Unblocked locked leaf `Gate`s (excluding `Ready to Unlock`, umbrella `Gate`s with locked sub-gates, and delegated `Gate`s) with `ball_in_court === "me"`.
-   - **Row anatomy:** Priority badge (`effective_priority`, explicitly annotated **`P1 · inherited`** when elevated above the node's own priority), title, compact context breadcrumb (`Space` / `Deliverable` / `Parent Task` / `Parent Gate` / `Bundle`), `execution_type` chip (or `TBD`), subtle `Check-In Date` chip when `follow_up_date` is set on a `My Turn` item (gently highlighted if `follow_up_date <= today`), `Unlocks N` badge (when `blast_radius >= 2`), and 1-tap quick actions: **Done / Unlock**, **Hand Off → External**, and **Quick Contact / WhatsApp** (available directly on the row whenever the item has a direct or `Bundle`-inherited contact with phone/email).
+   - **Quiet `Scheduled Ahead (N)` Subsection:** Within `Actionable Now`, active unblocked `My Turn` tasks with `scheduled_date > today` group into a calm collapsible bottom subsection (*"Planned for a future day — still open if you want to prep or finish early"*, expanded by default when `<= 3` items and collapsed when `> 3`) so future planned dates never crowd today's work while remaining immediately actionable.
+   - **Row anatomy:** Priority badge (`effective_priority`, explicitly annotated **`P1 · inherited`** when elevated above the node's own priority), title, compact context breadcrumb (`Space` / `Deliverable` / `Parent Task` / `Parent Gate` / `Bundle`), `execution_type` chip (or `TBD`), subtle **`Scheduled`** chip (`Scheduled · Overdue`, `Scheduled · Today`, `Scheduled · <Date>`, or `Scheduled <Date> · date clash` when a blocked task has a true date inversion; overdue styling suppressed on deferred rows), subtle `Check-In Date` chip when `follow_up_date` is set on a `My Turn` item (gently highlighted if `follow_up_date <= today`), `Unlocks N` badge (when `blast_radius >= 2`), and 1-tap quick actions: **Done / Unlock**, **Hand Off → External**, and **Quick Contact / WhatsApp** (available directly on the row whenever the item has a direct or `Bundle`-inherited contact with phone/email).
    - **Contextual Filters & Sort Toggle** *(apply strictly to the Actionable Now list)*: `execution_type` (`diy`, `outreach`, `purchase`, `vendor`, `coordination`, `discovery`, `TBD`), `Space`, `Bundle`, `Contact`, `effective_priority`, **High Impact (`Unlocks 2+`)**, plus a lightweight sort toggle: **`Priority First`** *(default)* vs. **`Most Unlocks First`**.
 
 ### 4.2 Segment 2: `Waiting`
@@ -245,7 +250,7 @@ Opening any of the 6 entities renders a consistent structure (Side Drawer with b
        3. **Dirty-close guard on backdrop, `Esc`, and header `×`:** With **0** pending staged changes, backdrop click, `Esc`, and `×` close the picker immediately. With **≥ 1** pending staged changes, they **must never silently save and never silently discard**—instead they open an inline confirmation prompt (**`"Link N items?"`** / **`"Apply N changes?"`**) offering explicit commit (**`Link N items`**), **`Discard`**, and **`Keep selecting`**. Header `×` buttons must never double as a silent `"Done selecting"` commit action.
        4. **Blocking impact preview (precedence pickers):** While ≥ 1 edge is staged in `Blocked By` or `Blocks / Unlocks` pickers, compute and display a live blocking impact preview in the sticky footer (e.g., *"Will block N items"*) derived purely from `src/domain/` before committing.
    - **Drawer Error Notice Visibility:** Because `EntityInspectionDrawer` occupies a full-screen high-elevation overlay on mobile (`--z-drawer`), it must visibly render global and local operational errors (`errorNotice`) inside the drawer body with an explicit dismiss button so failure notices are never trapped or occluded behind the drawer.
-5. **Details & Metadata:** Description, `execution_type`, `ball_in_court` (`My Turn` / `Waiting on External` / `Passive / Date-Driven`), `Check-In Date` (`follow_up_date`) / `Unlock Date` (`unlock_date`), and optional notes/quote metadata.
+5. **Details & Metadata:** Description, `execution_type`, `ball_in_court` (`My Turn` / `Waiting on External` / `Passive / Date-Driven`), **`Scheduled Date`** (`scheduled_date`, `Task` only, with date-clash warning banner + 1-tap `Move to <recommended_clear_date>` in the State & Blocking Banner when scheduled before an upstream dated blocker), `Check-In Date` (`follow_up_date`) / `Unlock Date` (`unlock_date`), and optional notes/quote metadata.
 6. **Activity Timeline:** Chronological log combining user notes (quick 1-line composer) and automatic system milestones (status transitions, `ball_in_court` flips, gate unlocks, prerequisite cancellations). On `Contact` Detail, the timeline defaults to `All Linked Activity`—combining direct notes entered via the composer with read-only aggregated entries from directly linked entities (never pulling in read-only `Bundle`-inherited tasks unless explicitly linked).
 
 ---
@@ -262,10 +267,11 @@ Triggered via the global `+ Capture` button from any screen (intentionally cappe
    - Viewing a `Bundle` → `In Bundle: <Bundle>` (`IN_BUNDLE`, or `HAS_CONTACT` with `role = candidate` if switched to `Contact`)
    - Viewing a `Contact` → `Contact: <Contact>` (`HAS_CONTACT`)
    - Viewing `Focus → Waiting` → pre-selects `Turn = Waiting on External` (`external`)
+   - Opening `+` from a `Focus → Calendar` day column → pre-attaches removable `Scheduled: <Date>` chip (`scheduled_date`).
 3. **1-Tap Entity Switcher & Entity-Adaptive Chip Bar:** Switching between `Task | Deliverable | Gate | Contact` preserves the typed Title and compatible context chips while transparently hiding incompatible pills:
-   - **`Task`:** `Turn` (`My Turn` / `Waiting on External`), `Priority`, `Execution Type` (`TBD` default), `Space`, `Bundle`, `Blocked By`, `Contact`, `Check-In Date` (`follow_up_date`).
+   - **`Task`:** `Turn` (`My Turn` / `Waiting on External`), `Priority`, `Execution Type` (`TBD` default), `Space`, `Bundle`, `Blocked By`, `Contact`, **`Scheduled`** (`scheduled_date`, with presets `Today`, `Tomorrow`, `+3d`, `+1w`, `Pick date`, `Clear`), `Check-In Date` (`follow_up_date`).
    - **`Deliverable`:** `Priority`, `Space`, `Bundle`, `Blocked By`.
-   - **`Gate`:** `Turn` (`My Turn` / `Waiting on External` / `Passive / Date-Driven` [`none`]), **`Unlock Date`** (calendar hold), **`Check-In Date`** (`follow_up_date`), `Priority` *(optional)*, `Blocked By`, `Contact`. **Smart calendar default:** setting `Unlock Date` automatically switches `Turn` to **`Passive / Date-Driven` (`none`)** (user-overridable) so future-date gates cleanly promote to *Ready to Unlock* when the date arrives.
+   - **`Gate`:** `Turn` (`My Turn` / `Waiting on External` / `Passive / Date-Driven` [`none`]), **`Unlock Date`** (calendar hold), **`Check-In Date`** (`follow_up_date`), `Priority` *(optional)*, `Blocked By`, `Contact`. **Smart calendar default & `Task → Gate` handoff:** setting `Unlock Date`—or switching `Task → Gate` while `Scheduled` is set (which transfers the date into `Unlock Date`)—automatically switches `Turn` to **`Passive / Date-Driven` (`none`)** (user-overridable) so future-date gates cleanly promote to *Ready to Unlock* when the date arrives.
    - **`Contact`:** `Role / Trade`, `Phone`, `Email`, `Notes` (preserving `HAS_CONTACT` context from `Task`, `Gate`, or `Bundle`).
 4. **Clean Post-Save Reset:** Transient chips reset cleanly after each save so back-to-back walkthrough captures never bleed stale room or contact chips into the next item.
 

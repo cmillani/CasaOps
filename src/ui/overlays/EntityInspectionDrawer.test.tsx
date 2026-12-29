@@ -1496,7 +1496,9 @@ describe("EntityInspectionDrawer", () => {
       onViewInGraph: undefined,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_1",
         graphFocusId: "space_1",
@@ -1517,7 +1519,9 @@ describe("EntityInspectionDrawer", () => {
       onViewInGraph: undefined,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_1",
         graphFocusId: "deliv_1",
@@ -2440,9 +2444,24 @@ describe("EntityInspectionDrawer", () => {
     unmountEffDated();
 
     // Effectively deferred undated child omits the notice
-    renderDrawer({ graph, drawerStack: ["tk_eff_undated"] });
+    const { unmount: unmountEffUndated } = renderDrawer({ graph, drawerStack: ["tk_eff_undated"] });
     expect(
       screen.queryByText("Deferred — hidden from Calendar and reminders until resumed."),
     ).not.toBeInTheDocument();
+    unmountEffUndated();
+
+    // Effectively deferred scheduled child blocked by a future Gate must NOT render date-clash warning
+    const gateRes = createGate(
+      graph,
+      { id: "gt_future_clash", title: "Future Permit", unlock_date: "2026-04-25" },
+      { now: NOW, nextId },
+    );
+    if (!gateRes.ok) throw new Error(gateRes.error.message);
+    const depRes = addDependency(gateRes.value.graph, "tk_eff_dated", "gt_future_clash");
+    if (!depRes.ok) throw new Error(depRes.error.message);
+
+    renderDrawer({ graph: depRes.value.graph, drawerStack: ["tk_eff_dated"] });
+    expect(screen.queryByText(/Move to/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/scheduled before/i)).not.toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@
   flex-direction: column;
   gap: var(--space-3);
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   padding-bottom: calc(var(--mobile-bottom-clearance) + var(--touch-target-min) + var(--space-4));
 }
@@ -480,8 +481,33 @@
 
 @media (min-width: 768px) {
   .overdueGrid {
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
   }
+}
+
+.pinnedCueBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.pinnedCueText {
+  font-size: 0.8125rem;
+  color: var(--color-ink-muted);
+}
+
+.pinnedCueActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
 }
 
 .mobileRibbon {
@@ -556,35 +582,57 @@
   height: 6px;
 }
 
+.scrollCueRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.scrollCueButton {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scrollCueButton:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
 .gridScrollWrapper {
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
 }
 
 .mobileRail {
+  position: relative;
   display: flex;
   gap: var(--space-3);
   overflow-x: auto;
   scroll-snap-type: x mandatory;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   padding-bottom: var(--space-2);
 }
 
 .desktopGrid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(180px, 1fr));
+  grid-template-columns: repeat(7, minmax(240px, 1fr));
   gap: var(--space-2);
   align-items: start;
-}
-
-@media (min-width: 1025px) {
-  .desktopGrid {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
+  padding-bottom: var(--space-2);
 }
 
 .dayColumn {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -596,7 +644,7 @@
 }
 
 .dayColumnMobile {
-  flex: 0 0 264px;
+  flex: 0 0 292px;
   scroll-snap-align: start;
 }
 
@@ -620,9 +668,9 @@
 .dayTitleGroup {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .dayTitle {
@@ -630,6 +678,9 @@
   font-size: 0.8125rem;
   font-weight: 700;
   color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dayTitlePast {
@@ -637,22 +688,26 @@
 }
 
 .todayBadge {
-  padding: 1px var(--space-1);
+  padding: 1px 5px;
   border-radius: var(--radius-sm);
   background: var(--color-accent);
   color: var(--color-accent-ink);
   font-size: 0.6875rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dayCountPill {
-  padding: 1px var(--space-1);
+  padding: 1px 5px;
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-ink);
   border: 1px solid var(--color-border);
   font-size: 0.6875rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .addDayButton {
@@ -790,6 +845,8 @@
 
 .srOnly {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;

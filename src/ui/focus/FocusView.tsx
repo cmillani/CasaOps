@@ -1,6 +1,9 @@
 import type React from "react";
 import { useRef, useState } from "react";
+import type { CalendarToggleBadge } from "../../domain";
+import { CalendarView } from "../calendar/CalendarView";
 import { ProgressSpinner } from "../components/ProgressIndicator";
+import { DailyReminderBanner } from "../reminders/DailyReminderBanner";
 import type { FocusSegment } from "../routing/hashRouter";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
@@ -10,14 +13,29 @@ import styles from "./FocusView.module.css";
 import { QuickContactSheet, type QuickContactTarget } from "./QuickContactSheet";
 import { WaitingSegment } from "./WaitingSegment";
 
+function getCalendarBadgeClassName(tone: CalendarToggleBadge["tone"]): string {
+  switch (tone) {
+    case "overdue":
+      return styles.calendarBadgeOverdue ?? "";
+    case "nudge":
+      return styles.calendarBadgeNudge ?? "";
+    case "calendar":
+      return styles.calendarBadgeToday ?? "";
+  }
+}
+
 export function FocusView(): React.JSX.Element {
   const {
     bootStatus,
     persistenceMode,
     isEmpty,
     derived,
+    today,
     route,
     navigateFocusSegment,
+    navigateFocusQueues,
+    navigateFocusCalendar,
+    setCalendarStart,
     openCapture,
     openImportModal,
     loadSampleHousehold,
@@ -25,6 +43,15 @@ export function FocusView(): React.JSX.Element {
     isDemoBannerDismissed,
     dismissDemoBanner,
     clearSampleData,
+    reminderPrefs,
+    reminderLedger,
+    reminderEvaluation,
+    reminderPermission,
+    openReminderSettings,
+    dismissDailyReminderBanner,
+    rescheduleCalendarCard,
+    scheduleExistingTask,
+    clearCalendarCheckIn,
   } = useCasaOpsApp();
   const { sync, isConfigured, isConnected, isSignedIn, signInSync, cancelSignIn } =
     useCasaOpsSync();
@@ -122,9 +149,18 @@ export function FocusView(): React.JSX.Element {
     );
   }
 
+  const isCalendarMode = route.focusMode === "calendar";
   const activeSegment = route.focusSegment;
   const waitingOverdue = derived.focus_badges.waiting_overdue_count;
   const deferredConflicts = derived.focus_badges.deferred_conflict_count;
+  const calendarBadge = reminderEvaluation.calendar_toggle_badge;
+  const showDailyReminderBanner =
+    !isCalendarMode &&
+    reminderEvaluation.in_app_items.length > 0 &&
+    reminderEvaluation.digest_headline !== null &&
+    !reminderLedger.banner_dismissed;
+  const hasActiveBrowserAlerts =
+    reminderPermission === "granted" && reminderPrefs.browser_notifications_enabled;
 
   const handleSelectSegment = (segment: FocusSegment) => {
     navigateFocusSegment(segment);
@@ -134,7 +170,12 @@ export function FocusView(): React.JSX.Element {
   };
 
   return (
-    <div ref={containerRef} className={styles.container}>
+    <div
+      ref={containerRef}
+      className={
+        isCalendarMode ? `${styles.container} ${styles.containerCalendar ?? ""}` : styles.container
+      }
+    >
       {isDemoActive && !isDemoBannerDismissed ? (
         <div className={styles.demoBannerWrap}>
           <div className={styles.demoBanner} role="status">
@@ -196,59 +237,125 @@ export function FocusView(): React.JSX.Element {
         </div>
       ) : null}
 
-      <div className={styles.tablist} role="tablist" aria-label="Focus queues">
+      <div className={styles.modeTablist} role="tablist" aria-label="Focus mode">
         <button
           type="button"
           role="tab"
-          aria-selected={activeSegment === "do-now"}
-          className={`${styles.tab} ${activeSegment === "do-now" ? (styles.tabSelected ?? "") : ""}`}
-          onClick={() => handleSelectSegment("do-now")}
+          aria-selected={!isCalendarMode}
+          className={`${styles.modeTab} ${!isCalendarMode ? (styles.tabSelected ?? "") : ""}`}
+          onClick={navigateFocusQueues}
         >
-          Do Now
+          <span>Queues</span>
         </button>
 
         <button
           type="button"
           role="tab"
-          aria-selected={activeSegment === "waiting"}
-          aria-label={waitingOverdue > 0 ? `Waiting, ${waitingOverdue} overdue` : "Waiting"}
-          className={`${styles.tab} ${activeSegment === "waiting" ? (styles.tabSelected ?? "") : ""}`}
-          onClick={() => handleSelectSegment("waiting")}
+          aria-selected={isCalendarMode}
+          aria-label={calendarBadge !== null ? `Calendar, ${calendarBadge.text}` : "Calendar"}
+          className={`${styles.modeTab} ${isCalendarMode ? (styles.tabSelected ?? "") : ""}`}
+          onClick={() => navigateFocusCalendar()}
         >
-          <span>Waiting</span>
-          {waitingOverdue > 0 ? (
-            <span className={styles.alertBadge}>{waitingOverdue} overdue</span>
-          ) : null}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSegment === "blocked"}
-          aria-label={
-            deferredConflicts > 0
-              ? `Blocked and Parked, ${deferredConflicts} conflicts`
-              : "Blocked & Parked"
-          }
-          className={`${styles.tab} ${activeSegment === "blocked" ? (styles.tabSelected ?? "") : ""}`}
-          onClick={() => handleSelectSegment("blocked")}
-        >
-          <span>Blocked &amp; Parked</span>
-          {deferredConflicts > 0 ? (
-            <span className={styles.alertBadge}>{deferredConflicts} conflicts</span>
+          <span>Calendar</span>
+          {calendarBadge !== null ? (
+            <span
+              className={`${styles.calendarBadge} ${getCalendarBadgeClassName(calendarBadge.tone)}`}
+            >
+              {calendarBadge.text}
+            </span>
           ) : null}
         </button>
       </div>
 
-      <div role="tabpanel">
-        {activeSegment === "do-now" ? (
-          <DoNowSegment onOpenQuickContact={setQuickContactTarget} />
-        ) : activeSegment === "waiting" ? (
-          <WaitingSegment onOpenQuickContact={setQuickContactTarget} />
-        ) : (
-          <BlockedSegment />
-        )}
-      </div>
+      {showDailyReminderBanner && reminderEvaluation.digest_headline !== null ? (
+        <DailyReminderBanner
+          headline={reminderEvaluation.digest_headline}
+          onOpenCalendar={() => navigateFocusCalendar({ start: null })}
+          onDismiss={dismissDailyReminderBanner}
+        />
+      ) : null}
+
+      {isCalendarMode ? (
+        <div role="tabpanel" aria-label="Calendar" className={styles.tabpanel}>
+          <CalendarView
+            windowStart={route.calendarStart ?? today}
+            onChangeWindowStart={(nextStart) =>
+              setCalendarStart(nextStart === today ? null : nextStart, { replace: true })
+            }
+            onOpenReminders={openReminderSettings}
+            onOpenCaptureForDate={(date) =>
+              openCapture({
+                initialEntityType: "task",
+                initialScheduledDate: date,
+                sourceView: "focus_calendar",
+              })
+            }
+            onReturnToQueues={navigateFocusQueues}
+            onRescheduleCard={rescheduleCalendarCard}
+            onScheduleExistingTask={scheduleExistingTask}
+            onClearCheckIn={clearCalendarCheckIn}
+            hasActiveBrowserAlerts={hasActiveBrowserAlerts}
+          />
+        </div>
+      ) : (
+        <>
+          <div className={styles.tablist} role="tablist" aria-label="Focus queues">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSegment === "do-now"}
+              className={`${styles.tab} ${activeSegment === "do-now" ? (styles.tabSelected ?? "") : ""}`}
+              onClick={() => handleSelectSegment("do-now")}
+            >
+              Do Now
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSegment === "waiting"}
+              aria-label={waitingOverdue > 0 ? `Waiting, ${waitingOverdue} overdue` : "Waiting"}
+              className={`${styles.tab} ${activeSegment === "waiting" ? (styles.tabSelected ?? "") : ""}`}
+              onClick={() => handleSelectSegment("waiting")}
+            >
+              <span>Waiting</span>
+              {waitingOverdue > 0 ? (
+                <span className={styles.alertBadge}>{waitingOverdue} overdue</span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSegment === "blocked"}
+              aria-label={
+                deferredConflicts > 0
+                  ? `Blocked and Parked, ${deferredConflicts} ${deferredConflicts === 1 ? "conflict" : "conflicts"}`
+                  : "Blocked & Parked"
+              }
+              className={`${styles.tab} ${activeSegment === "blocked" ? (styles.tabSelected ?? "") : ""}`}
+              onClick={() => handleSelectSegment("blocked")}
+            >
+              <span>Blocked &amp; Parked</span>
+              {deferredConflicts > 0 ? (
+                <span className={styles.alertBadge}>
+                  {deferredConflicts} {deferredConflicts === 1 ? "conflict" : "conflicts"}
+                </span>
+              ) : null}
+            </button>
+          </div>
+
+          <div role="tabpanel">
+            {activeSegment === "do-now" ? (
+              <DoNowSegment onOpenQuickContact={setQuickContactTarget} />
+            ) : activeSegment === "waiting" ? (
+              <WaitingSegment onOpenQuickContact={setQuickContactTarget} />
+            ) : (
+              <BlockedSegment />
+            )}
+          </div>
+        </>
+      )}
 
       <QuickContactSheet target={quickContactTarget} onClose={() => setQuickContactTarget(null)} />
     </div>

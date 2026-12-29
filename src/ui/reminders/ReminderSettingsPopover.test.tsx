@@ -74,7 +74,7 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
 
     expect(
       screen.getByText(
-        "Fires locally on this device only while CasaOps is open, refocused, or left open past midnight — never while closed. For critical contractor visits or infrequent maintenance, keep a backup reminder in your phone's calendar or clock.",
+        "Pop-up browser notifications on this device. Only works while CasaOps is open — never while closed. Keep a backup reminder in your phone's calendar or clock for critical visits.",
       ),
     ).toBeInTheDocument();
   });
@@ -150,7 +150,7 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
     expect(screen.getByRole("switch", { name: "Browser alerts" })).toBeDisabled();
     expect(
       screen.getByText(
-        "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.",
+        "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active. Click the site-settings icon in your browser's address bar to allow notifications.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

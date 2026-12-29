@@ -1,3 +1,4 @@
+import { Bell, SlidersHorizontal } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -71,8 +72,16 @@ function getIsoDayNumber(date: IsoDate): number {
   return Number(date.slice(8, 10));
 }
 
+function formatCompactDayDate(date: IsoDate, today: IsoDate): string {
+  const todayYear = Number(today.slice(0, 4));
+  const dateYear = Number(date.slice(0, 4));
+  return Math.abs(dateYear - todayYear) <= 1
+    ? formatShortDate(date, date)
+    : formatShortDate(date, today);
+}
+
 function formatDateRange(start: IsoDate, end: IsoDate, today: IsoDate): string {
-  return `${formatShortDate(start, today)} – ${formatShortDate(end, today)}`;
+  return `${formatCompactDayDate(start, today)} – ${formatCompactDayDate(end, today)}`;
 }
 
 function resolveEntityLabels(
@@ -204,7 +213,9 @@ export function CalendarView({
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const filterPortalRef = useRef<HTMLDivElement | null>(null);
   const overdueSectionRef = useRef<HTMLElement | null>(null);
+  const gridScrollWrapperRef = useRef<HTMLDivElement | null>(null);
   const dayColumnRefs = useRef<Record<string, HTMLElement | null>>({});
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
   useEffect(() => {
     setIsOverdueExpanded(isDesktop);
@@ -213,6 +224,24 @@ export function CalendarView({
   useEffect(() => {
     setActiveRibbonDate(windowStart);
   }, [windowStart]);
+
+  useEffect(() => {
+    if (!isDesktop || typeof window === "undefined") {
+      setCanScrollRight(false);
+      return;
+    }
+    const updateScrollCue = () => {
+      const el = gridScrollWrapperRef.current;
+      if (el === null) {
+        setCanScrollRight(false);
+        return;
+      }
+      setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    };
+    updateScrollCue();
+    window.addEventListener("resize", updateScrollCue);
+    return () => window.removeEventListener("resize", updateScrollCue);
+  }, [isDesktop, windowStart]);
 
   useDismissiblePopover({
     isOpen: dateJumpOpen,
@@ -306,7 +335,7 @@ export function CalendarView({
   }, [vm.overdue, vm.days]);
 
   const activeRelated = useMemo(() => {
-    const focus = pinnedFocus ?? hoveredFocus;
+    const focus = openRescheduleCardId !== null ? pinnedFocus : (pinnedFocus ?? hoveredFocus);
     if (focus === null) {
       return null;
     }
@@ -315,7 +344,7 @@ export function CalendarView({
       return null;
     }
     return getRelatedCalendarEntityIds(graph, focus.cardId, focus.entityId, visibleCards);
-  }, [graph, pinnedFocus, hoveredFocus, visibleCards]);
+  }, [graph, openRescheduleCardId, pinnedFocus, hoveredFocus, visibleCards]);
 
   const getCardHighlight = (card: CalendarCard): RelatedCardHighlight => {
     if (activeRelated === null) {
@@ -390,7 +419,7 @@ export function CalendarView({
     });
   };
 
-  const renderCard = (card: CalendarCard, showDateBadge = false) => (
+  const renderCard = (card: CalendarCard, showDateBadge = false, compact = false) => (
     <CalendarDayCard
       key={card.card_id}
       card={card}
@@ -418,8 +447,16 @@ export function CalendarView({
       onClearCheckIn={onClearCheckIn}
       onViewInGraph={(id) => navigateToGraph({ focusId: id })}
       showDateBadge={showDateBadge}
+      compact={compact}
     />
   );
+
+  const hasPinnedZeroRelated =
+    pinnedFocus !== null &&
+    activeRelated !== null &&
+    activeRelated.upstream_ids.length === 0 &&
+    activeRelated.downstream_ids.length === 0 &&
+    activeRelated.same_entity_card_ids.length === 0;
 
   // Empty Household Calendar state
   if (vm.total_unfiltered_dated_count === 0) {
@@ -435,7 +472,7 @@ export function CalendarView({
               aria-label="Reminder settings"
               onClick={() => onOpenReminders(bellRef)}
             >
-              <span aria-hidden="true">🔔</span>
+              <Bell size={16} aria-hidden="true" />
               <span className={styles.toolbarButtonLabel}>Reminders</span>
               {hasActiveBrowserAlerts && <span className={styles.bellDot} aria-hidden="true" />}
             </button>
@@ -695,7 +732,7 @@ export function CalendarView({
                 aria-expanded={filterOpen}
                 onClick={() => setFilterOpen((prev) => !prev)}
               >
-                <span aria-hidden="true">⚙</span>
+                <SlidersHorizontal size={16} aria-hidden="true" />
                 <span className={styles.toolbarButtonLabel}>Filter</span>
                 {secondaryFilterCount > 0 && (
                   <span className={styles.badgeCount}>{secondaryFilterCount}</span>
@@ -720,7 +757,7 @@ export function CalendarView({
               aria-label="Reminder settings"
               onClick={() => onOpenReminders(bellRef)}
             >
-              <span aria-hidden="true">🔔</span>
+              <Bell size={16} aria-hidden="true" />
               <span className={styles.toolbarButtonLabel}>Reminders</span>
               {hasActiveBrowserAlerts && <span className={styles.bellDot} aria-hidden="true" />}
             </button>
@@ -844,11 +881,35 @@ export function CalendarView({
                 )}
               </div>
               <div className={styles.overdueGrid}>
-                {visibleOverdueCards.map((card) => renderCard(card, true))}
+                {visibleOverdueCards.map((card) => renderCard(card, true, isDesktop))}
               </div>
             </>
           )}
         </section>
+      )}
+
+      {hasPinnedZeroRelated && pinnedFocus !== null && (
+        <div className={styles.pinnedCueBanner} role="status">
+          <span className={styles.pinnedCueText}>
+            No related items in this 7-day window — open Graph for full chain
+          </span>
+          <div className={styles.pinnedCueActions}>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => navigateToGraph({ focusId: pinnedFocus.entityId })}
+            >
+              Open Graph
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setPinnedFocus(null)}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
       )}
 
       {isWeekEmpty ? (
@@ -971,10 +1032,37 @@ export function CalendarView({
             </nav>
           )}
 
-          <div className={styles.gridScrollWrapper}>
+          {isDesktop && canScrollRight && vm.days.length >= 7 && (
+            <div className={styles.scrollCueRow}>
+              <button
+                type="button"
+                className={styles.scrollCueButton}
+                onClick={() => {
+                  const el = gridScrollWrapperRef.current;
+                  if (el !== null && typeof el.scrollBy === "function") {
+                    el.scrollBy({ left: Math.max(240, el.clientWidth * 0.6), behavior: "smooth" });
+                  }
+                }}
+              >
+                Scroll → for {formatWeekdayShort(vm.days[4]?.date ?? windowStart)}–
+                {formatWeekdayShort(vm.days[6]?.date ?? windowStart)}
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={gridScrollWrapperRef}
+            className={styles.gridScrollWrapper}
+            onScroll={() => {
+              const el = gridScrollWrapperRef.current;
+              if (el !== null) {
+                setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+              }
+            }}
+          >
             <div className={isDesktop ? styles.desktopGrid : styles.mobileRail}>
               {vm.days.map((col) => {
-                const dayTitle = `${formatWeekdayShort(col.date)} · ${formatShortDate(col.date, today)}`;
+                const dayTitle = `${formatWeekdayShort(col.date)} · ${formatCompactDayDate(col.date, today)}`;
                 const columnClassName = [
                   styles.dayColumn,
                   !isDesktop ? styles.dayColumnMobile : "",
@@ -999,6 +1087,7 @@ export function CalendarView({
                       <div className={styles.dayTitleGroup}>
                         <h3
                           className={`${styles.dayTitle} ${col.is_past ? styles.dayTitlePast : ""}`}
+                          title={dayTitle}
                         >
                           {dayTitle}
                         </h3>

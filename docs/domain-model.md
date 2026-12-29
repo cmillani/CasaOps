@@ -69,7 +69,8 @@ Represents concrete work someone performs—either tied to a `Deliverable`, adva
   - `priority`: `P0 | P1 | P2 | P3`
   - `ball_in_court`: `me | external`
   - `follow_up_date` *(optional)*: check-in / reminder target date
-- **Contacts & waiting vs. calendar blockers:** Persistently links to 0, 1, or more `Contact`s via `HAS_CONTACT` (preserved even when `ball_in_court` flips between `me` and `external`). Track normal vendor turnaround or reply waiting with `ball_in_court = external` and `follow_up_date` (see Section 6), whereas hard calendar delays or date windows are modeled via a `Gate` (`Task --DEPENDS_ON--> Gate`) to keep date locking in a single concept.
+  - `scheduled_date` *(optional)*: non-blocking planned visit, work, or drop-off date (`YYYY-MM-DD`, date-only; zero time-of-day or duration range). Never enters $G_{\text{prec}}$, never blocks or prevents early completion, and preserves historical metadata when `done`, `canceled`, or `deferred` (see `docs/specs/reminders-and-calendar.md`).
+- **Contacts & waiting vs. calendar blockers:** Persistently links to 0, 1, or more `Contact`s via `HAS_CONTACT` (preserved even when `ball_in_court` flips between `me` and `external`). Track normal vendor turnaround or reply waiting with `ball_in_court = external` and `follow_up_date` (see Section 6), and planned visit/work days with non-blocking `scheduled_date`, whereas hard calendar delays or date windows are modeled via a `Gate` (`Task --DEPENDS_ON--> Gate`) to keep date locking in a single concept.
 
 ### 3.5 `Bundle` (Vendor / Work-Window Combo)
 Represents a cross-cutting grouping used to consolidate quotes, purchases, or disruptive work windows across rooms and tracks (e.g., `Glazing Combo`, `Ground Floor Rough-In Window`).
@@ -155,6 +156,7 @@ Blocking is **always computed**, never manually toggled:
    - A child `Gate` does **not** inherit blocking from its parent `Gate` (`Gate` `PARENT_OF` enables independent incremental unlocking).
    - A `Task` with `ADVANCES` edge(s) does **not** inherit blocking from the `Gate`'s `locked` status (any real prerequisite for that task must be modeled via `DEPENDS_ON` on the task itself).
    - `IN_SPACE`, `IN_BUNDLE`, and `HAS_CONTACT` never propagate blocking.
+   - `Task.scheduled_date` is strictly non-blocking: it never enters $G_{\text{prec}}$, never sets or clears `is_blocked`, and never alters `blocking_reasons` or operational queue routing.
 3. **Explainability & root-blocker classification:** The domain engine must return structured `blocking_reasons` identifying direct/inherited sources and classifying root blockers (e.g., `gate` / `unlock_date`, `external_task`, `actionable_task`, `deferred_dependency`) so views can distinguish an external stall from an active internal prerequisite (such as upfront research or quoting).
 
 ### 5.4 Safe Hybrid Completion & Unlocking
@@ -214,7 +216,7 @@ Unresolved nodes are partitioned deterministically into operational queues:
 
 These guidelines keep real-world household graphs clean without adding schema complexity:
 
-1. **Choosing the right entity:** Use `Deliverable` for a physical outcome in the house, `Task` for executable work, and `Gate` for an external approval or calendar window that blocks work. Scheduled appointment times are *not* `Gate`s. For off-the-shelf purchases, use a standalone `purchase` `Task` for routine tools or consumables, and use a `Deliverable` when tracking installation, room placement, or downstream dependencies.
+1. **Choosing the right entity:** Use `Deliverable` for a physical outcome in the house, `Task` for executable work, and `Gate` for an external approval or calendar window that blocks work. Planned visit or work days belong on `Task.scheduled_date` (non-blocking), *not* as `Gate`s. For off-the-shelf purchases, use a standalone `purchase` `Task` for routine tools or consumables, and use a `Deliverable` when tracking installation, room placement, or downstream dependencies.
 2. **Research, quoting & `discovery` expansion:** Connect `Deliverable --DEPENDS_ON--> Discovery/Quote Task` by default whenever scoping or quoting may uncover prerequisites—or whenever research can run ahead of a `Gate` (alternatively attach the `Gate` only to the gated execution task)—rather than linking research via `FULFILLS`. Never spawn execution tasks as `PARENT_OF` children of a `discovery` task—spawn them as sibling or `FULFILLS` tasks that `DEPENDS_ON` the `discovery` task so research can close cleanly.
 3. **Single multi-stage `Task` vs. subtasks:** Keep linear workflows (e.g., ordered → delivered, outreach → vendor execution) as a single `Task` flipping `ball_in_court` between `me` and `external` (with `follow_up_date`). Split into child subtasks only when an intermediate milestone unblocks other downstream work or when competing vendors need independent `follow_up_date` tracking.
 4. **Shared `FULFILLS` coupling:** Avoid sharing one `Task` across multiple `Deliverable`s unless a single atomic visit genuinely delivers all of them (and none depends on another), because shared `FULFILLS` couples their blocking and completion.

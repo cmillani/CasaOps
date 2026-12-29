@@ -88,6 +88,7 @@ export function CasaOpsSyncProvider({
     clock,
     today,
     reloadFromStorage,
+    setInitialSyncLoading,
   } = useCasaOpsApp();
 
   const [sync, setSync] = useState<SyncStateSnapshot>(DEFAULT_UNCONFIGURED_SYNC_STATE);
@@ -138,6 +139,7 @@ export function CasaOpsSyncProvider({
     if (activeStorage === null || syncAdapter === undefined || !syncAdapter.isConfigured()) {
       coordinatorRef.current = null;
       setSync(DEFAULT_UNCONFIGURED_SYNC_STATE);
+      setInitialSyncLoading(false);
       setSyncModalMode(null);
       setPostImportConflictContextState(false);
       setBackgroundImportUploadPending(false);
@@ -187,7 +189,9 @@ export function CasaOpsSyncProvider({
     });
 
     coordinatorRef.current = coordinator;
-    setSync(coordinator.getSnapshot());
+    const initialSnapshot = coordinator.getSnapshot();
+    setSync(initialSnapshot);
+    setInitialSyncLoading(initialSnapshot.is_initial_pull_loading);
     const unsubscribe = coordinator.subscribe((snapshot) => {
       if (snapshot.status === "connecting" || snapshot.status === "syncing") {
         if (syncNowInFlightCountRef.current > 0) {
@@ -201,12 +205,14 @@ export function CasaOpsSyncProvider({
         }
       }
       setSync(snapshot);
+      setInitialSyncLoading(snapshot.is_initial_pull_loading);
     });
     coordinator.start();
 
     return () => {
       unsubscribe();
       coordinator.dispose();
+      setInitialSyncLoading(false);
       if (coordinatorRef.current === coordinator) {
         coordinatorRef.current = null;
       }
@@ -219,6 +225,7 @@ export function CasaOpsSyncProvider({
     retryBackoffMs,
     warnBytes,
     maxBytes,
+    setInitialSyncLoading,
   ]);
 
   // Trigger debounced sync ONLY when normal user-initiated graph saves increment localEditSeq

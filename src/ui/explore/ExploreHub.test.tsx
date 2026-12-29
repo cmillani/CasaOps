@@ -66,7 +66,9 @@ function renderHub(overrides: Partial<CasaOpsAppContextValue> = {}) {
   const ctx = createMockAppContext({
     route: {
       pillar: "explore",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: null,
@@ -126,7 +128,9 @@ describe("ExploreHub (AC-1)", () => {
       isEmpty: false,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -154,7 +158,9 @@ describe("ExploreHub (AC-1)", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -183,7 +189,9 @@ describe("ExploreHub (AC-1)", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "gates",
         inspectId: null,
         graphFocusId: null,
@@ -205,7 +213,9 @@ describe("ExploreHub (AC-1)", () => {
         isEmpty: false,
         route: {
           pillar: "explore",
+          focusMode: "queues",
           focusSegment: "do-now",
+          calendarStart: null,
           explorePerspective: perspective,
           inspectId: null,
           graphFocusId: null,
@@ -256,7 +266,9 @@ describe("ExploreHub (AC-1)", () => {
         isEmpty: true,
         route: {
           pillar: "explore",
+          focusMode: "queues",
           focusSegment: "do-now",
+          calendarStart: null,
           explorePerspective: perspective,
           inspectId: null,
           graphFocusId: null,

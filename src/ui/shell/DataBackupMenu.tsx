@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Bell,
   Cloud,
   CloudCheck,
   CloudOff,
@@ -321,6 +322,11 @@ export function DataBackupMenu({
     requestRestorePreImportBackup,
     clearSampleData,
     requestClearLocalData,
+    reminderPrefs,
+    reminderPermission,
+    reminderSettingsOpen,
+    openReminderSettings,
+    closeReminderSettings,
   } = useCasaOpsApp();
 
   const {
@@ -388,6 +394,12 @@ export function DataBackupMenu({
       window.clearTimeout(timerId);
     };
   }, [isSyncActive, isSigningIn, slowSyncHintMs]);
+
+  useEffect(() => {
+    if (reminderSettingsOpen) {
+      setOpen(false);
+    }
+  }, [reminderSettingsOpen]);
 
   useDismissiblePopover({
     isOpen: open,
@@ -1046,40 +1058,45 @@ export function DataBackupMenu({
           </div>
         ) : null}
 
-        {!isEmpty || isUnsaved ? (
+        <div className={!isEmpty && !isUnsaved ? styles.actionGroupRow : styles.actionGroup}>
+          {!isEmpty || isUnsaved ? (
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              disabled={
+                !isUnsaved &&
+                hasFloorPlans &&
+                includeFloorPlans &&
+                mediaPlan?.status === "too_large"
+              }
+              onClick={() => {
+                if (isUnsaved) {
+                  downloadUnsavedBackup();
+                } else if (hasFloorPlans) {
+                  void exportBackupJson({ includeFloorPlans });
+                } else {
+                  void exportBackupJson();
+                }
+              }}
+            >
+              <Download size={16} aria-hidden="true" />
+              <span>{saveBackupLabel}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
-            className={`${styles.actionButton} ${styles.primaryButton}`}
-            disabled={
-              !isUnsaved && hasFloorPlans && includeFloorPlans && mediaPlan?.status === "too_large"
-            }
+            className={styles.actionButton}
+            disabled={databaseVersionChanged}
             onClick={() => {
-              if (isUnsaved) {
-                downloadUnsavedBackup();
-              } else if (hasFloorPlans) {
-                void exportBackupJson({ includeFloorPlans });
-              } else {
-                void exportBackupJson();
-              }
+              setOpen(false);
+              openImportModal();
             }}
           >
-            <Download size={16} aria-hidden="true" />
-            <span>{saveBackupLabel}</span>
+            <Upload size={16} aria-hidden="true" />
+            <span>Import Backup File</span>
           </button>
-        ) : null}
-
-        <button
-          type="button"
-          className={styles.actionButton}
-          disabled={databaseVersionChanged}
-          onClick={() => {
-            setOpen(false);
-            openImportModal();
-          }}
-        >
-          <Upload size={16} aria-hidden="true" />
-          <span>Import Backup File</span>
-        </button>
+        </div>
       </div>
 
       {preImportBackup !== null ? (
@@ -1116,6 +1133,30 @@ export function DataBackupMenu({
           </button>
         </div>
       ) : null}
+
+      <div className={styles.preferencesSection}>
+        <p className={styles.sectionLabel}>Preferences</p>
+        <button
+          type="button"
+          className={styles.remindersRowButton}
+          onClick={() => {
+            setOpen(false);
+            openReminderSettings(triggerRef);
+          }}
+        >
+          <span className={styles.remindersRowLabel}>
+            <Bell size={16} aria-hidden="true" />
+            <span>Reminders</span>
+          </span>
+          <span className={styles.remindersStatusText}>
+            {reminderPermission === "denied"
+              ? "Browser alerts blocked"
+              : reminderPermission === "granted" && reminderPrefs.browser_notifications_enabled
+                ? "Browser alerts on"
+                : "In-app active"}
+          </span>
+        </button>
+      </div>
 
       {isDemoActive || !isEmpty ? <div className={styles.divider} /> : null}
 
@@ -1164,7 +1205,13 @@ export function DataBackupMenu({
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         aria-haspopup="dialog"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (reminderSettingsOpen) {
+            closeReminderSettings();
+            return;
+          }
+          setOpen((prev) => !prev);
+        }}
       >
         {isUnsaved ? (
           <>

@@ -99,7 +99,9 @@ describe("AppShell", () => {
     const { unmount } = renderShell({
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -120,7 +122,9 @@ describe("AppShell", () => {
     const { unmount: unmountGraph } = renderShell({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -134,7 +138,9 @@ describe("AppShell", () => {
       {
         route: {
           pillar: "explore",
+          focusMode: "queues",
           focusSegment: "do-now",
+          calendarStart: null,
           explorePerspective: "spaces",
           inspectId: null,
           graphFocusId: null,
@@ -370,7 +376,9 @@ describe("AppShell", () => {
     const { unmount: unmountPlaceholder } = renderShell({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -389,7 +397,9 @@ describe("AppShell", () => {
       {
         route: {
           pillar: "graph",
+          focusMode: "queues",
           focusSegment: "do-now",
+          calendarStart: null,
           explorePerspective: "spaces",
           inspectId: null,
           graphFocusId: null,
@@ -433,7 +443,9 @@ describe("AppShell", () => {
       navigateExplorePerspective,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -493,7 +505,9 @@ describe("AppShell", () => {
       openCapture,
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -512,7 +526,9 @@ describe("AppShell", () => {
       openCapture,
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "waiting",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -627,7 +643,9 @@ describe("AppShell", () => {
 
     const waitingRoute = {
       pillar: "focus" as const,
+      focusMode: "queues" as const,
       focusSegment: "waiting" as const,
+      calendarStart: null,
       explorePerspective: "spaces" as const,
       inspectId: null,
       graphFocusId: null,
@@ -831,7 +849,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -865,7 +885,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -957,7 +979,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -1477,5 +1501,22 @@ describe("AppShell", () => {
     restoreViewport = mockViewport("mobile");
     renderShell({ bootStatus: "loading", openCapture });
     expect(screen.queryByRole("button", { name: "Capture new item" })).toBeNull();
+  });
+
+  it("renders top-bar Reminder settings bell button on desktop and mobile and calls openReminderSettings", async () => {
+    const user = userEvent.setup();
+    const openReminderSettings = vi.fn();
+
+    restoreViewport = mockViewport("desktop");
+    const { unmount } = renderShell({ openReminderSettings });
+    await user.click(screen.getByRole("button", { name: "Reminder settings" }));
+    expect(openReminderSettings).toHaveBeenCalledTimes(1);
+    unmount();
+
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+    renderShell({ openReminderSettings });
+    await user.click(screen.getByRole("button", { name: "Reminder settings" }));
+    expect(openReminderSettings).toHaveBeenCalledTimes(2);
   });
 });

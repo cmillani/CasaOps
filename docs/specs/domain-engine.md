@@ -107,6 +107,7 @@ export interface Task {
   readonly priority: Priority;
   readonly ball_in_court: TaskBallInCourt;
   readonly follow_up_date: IsoDate | null;
+  readonly scheduled_date: IsoDate | null; // optional non-blocking planned date (#18)
   readonly created_at: IsoTimestamp;
   readonly updated_at: IsoTimestamp;
 }
@@ -1003,7 +1004,9 @@ src/domain/
 ├── derive.ts         # deriveGraphState (deferral, blocking, 2-pass priority, blast_radius, queues, rollups)
 ├── simulators.ts     # checkCandidateEdge, simulateDeferralImpact, simulateCancellationImpact, previewBulkWireGateToBundle, simulateDeleteImpact, lineage, inherited specs & aggregated timeline helpers
 ├── mutations.ts      # Entity CRUD, edge ops, setParent, transitionStatus, flipBallInCourt, deleteEntity, timeline/specs/reviews
-└── workflows.ts      # expandDiscoveryTask, bulkWireGateToBundle
+├── workflows.ts      # expandDiscoveryTask, bulkWireGateToBundle
+├── calendar.ts       # buildCalendarViewModel, computeScheduleConflict, createScheduleConflictEvaluator, getRelatedCalendarEntityIds (#18)
+└── reminders.ts      # DEFAULT_REMINDER_PREFERENCES, evaluateReminders, buildBrowserNotificationBatch (#18)
 ```
 
 ---

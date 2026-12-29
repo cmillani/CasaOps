@@ -1,7 +1,9 @@
 import type React from "react";
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ReminderPreferences } from "../../domain/types";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
+import { useIsDesktop } from "../state/context";
 import styles from "./ReminderSettingsPopover.module.css";
 
 export type BrowserNotificationPermissionState = NotificationPermission | "unsupported";
@@ -18,14 +20,20 @@ export interface ReminderSettingsPopoverProps {
   readonly statusMessage?: string | null;
 }
 
+interface DesktopPopoverGeometry {
+  readonly top: number;
+  readonly right: number;
+  readonly maxHeight: number;
+}
+
 const DENIED_PERMISSION_NOTE =
-  "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.";
+  "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active. Click the site-settings icon in your browser's address bar to allow notifications.";
 
 const UNSUPPORTED_PERMISSION_NOTE =
   "Browser alerts aren't available in this browser. In-app reminders remain active.";
 
 const LOCAL_LIMITS_DISCLOSURE =
-  "Fires locally on this device only while CasaOps is open, refocused, or left open past midnight — never while closed. For critical contractor visits or infrequent maintenance, keep a backup reminder in your phone's calendar or clock.";
+  "Pop-up browser notifications on this device. Only works while CasaOps is open — never while closed. Keep a backup reminder in your phone's calendar or clock for critical visits.";
 
 export function ReminderSettingsPopover({
   open,
@@ -42,6 +50,8 @@ export function ReminderSettingsPopover({
   const leadDaysName = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [isToggling, setIsToggling] = useState(false);
+  const isDesktop = useIsDesktop();
+  const [desktopGeometry, setDesktopGeometry] = useState<DesktopPopoverGeometry | null>(null);
 
   useDismissiblePopover({
     isOpen: open,
@@ -50,6 +60,57 @@ export function ReminderSettingsPopover({
     onDismiss: onClose,
     returnFocusOnEscapeRef: triggerRef,
   });
+
+  const measureDesktopGeometry = useCallback(() => {
+    if (!isDesktop || typeof window === "undefined") {
+      setDesktopGeometry(null);
+      return;
+    }
+    const triggerEl = triggerRef.current;
+    const viewportWidth = window.innerWidth || 1280;
+    const viewportHeight = window.innerHeight || 800;
+    const margin = 12;
+    const measuredPanelHeight = panelRef.current?.scrollHeight ?? 0;
+    const estimatedHeight = measuredPanelHeight > 0 ? measuredPanelHeight : 540;
+
+    if (triggerEl === null) {
+      const top = Math.max(margin, Math.min(64, viewportHeight - estimatedHeight - margin));
+      setDesktopGeometry({
+        top,
+        right: 16,
+        maxHeight: Math.max(240, viewportHeight - top - margin),
+      });
+      return;
+    }
+    const rect = triggerEl.getBoundingClientRect();
+    const hasRect = rect.width > 0 || rect.height > 0;
+    const preferredTop = hasRect ? Math.round(rect.bottom + 8) : 64;
+    const maxTop = Math.max(margin, viewportHeight - estimatedHeight - margin);
+    const top = Math.max(margin, Math.min(preferredTop, maxTop));
+    const right = hasRect ? Math.max(margin, Math.round(viewportWidth - rect.right)) : 16;
+    const maxHeight = Math.max(240, Math.round(viewportHeight - top - margin));
+    setDesktopGeometry({ top, right, maxHeight });
+  }, [isDesktop, triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!open || !isDesktop) {
+      setDesktopGeometry(null);
+      return;
+    }
+    measureDesktopGeometry();
+  }, [open, isDesktop, measureDesktopGeometry]);
+
+  useEffect(() => {
+    if (!open || !isDesktop || typeof window === "undefined") {
+      return;
+    }
+    window.addEventListener("resize", measureDesktopGeometry);
+    window.addEventListener("scroll", measureDesktopGeometry, true);
+    return () => {
+      window.removeEventListener("resize", measureDesktopGeometry);
+      window.removeEventListener("scroll", measureDesktopGeometry, true);
+    };
+  }, [open, isDesktop, measureDesktopGeometry]);
 
   if (!open) {
     return null;
@@ -67,10 +128,25 @@ export function ReminderSettingsPopover({
     });
   };
 
-  return (
+  const panelStyle: React.CSSProperties | undefined =
+    isDesktop && desktopGeometry !== null
+      ? {
+          top: `${desktopGeometry.top}px`,
+          right: `${desktopGeometry.right}px`,
+          maxHeight: `${desktopGeometry.maxHeight}px`,
+        }
+      : undefined;
+
+  const popoverNode = (
     <>
       <div className={styles.backdrop} aria-hidden="true" />
-      <div ref={panelRef} className={styles.panel} role="dialog" aria-labelledby={headingId}>
+      <div
+        ref={panelRef}
+        className={styles.panel}
+        style={panelStyle}
+        role="dialog"
+        aria-labelledby={headingId}
+      >
         <div className={styles.header}>
           <h2 id={headingId} className={styles.title}>
             Reminder settings
@@ -173,10 +249,20 @@ export function ReminderSettingsPopover({
               <p className={styles.categoryHint}>Applies once Browser alerts are enabled</p>
             ) : null}
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_scheduled}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_scheduled: event.target.checked })
@@ -185,10 +271,20 @@ export function ReminderSettingsPopover({
               <span>Scheduled tasks</span>
             </label>
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_follow_ups}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_follow_ups: event.target.checked })
@@ -197,10 +293,20 @@ export function ReminderSettingsPopover({
               <span>Follow-up check-ins</span>
             </label>
 
-            <label className={styles.checkboxRow}>
+            <label
+              className={
+                !isBrowserAlertsOn
+                  ? `${styles.checkboxRow} ${styles.checkboxRowMuted}`
+                  : styles.checkboxRow
+              }
+            >
               <input
                 type="checkbox"
-                className={styles.checkboxInput}
+                className={
+                  !isBrowserAlertsOn
+                    ? `${styles.checkboxInput} ${styles.checkboxInputMuted}`
+                    : styles.checkboxInput
+                }
                 checked={preferences.notify_gate_unlocks}
                 onChange={(event) =>
                   onUpdatePreferences({ notify_gate_unlocks: event.target.checked })
@@ -224,4 +330,6 @@ export function ReminderSettingsPopover({
       </div>
     </>
   );
+
+  return typeof document !== "undefined" ? createPortal(popoverNode, document.body) : popoverNode;
 }

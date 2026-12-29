@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EntityId } from "../../domain";
+import { type EntityId, type IsoDate, validateIsoDate } from "../../domain";
 
 export type PrimaryPillar = "focus" | "explore" | "graph";
+export type FocusMode = "queues" | "calendar";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
 export type ExplorePerspective =
   "spaces" | "gates" | "deliverables" | "tasks" | "bundles" | "contacts";
@@ -22,7 +23,9 @@ export const SPACE_VIEW_MODE_STORAGE_KEY = "casaops.ui.explore.spaceViewMode.v1"
 
 export interface AppRoute {
   readonly pillar: PrimaryPillar;
+  readonly focusMode: FocusMode;
   readonly focusSegment: FocusSegment;
+  readonly calendarStart: IsoDate | null;
   readonly explorePerspective: ExplorePerspective;
   readonly inspectId: EntityId | null;
   readonly graphFocusId: EntityId | null;
@@ -30,6 +33,12 @@ export interface AppRoute {
   readonly spaceViewMode?: SpaceViewMode;
   readonly blueprintFloorId?: EntityId | null;
   readonly blueprintFocusId?: EntityId | null;
+}
+
+export interface NavigateToCalendarOptions {
+  readonly start?: IsoDate | null;
+  readonly inspectId?: EntityId | null;
+  readonly push?: boolean;
 }
 
 export interface NavigateToGraphOptions {
@@ -57,6 +66,12 @@ export interface UseHashRouterResult {
   readonly graphFocusStack: readonly EntityId[];
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
+  readonly navigateFocusQueues: () => void;
+  readonly navigateFocusCalendar: (options?: NavigateToCalendarOptions) => void;
+  readonly setCalendarStart: (
+    start: IsoDate | null,
+    options?: { readonly replace?: boolean },
+  ) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
   readonly navigateToBlueprintMap: (options?: NavigateToBlueprintMapOptions) => void;
   readonly navigateToSpacesList: (options?: { readonly replace?: boolean }) => void;
@@ -85,7 +100,9 @@ export interface UseHashRouterResult {
 interface RouterHistoryState {
   readonly casaopsDrawerStack: readonly EntityId[];
   readonly casaopsGraphFocusStack?: readonly EntityId[];
+  readonly focusMode?: FocusMode;
   readonly focusSegment: FocusSegment;
+  readonly calendarStart?: IsoDate | null;
   readonly explorePerspective?: ExplorePerspective;
   readonly graphFocusId?: EntityId | null;
   readonly graphMode?: GraphViewMode | null;
@@ -98,15 +115,32 @@ interface RouterHistoryState {
 
 const DEFAULT_ROUTE: AppRoute = {
   pillar: "focus",
+  focusMode: "queues",
   focusSegment: "do-now",
+  calendarStart: null,
   explorePerspective: "spaces",
   inspectId: null,
   graphFocusId: null,
   graphMode: null,
 };
 
+function isFocusMode(value: unknown): value is FocusMode {
+  return value === "queues" || value === "calendar";
+}
+
 function isFocusSegment(value: string): value is FocusSegment {
   return value === "do-now" || value === "waiting" || value === "blocked";
+}
+
+function parseCalendarStartParam(raw: string | null): IsoDate | null {
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  return validateIsoDate(trimmed).ok ? trimmed : null;
 }
 
 function isExplorePerspective(value: string): value is ExplorePerspective {
@@ -149,7 +183,9 @@ function isSpaceViewMode(value: unknown): value is SpaceViewMode {
 function routesEqual(a: AppRoute, b: AppRoute): boolean {
   return (
     a.pillar === b.pillar &&
+    a.focusMode === b.focusMode &&
     a.focusSegment === b.focusSegment &&
+    a.calendarStart === b.calendarStart &&
     a.explorePerspective === b.explorePerspective &&
     a.inspectId === b.inspectId &&
     a.graphFocusId === b.graphFocusId &&
@@ -220,7 +256,9 @@ export function serializeHashRoute(route: AppRoute): string {
 
   const basePath =
     route.pillar === "focus"
-      ? `#/focus/${route.focusSegment}`
+      ? route.focusMode === "calendar"
+        ? "#/focus/calendar"
+        : `#/focus/${route.focusSegment}`
       : isBlueprintMap
         ? "#/explore/space/map"
         : route.pillar === "explore"
@@ -228,6 +266,14 @@ export function serializeHashRoute(route: AppRoute): string {
           : `#/${route.pillar}`;
 
   const queryParts: string[] = [];
+  if (
+    route.pillar === "focus" &&
+    route.focusMode === "calendar" &&
+    route.calendarStart !== null &&
+    route.calendarStart.length > 0
+  ) {
+    queryParts.push(`start=${encodeURIComponent(route.calendarStart)}`);
+  }
   if (isBlueprintMap) {
     if (
       route.blueprintFloorId !== undefined &&
@@ -284,10 +330,24 @@ export function parseHashRoute(
 
   if (segments[0] === "focus") {
     const segmentCandidate = segments.length === 2 ? segments[1] : undefined;
-    if (segmentCandidate !== undefined && isFocusSegment(segmentCandidate)) {
+    if (segmentCandidate === "calendar") {
+      const calendarStart = parseCalendarStartParam(params.get("start"));
       route = {
         pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart,
+        explorePerspective: fallbackExplore,
+        inspectId,
+        graphFocusId: null,
+        graphMode: null,
+      };
+    } else if (segmentCandidate !== undefined && isFocusSegment(segmentCandidate)) {
+      route = {
+        pillar: "focus",
+        focusMode: "queues",
         focusSegment: segmentCandidate,
+        calendarStart: null,
         explorePerspective: fallbackExplore,
         inspectId,
         graphFocusId: null,
@@ -306,7 +366,9 @@ export function parseHashRoute(
       const blueprintFocusId = rawFocus !== null && rawFocus.trim() !== "" ? rawFocus.trim() : null;
       route = {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId,
         graphFocusId: null,
@@ -323,7 +385,9 @@ export function parseHashRoute(
           : fallbackExplore;
       route = {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective,
         inspectId,
         graphFocusId: null,
@@ -336,7 +400,9 @@ export function parseHashRoute(
     const graphMode = parseGraphModeParam(params.get("mode"));
     route = {
       pillar: "graph",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: fallbackExplore,
       inspectId,
       graphFocusId,
@@ -369,9 +435,18 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
     Array.isArray(rawGraphStack) && rawGraphStack.every((item) => typeof item === "string")
       ? rawGraphStack
       : undefined;
+  const rawFocusMode = record.focusMode;
+  const focusMode = isFocusMode(rawFocusMode) ? rawFocusMode : undefined;
   const rawSegment = record.focusSegment;
   const focusSegment: FocusSegment =
     typeof rawSegment === "string" && isFocusSegment(rawSegment) ? rawSegment : "do-now";
+  const rawCalendarStart = record.calendarStart;
+  const calendarStart =
+    typeof rawCalendarStart === "string"
+      ? parseCalendarStartParam(rawCalendarStart)
+      : rawCalendarStart === null
+        ? null
+        : undefined;
   const rawExplore = record.explorePerspective;
   const explorePerspective =
     typeof rawExplore === "string" && isExplorePerspective(rawExplore) ? rawExplore : undefined;
@@ -415,7 +490,9 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
   return {
     casaopsDrawerStack: rawStack,
     ...(casaopsGraphFocusStack !== undefined ? { casaopsGraphFocusStack } : {}),
+    ...(focusMode !== undefined ? { focusMode } : {}),
     focusSegment,
+    ...(calendarStart !== undefined ? { calendarStart } : {}),
     ...(explorePerspective !== undefined ? { explorePerspective } : {}),
     ...(graphFocusId !== undefined ? { graphFocusId } : {}),
     ...(graphMode !== undefined ? { graphMode } : {}),
@@ -469,10 +546,18 @@ function createInitialRouterState(): RouterInternalState {
       : parsed.route.inspectId !== null
         ? [parsed.route.inspectId]
         : [];
-  const focusSegment =
+  const focusMode =
     parsed.route.pillar === "focus"
+      ? parsed.route.focusMode
+      : (historyState?.focusMode ?? parsed.route.focusMode);
+  const focusSegment =
+    parsed.route.pillar === "focus" && parsed.route.focusMode === "queues"
       ? parsed.route.focusSegment
       : (historyState?.focusSegment ?? parsed.route.focusSegment);
+  const calendarStart =
+    parsed.route.pillar === "focus" && parsed.route.focusMode === "calendar"
+      ? parsed.route.calendarStart
+      : (historyState?.calendarStart ?? parsed.route.calendarStart);
   const explorePerspective =
     parsed.route.pillar === "explore"
       ? parsed.route.explorePerspective
@@ -494,7 +579,9 @@ function createInitialRouterState(): RouterInternalState {
   return {
     route: {
       ...parsed.route,
+      focusMode,
       focusSegment,
+      calendarStart,
       explorePerspective,
       graphFocusId,
       graphMode,
@@ -543,7 +630,9 @@ export function useHashRouter(): UseHashRouterResult {
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: nextDrawerStack,
         casaopsGraphFocusStack: nextGraphFocusStack,
+        focusMode: nextRoute.focusMode,
         focusSegment: nextRoute.focusSegment,
+        calendarStart: nextRoute.calendarStart,
         explorePerspective: nextRoute.explorePerspective,
         graphFocusId: nextRoute.graphFocusId,
         graphMode: nextRoute.graphMode,
@@ -569,7 +658,7 @@ export function useHashRouter(): UseHashRouterResult {
     [],
   );
 
-  // Normalize empty/invalid/bare-explore/graph-alias hash silently via replaceState on mount
+  // Normalize empty/invalid/bare-explore/graph-alias/calendar-start hash silently via replaceState on mount
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -584,7 +673,9 @@ export function useHashRouter(): UseHashRouterResult {
       const historyPayload: RouterHistoryState = {
         casaopsDrawerStack: current.drawerStack,
         casaopsGraphFocusStack: current.graphFocusStack,
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: current.route.explorePerspective,
         graphFocusId: current.route.graphFocusId,
         graphMode: current.route.graphMode,
@@ -620,10 +711,22 @@ export function useHashRouter(): UseHashRouterResult {
       const parsed = parseHashRoute(window.location.hash, lastExplore);
       const historyState = readHistoryState(popStateValue ?? window.history.state);
 
-      const nextFocusSegment =
+      const nextFocusMode =
         parsed.route.pillar === "focus"
+          ? parsed.route.focusMode
+          : (historyState?.focusMode ?? current.route.focusMode);
+
+      const nextFocusSegment =
+        parsed.route.pillar === "focus" && parsed.route.focusMode === "queues"
           ? parsed.route.focusSegment
           : (historyState?.focusSegment ?? current.route.focusSegment);
+
+      const nextCalendarStart =
+        parsed.route.pillar === "focus" && parsed.route.focusMode === "calendar"
+          ? parsed.route.calendarStart
+          : historyState !== null
+            ? (historyState.calendarStart ?? null)
+            : current.route.calendarStart;
 
       const nextExplorePerspective =
         parsed.route.pillar === "explore"
@@ -651,7 +754,9 @@ export function useHashRouter(): UseHashRouterResult {
 
       const nextRoute: AppRoute = {
         pillar: parsed.route.pillar,
+        focusMode: nextFocusMode,
         focusSegment: nextFocusSegment,
+        calendarStart: nextCalendarStart,
         explorePerspective: nextExplorePerspective,
         inspectId: parsed.route.inspectId,
         graphFocusId: nextGraphFocusId,
@@ -710,7 +815,9 @@ export function useHashRouter(): UseHashRouterResult {
         const historyPayload: RouterHistoryState = {
           casaopsDrawerStack: nextStack,
           casaopsGraphFocusStack: nextGraphFocusStack,
+          focusMode: nextFocusMode,
           focusSegment: nextFocusSegment,
+          calendarStart: nextCalendarStart,
           explorePerspective: nextExplorePerspective,
           graphFocusId: nextGraphFocusId,
           graphMode: nextGraphMode,
@@ -773,15 +880,114 @@ export function useHashRouter(): UseHashRouterResult {
   const navigateFocusSegment = useCallback(
     (segment: FocusSegment) => {
       const current = stateRef.current;
-      if (current.route.pillar === "focus" && current.route.focusSegment === segment) {
+      if (
+        current.route.pillar === "focus" &&
+        current.route.focusMode === "queues" &&
+        current.route.focusSegment === segment
+      ) {
         return;
       }
       const nextRoute: AppRoute = {
         ...current.route,
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: segment,
+        calendarStart: null,
       };
       commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
+    },
+    [commitRoute],
+  );
+
+  const navigateFocusQueues = useCallback(() => {
+    const current = stateRef.current;
+    if (current.route.pillar === "focus" && current.route.focusMode === "queues") {
+      return;
+    }
+    const nextRoute: AppRoute = {
+      ...current.route,
+      pillar: "focus",
+      focusMode: "queues",
+      calendarStart: null,
+    };
+    commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
+  }, [commitRoute]);
+
+  const navigateFocusCalendar = useCallback(
+    (options?: NavigateToCalendarOptions) => {
+      const current = stateRef.current;
+      const nextStart =
+        options !== undefined && options.start !== undefined
+          ? options.start !== null
+            ? parseCalendarStartParam(options.start)
+            : null
+          : current.route.pillar === "focus" && current.route.focusMode === "calendar"
+            ? current.route.calendarStart
+            : null;
+      const nextInspectId =
+        options !== undefined && options.inspectId !== undefined
+          ? options.inspectId
+          : current.route.inspectId;
+      const nextDrawerStack: readonly EntityId[] =
+        options !== undefined && options.inspectId !== undefined
+          ? nextInspectId !== null
+            ? [nextInspectId]
+            : []
+          : current.drawerStack;
+      const usePush = options?.push !== false;
+
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "focus",
+        focusMode: "calendar",
+        calendarStart: nextStart,
+        inspectId: nextInspectId,
+      };
+
+      if (
+        routesEqual(nextRoute, current.route) &&
+        arraysEqual(nextDrawerStack, current.drawerStack)
+      ) {
+        return;
+      }
+
+      const nextPushedInspectDepth =
+        usePush && options?.inspectId !== undefined && nextInspectId !== null ? 1 : 0;
+
+      commitRoute(
+        nextRoute,
+        nextDrawerStack,
+        current.graphFocusStack,
+        usePush ? "push" : "replace",
+        nextPushedInspectDepth,
+        0,
+      );
+    },
+    [commitRoute],
+  );
+
+  const setCalendarStart = useCallback(
+    (start: IsoDate | null, options?: { readonly replace?: boolean }) => {
+      const current = stateRef.current;
+      const validStart = start !== null ? parseCalendarStartParam(start) : null;
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "focus",
+        focusMode: "calendar",
+        calendarStart: validStart,
+      };
+      if (routesEqual(nextRoute, current.route)) {
+        return;
+      }
+      const useReplace = options?.replace === true;
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        current.graphFocusStack,
+        useReplace ? "replace" : "push",
+        useReplace ? pushedInspectDepthRef.current : 0,
+        0,
+      );
     },
     [commitRoute],
   );
@@ -799,7 +1005,9 @@ export function useHashRouter(): UseHashRouterResult {
       }
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: perspective,
         inspectId: current.route.inspectId,
         graphFocusId: current.route.graphFocusId,
@@ -830,7 +1038,9 @@ export function useHashRouter(): UseHashRouterResult {
 
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: "spaces",
         inspectId: nextInspectId,
         graphFocusId: current.route.graphFocusId,
@@ -865,7 +1075,9 @@ export function useHashRouter(): UseHashRouterResult {
       writeSpaceViewMode("list");
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: "spaces",
         inspectId: current.route.inspectId,
         graphFocusId: current.route.graphFocusId,
@@ -1193,6 +1405,9 @@ export function useHashRouter(): UseHashRouterResult {
     graphFocusStack: state.graphFocusStack,
     navigatePillar,
     navigateFocusSegment,
+    navigateFocusQueues,
+    navigateFocusCalendar,
+    setCalendarStart,
     navigateExplorePerspective,
     navigateToBlueprintMap,
     navigateToSpacesList,

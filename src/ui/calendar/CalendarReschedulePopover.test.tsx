@@ -88,6 +88,7 @@ describe("CalendarReschedulePopover", () => {
       <PopoverHarness card={card} today="2026-05-12" onSubmit={onSubmit} onDismiss={onDismiss} />,
     );
 
+    expect(screen.getByText("Paint hallway trim")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Today (May 12)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tomorrow (May 13)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+3d (May 15)" })).toBeInTheDocument();
@@ -104,6 +105,17 @@ describe("CalendarReschedulePopover", () => {
       });
       expect(onDismiss).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("marks preset equal to the card's current date with (Current) and aria-current=date", () => {
+    const card = makeCard({ date: "2026-05-13" });
+    render(<PopoverHarness card={card} today="2026-05-12" />);
+
+    const tomorrowBtn = screen.getByRole("button", { name: "Tomorrow (May 13) (Current)" });
+    expect(tomorrowBtn).toHaveAttribute("aria-current", "date");
+    expect(screen.getByRole("button", { name: "Today (May 12)" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 
   it("submits follow_up target for a check-in-only card", async () => {
@@ -126,7 +138,7 @@ describe("CalendarReschedulePopover", () => {
     });
   });
 
-  it("renders coalesced target selector defaulting to primary and supports follow_up and both", async () => {
+  it("renders coalesced target selector defaulting to primary and supports follow_up and both with dynamic clear labels", async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
     const card = makeCard({
       primary_kind: "scheduled",
@@ -139,11 +151,16 @@ describe("CalendarReschedulePopover", () => {
     const bothRadio = screen.getByRole("radio", { name: "Both" });
 
     expect(scheduledRadio).toBeChecked();
+    expect(screen.getByRole("button", { name: "Clear scheduled date" })).toBeInTheDocument();
     expect(checkInRadio).not.toBeChecked();
     expect(bothRadio).not.toBeChecked();
 
+    fireEvent.click(checkInRadio);
+    expect(screen.getByRole("button", { name: "Clear check-in date" })).toBeInTheDocument();
+
     fireEvent.click(bothRadio);
     expect(bothRadio).toBeChecked();
+    expect(screen.getByRole("button", { name: "Clear both dates" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "+3d (May 15)" }));
 
@@ -169,6 +186,7 @@ describe("CalendarReschedulePopover", () => {
     render(<PopoverHarness card={gateCard} onSubmit={onSubmit} />);
 
     expect(screen.getByRole("radio", { name: "Unlock date" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Clear unlock date" })).toBeInTheDocument();
     expect(
       screen.getByText(
         "Removes the unlock date; the Gate stays locked (tracked in Focus → Waiting → Passive Watch if passive and dateless).",
@@ -177,6 +195,7 @@ describe("CalendarReschedulePopover", () => {
 
     // Switching to Check-in date hides the Gate unlock clear reassurance
     fireEvent.click(screen.getByRole("radio", { name: "Check-in date" }));
+    expect(screen.getByRole("button", { name: "Clear check-in date" })).toBeInTheDocument();
     expect(
       screen.queryByText(/Removes the unlock date; the Gate stays locked/),
     ).not.toBeInTheDocument();
@@ -185,7 +204,7 @@ describe("CalendarReschedulePopover", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Both" }));
     expect(screen.getByText(/Removes the unlock date; the Gate stays locked/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear date" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear both dates" }));
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
@@ -196,10 +215,10 @@ describe("CalendarReschedulePopover", () => {
     });
   });
 
-  it("shows 1-tap Move after blocker button when card has a conflict and submits primary target", async () => {
+  it("shows Held by + Move to unlock date + clash hint for Gate conflicts and Blocked by + Move after blocker for Task conflicts", async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
     const onDismiss = vi.fn();
-    const card = makeCard({
+    const gateConflictCard = makeCard({
       is_blocked: true,
       conflict: {
         kind: "scheduled_before_gate_unlock",
@@ -212,20 +231,65 @@ describe("CalendarReschedulePopover", () => {
         additional_blocker_count: 0,
       },
     });
-    render(
-      <PopoverHarness card={card} today="2026-05-12" onSubmit={onSubmit} onDismiss={onDismiss} />,
+    const { rerender } = render(
+      <PopoverHarness
+        card={gateConflictCard}
+        today="2026-05-12"
+        onSubmit={onSubmit}
+        onDismiss={onDismiss}
+      />,
     );
 
-    const moveBtn = screen.getByRole("button", { name: "Move after blocker (May 18)" });
-    fireEvent.click(moveBtn);
+    expect(screen.getByText("Held by: Utility inspection (opens May 18)")).toBeInTheDocument();
+    expect(screen.getByText("Dates before May 18 still clash with this hold.")).toBeInTheDocument();
+    const moveGateBtn = screen.getByRole("button", { name: "Move to unlock date (May 18)" });
+    fireEvent.click(moveGateBtn);
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
-        card,
+        card: gateConflictCard,
         target: "primary",
         nextDate: "2026-05-18",
       });
       expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    // Task blocker renders Blocked by + Move after blocker
+    onSubmit.mockClear();
+    const taskConflictCard = makeCard({
+      is_blocked: true,
+      conflict: {
+        kind: "scheduled_before_task",
+        blocker_id: "task-prep",
+        blocker_type: "task",
+        blocker_title: "Drywall patch",
+        blocker_date: "2026-05-16",
+        recommended_clear_date: "2026-05-17",
+        additional_dated_conflict_count: 0,
+        additional_blocker_count: 0,
+      },
+    });
+    rerender(
+      <PopoverHarness
+        card={taskConflictCard}
+        today="2026-05-12"
+        onSubmit={onSubmit}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getByText("Blocked by: Drywall patch (scheduled May 16)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Dates before May 17 still clash with this blocker."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Move after blocker (May 17)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card: taskConflictCard,
+        target: "primary",
+        nextDate: "2026-05-17",
+      });
     });
   });
 

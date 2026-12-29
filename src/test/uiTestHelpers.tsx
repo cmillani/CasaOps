@@ -1,9 +1,11 @@
 import { vi } from "vitest";
 import {
   createEmptyGraph,
+  DEFAULT_REMINDER_PREFERENCES,
   deriveGraphState,
   err,
   evaluateBackupFreshness,
+  evaluateReminders,
   resolveBackupMetadata,
 } from "../domain";
 import { InMemoryBlueprintMediaStore } from "../storage";
@@ -34,6 +36,10 @@ export function createMockAppContext(
   if (derived === undefined) {
     throw new Error("createMockAppContext failed to resolve derived graph state");
   }
+
+  const reminderPrefs = overrides.reminderPrefs ?? DEFAULT_REMINDER_PREFERENCES;
+  const reminderEvaluation =
+    overrides.reminderEvaluation ?? evaluateReminders(graph, derived, today, reminderPrefs);
 
   const meta =
     overrides.meta ??
@@ -104,7 +110,9 @@ export function createMockAppContext(
     preImportBackup: null,
     route: {
       pillar: "focus",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: null,
@@ -119,6 +127,9 @@ export function createMockAppContext(
     lastLocalDeletedIds: [],
     navigatePillar: vi.fn(),
     navigateFocusSegment: vi.fn(),
+    navigateFocusQueues: vi.fn(),
+    navigateFocusCalendar: vi.fn(),
+    setCalendarStart: vi.fn(),
     navigateExplorePerspective: vi.fn(),
     navigateToBlueprintMap: vi.fn(),
     navigateToSpacesList: vi.fn(),
@@ -320,6 +331,27 @@ export function createMockAppContext(
         readonly suppressExternalSyncToast?: boolean;
       }) => undefined,
     ),
+    reminderPrefs,
+    reminderLedger: {
+      date: today,
+      notified_keys: [],
+      banner_dismissed: false,
+    },
+    reminderEvaluation,
+    reminderPermission: "default",
+    reminderStatusMessage: null,
+    reminderSettingsOpen: false,
+    reminderSettingsTriggerRef: { current: null },
+    openReminderSettings: vi.fn(),
+    closeReminderSettings: vi.fn(),
+    updateReminderPrefs: vi.fn(),
+    toggleBrowserAlerts: vi.fn(async () => {}),
+    sendTestBrowserAlert: vi.fn(),
+    dismissDailyReminderBanner: vi.fn(),
+    setInitialSyncLoading: vi.fn(),
+    rescheduleCalendarCard: vi.fn(async () => true),
+    scheduleExistingTask: vi.fn(async () => true),
+    clearCalendarCheckIn: vi.fn(async () => true),
     ...overrides,
   };
 }

@@ -243,7 +243,11 @@ When the store is in `empty` (or `volatile_empty`) state, `Focus` displays a cal
 
 `Focus` strictly reflects `derived.queues` and `derived.focus_badges` from `docs/specs/domain-engine.md` §5.5—zero items are re-partitioned or re-sorted in UI code (except delegating *Actionable Now* sorting to `sortActionableNow(derived, sortMode)`).
 
-### 4.1 Segment Switcher (`role="tablist"`)
+### 4.1 Focus Mode Switcher (`Queues | Calendar`), Daily Reminder Banner & Segment Switcher (`role="tablist"`)
+
+Above the queue segment switcher, `Focus` renders a top-level **`Queues | Calendar`** segmented control (`role="tablist"`, `aria-label="Focus mode"`, `align-items: stretch` so sibling tabs maintain equal height `|h1 - h2| <= 1px` even when `Calendar` renders a multi-word `CalendarToggleBadge` such as `2 overdue`, `1 date clash`, or `3 today`).
+- **`#/focus/calendar`** (with optional `?start=YYYY-MM-DD` and `?inspect=<entityId>`): renders `CalendarView` (`src/ui/calendar/CalendarView.tsx`) and hides `DailyReminderBanner`. Switching back to **`Queues`** restores the user's last visited queue segment (`do-now | waiting | blocked`).
+- **`DailyReminderBanner`** (`src/ui/reminders/DailyReminderBanner.tsx`): rendered strictly at the top of `Focus → Queues` (never in `Calendar` mode) when `evaluateReminders` has due, overdue, or tomorrow-scheduled items and `!reminderLedger.banner_dismissed`, offering 1-tap `Open Calendar` and per-day `Dismiss`.
 
 | Segment Tab | Hash Route | Conditional Header Alert Badge |
 | :--- | :--- | :--- |
@@ -310,7 +314,8 @@ Handles both `entity_type === "deliverable"` and `entity_type === "task"` (`docs
   - Sort toggle (segmented control / pill button): **`Priority First`** *(default, `"priority_first"`)* vs **`Most Unlocks First`** (`"most_unlocks_first"`).
   - Contextual Filter Bar (§5.3).
 - **Row Anatomy & Quick Actions:**
-  - Priority badge (`P1 · raised` when `is_priority_inherited`), title, entity pill (`Gate` if gate), `execution_type` chip (or `TBD` when `execution_type === null` on a `Task`), prioritized context breadcrumbs (§6.1), subtle `Check-In Date` chip when `follow_up_date !== null` (gently highlighted if `follow_up_date <= today`), `Unlocks N` badge (`blast_radius.total >= 2` under `Priority First`, or `blast_radius.total >= 1` when `Most Unlocks First` is active so unlock order is self-explanatory).
+  - Priority badge (`P1 · raised` when `is_priority_inherited`), title, entity pill (`Gate` if gate), `execution_type` chip (or `TBD` when `execution_type === null` on a `Task`), prioritized context breadcrumbs (§6.1), subtle **`Scheduled`** chip when `Task.scheduled_date !== null` (`Scheduled · Overdue`, `Scheduled · Today`, `Scheduled · <Date>`, or `Scheduled <Date> · date clash` when blocked with a date inversion), subtle `Check-In Date` chip when `follow_up_date !== null` (gently highlighted if `follow_up_date <= today`), `Unlocks N` badge (`blast_radius.total >= 2` under `Priority First`, or `blast_radius.total >= 1` when `Most Unlocks First` is active so unlock order is self-explanatory).
+  - **Quiet `Scheduled Ahead (N)` Band:** Active unblocked `My Turn` tasks with `scheduled_date > today` group into a collapsible bottom subsection inside `Actionable Now` (*"Planned for a future day — still open if you want to prep or finish early"*, expanded by default when `<= 3` items and collapsed when `> 3`) so future planned dates stay calm without removing them from `Actionable Now`.
   - **1-tap quick actions (standardized labels):**
     1. Primary: **`Done`** (`Task`) or **`Unlock`** (`Gate`) → `transitionStatus`.
     2. Secondary: **`Hand Off`** (`aria-label="Hand off to external"`) → `flipBallInCourt(graph, id, "external", ctx)` opening the Refinement Bar (`[+2d]` `[+1w]` `[Pick Date]` · `[+ Note]` · `[Undo]`).
@@ -505,7 +510,7 @@ Every queue row follows a predictable two-zone anatomy that prevents accidental 
 - **Primary Interactive Body (opens Entity Inspection Drawer on tap/click/Enter):**
   1. **Top Meta Line:** Compact priority badge (`P0`–`P3`, annotated **`P1 · raised`** when `is_priority_inherited === true`, with `aria-label` / tooltip reading *"P1 — High · Raised because it blocks `<Source Title>`"*, or *"P0 — Urgent"* / *"P2 — Normal"* / *"P3 — Low"* when not elevated), entity type chip when not a `Task` (`Gate`, `Deliverable`), `execution_type` chip (`DIY`, `Outreach`, `Purchase`, `Vendor`, `Coordination`, `Discovery`, or `TBD`), and `Unlocks N` badge (`>= 2` by default; `>= 1` under `Most Unlocks First`).
   2. **Title Line:** Clear 1–2 line entity title (truncated with ellipsis beyond 2 lines on mobile) + subtle `In Progress` dot when `status === "in_progress"`.
-  3. **Context & Temporal Line:** Prioritized context breadcrumbs + date chip (`Check-In Date` or `Unlock Date`) + contact chip (in `Waiting` / when relevant).
+  3. **Context & Temporal Line:** Prioritized context breadcrumbs + date chips (`Scheduled`, `Check-In Date`, or `Unlock Date`; deferred rows suppress urgent overdue styling on preserved dates) + contact chip (in `Waiting` / when relevant).
      - **Breadcrumb Priority Order & Truncation:**
        1. `Pushes: <Gate>` (for `ADVANCES` tasks; highlighted with overdue cue if `gateId ∈ derived.tasks[id].overdue_pushed_gate_ids`)
        2. `Part of: <Parent Task>` or `Part of: <Parent Gate>`

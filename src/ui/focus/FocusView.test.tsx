@@ -158,11 +158,11 @@ describe("FocusView", () => {
     expect(dismissDemoBanner).toHaveBeenCalledTimes(1);
 
     // Segment tabs with conditional badges
-    const tablist = screen.getByRole("tablist");
+    const tablist = screen.getByRole("tablist", { name: /Focus queues/i });
     expect(tablist).toBeInTheDocument();
     const doNowTab = screen.getByRole("tab", { name: "Do Now" });
     const waitingTab = screen.getByRole("tab", { name: "Waiting, 1 overdue" });
-    const blockedTab = screen.getByRole("tab", { name: "Blocked and Parked, 1 conflicts" });
+    const blockedTab = screen.getByRole("tab", { name: "Blocked and Parked, 1 conflict" });
 
     expect(doNowTab).toHaveAttribute("aria-selected", "true");
     fireEvent.click(waitingTab);
@@ -182,7 +182,9 @@ describe("FocusView", () => {
       isDemoBannerDismissed: true,
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "waiting",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -204,7 +206,9 @@ describe("FocusView", () => {
       today: "2026-04-10",
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "blocked",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -441,5 +445,86 @@ describe("FocusView", () => {
     expect(screen.getByText(/Waiting for Google sign-in…/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
     expect(cancelSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Queues | Calendar switcher with badge, shows DailyReminderBanner only in Queues mode, and wires CalendarView (AC-3, AC-7, AC-8)", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFocusBadgeGraph();
+    const navigateFocusCalendar = vi.fn();
+    const navigateFocusQueues = vi.fn();
+    const dismissDailyReminderBanner = vi.fn();
+    const setCalendarStart = vi.fn();
+    const openCapture = vi.fn();
+
+    const queuesCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      navigateFocusCalendar,
+      navigateFocusQueues,
+      dismissDailyReminderBanner,
+      setCalendarStart,
+      openCapture,
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={queuesCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const modeTablist = screen.getByRole("tablist", { name: /Focus mode/i });
+    expect(modeTablist).toBeInTheDocument();
+
+    const queuesTab = screen.getByRole("tab", { name: "Queues" });
+    const calendarTab = screen.getByRole("tab", { name: /Calendar, 1 overdue/i });
+    expect(queuesTab).toHaveAttribute("aria-selected", "true");
+    expect(calendarTab).toHaveAttribute("aria-selected", "false");
+
+    // DailyReminderBanner appears in Queues mode
+    expect(screen.getByRole("region", { name: /Daily reminder summary/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Calendar" }));
+    expect(navigateFocusCalendar).toHaveBeenCalledWith({ start: null });
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(dismissDailyReminderBanner).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(calendarTab);
+    expect(navigateFocusCalendar).toHaveBeenCalledTimes(2);
+
+    // Switch to Calendar mode -> DailyReminderBanner is hidden and CalendarView renders
+    const calendarCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      navigateFocusCalendar,
+      navigateFocusQueues,
+      dismissDailyReminderBanner,
+      setCalendarStart,
+      openCapture,
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "waiting",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    rerender(
+      <CasaOpsAppContext.Provider value={calendarCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(
+      screen.queryByRole("region", { name: /Daily reminder summary/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: /Focus queues/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "Calendar" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Queues" }));
+    expect(navigateFocusQueues).toHaveBeenCalledTimes(1);
   });
 });

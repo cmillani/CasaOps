@@ -247,6 +247,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
         execution_type: "discovery",
         status: "done",
         priority: "P2",
+        scheduled_date: today,
       },
       ctx,
     ),
@@ -274,7 +275,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
     addInBundle(graph, "sample_deliv_vanity", "sample_bundle_bath_fixtures"),
   );
 
-  // Actionable Now tasks
+  // Actionable Now tasks (scheduled today, upcoming in 7-day window, overdue, and further ahead)
   graph = assertGraphMutation(
     createTask(
       graph,
@@ -284,6 +285,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
         execution_type: "diy",
         priority: "P0",
         ball_in_court: "me",
+        scheduled_date: today,
       },
       ctx,
     ),
@@ -296,11 +298,30 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
     createTask(
       graph,
       {
+        id: "sample_task_clean_gutters",
+        title: "Clean backyard drainage channel",
+        execution_type: "diy",
+        priority: "P2",
+        ball_in_court: "me",
+        scheduled_date: addIsoDays(today, -1),
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    addInSpace(graph, "sample_task_clean_gutters", "sample_space_exterior"),
+  );
+
+  graph = assertGraphMutation(
+    createTask(
+      graph,
+      {
         id: "sample_task_order_leds",
         title: "Order under-cabinet LED strips",
         execution_type: "purchase",
         priority: "P1",
         ball_in_court: "me",
+        scheduled_date: addIsoDays(today, 2),
       },
       ctx,
     ),
@@ -309,6 +330,22 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
   graph = assertGraphMutation(
     addInBundle(graph, "sample_task_order_leds", "sample_bundle_electrical"),
   );
+
+  graph = assertGraphMutation(
+    createTask(
+      graph,
+      {
+        id: "sample_task_hvac_filter",
+        title: "Replace hallway HVAC filter",
+        execution_type: "diy",
+        priority: "P3",
+        ball_in_court: "me",
+        scheduled_date: addIsoDays(today, 12),
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(addInSpace(graph, "sample_task_hvac_filter", "sample_space_main"));
 
   // Overdue Waiting task
   graph = assertGraphMutation(
@@ -332,7 +369,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
     addInBundle(graph, "sample_task_confirm_quote", "sample_bundle_electrical"),
   );
 
-  // Blocked tasks (blocked by future gate & actionable task)
+  // Blocked tasks (blocked by future gate with date clash & actionable task)
   graph = assertGraphMutation(
     createTask(
       graph,
@@ -342,6 +379,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
         execution_type: "vendor",
         priority: "P1",
         ball_in_court: "me",
+        scheduled_date: addIsoDays(today, 3),
       },
       ctx,
     ),

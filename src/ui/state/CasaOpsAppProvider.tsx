@@ -10,6 +10,7 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addIsoDays,
   addReferenceSpec,
   addTargets,
   addTimelineNote,
@@ -20,7 +21,9 @@ import {
   type BulkWireGateToBundleOutput,
   type BundleContactRole,
   type BundleKind,
+  buildBrowserNotificationBatch,
   bulkWireGateToBundle,
+  type CalendarCard,
   type CasaOpsGraph,
   commitBlueprintImport,
   confirmRegion,
@@ -47,6 +50,7 @@ import {
   type ExecutionType,
   err,
   evaluateBackupFreshness,
+  evaluateReminders,
   flipBallInCourt,
   formatSnapshotForExport,
   type GateBallInCourt,
@@ -66,6 +70,7 @@ import {
   type PlannedBlueprintImport,
   type Priority,
   type RegionKind,
+  type ReminderPreferences,
   type Result,
   type RoomBindingChoice,
   referencedMediaIds,
@@ -112,6 +117,7 @@ import {
   buildExportEnvelopeWithMedia,
   type CasaOpsPayloadSummary,
   cleanupOrphanedMedia,
+  clearReminderLedger,
   createCasaOpsMemoryStorage,
   estimateMediaExport,
   hydrateImportedMedia,
@@ -120,10 +126,16 @@ import {
   importMediaOnlyFromBackupJson,
   type MediaExportPlan,
   type PreImportBackupSummary,
+  type ReminderDailyLedger,
+  readReminderLedger,
+  readReminderPreferences,
   type StorageAdapter,
   type StorageError,
+  writeReminderLedger,
+  writeReminderPreferences,
 } from "../../storage";
 import type { LoadedPlanImage } from "../blueprint/planMediaLoader";
+import type { CalendarRescheduleRequest } from "../calendar/CalendarReschedulePopover";
 import {
   type ExploreUiSessionState,
   loadExploreSessionState,
@@ -137,11 +149,13 @@ import {
   pruneFocusFilters,
   saveFocusSessionState,
 } from "../focus/filters";
+import { formatShortDate } from "../format/dates";
 import { BALL_IN_COURT_LABELS, BUNDLE_CONTACT_ROLE_LABELS } from "../format/labels";
 import {
   applyRelationshipEdgeBatch,
   type BatchRelationshipEdge,
 } from "../pickers/relationshipBatch";
+import { useRemindersLifecycle } from "../reminders/useRemindersLifecycle";
 import { useHashRouter } from "../routing/hashRouter";
 import {
   type AtomicCommitFeedback,
@@ -461,6 +475,18 @@ export function CasaOpsAppProvider({
   const [restoredRefinementNote, setRestoredRefinementNote] =
     useState<RestoredRefinementNote | null>(null);
   const [pendingDialog, setPendingDialog] = useState<PendingDialogState | null>(null);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() =>
+    readReminderPreferences(),
+  );
+  const [reminderLedger, setReminderLedger] = useState<ReminderDailyLedger>(() =>
+    readReminderLedger(today),
+  );
+  const [isInitialSyncLoading, setInitialSyncLoading] = useState<boolean>(false);
+  const fallbackReminderTriggerRef = useRef<HTMLElement | null>(null);
+  const [reminderSettingsOpen, setReminderSettingsOpen] = useState<boolean>(false);
+  const [reminderSettingsTriggerRef, setReminderSettingsTriggerRef] = useState<
+    React.RefObject<HTMLElement | null>
+  >(fallbackReminderTriggerRef);
 
   const ownedDefaultMediaStoreRef = useRef<BlueprintMediaStore | null>(null);
   if (dependencies.mediaStore === undefined && ownedDefaultMediaStoreRef.current === null) {
@@ -521,6 +547,12 @@ export function CasaOpsAppProvider({
   drawerStackRef.current = router.drawerStack;
   const routeInspectIdRef = useRef(router.route.inspectId);
   routeInspectIdRef.current = router.route.inspectId;
+  const routeCalendarStartRef = useRef(router.route.calendarStart);
+  routeCalendarStartRef.current = router.route.calendarStart;
+  const reminderSettingsOpenRef = useRef(reminderSettingsOpen);
+  reminderSettingsOpenRef.current = reminderSettingsOpen;
+  const reminderSettingsTriggerRefCurrent = useRef(reminderSettingsTriggerRef);
+  reminderSettingsTriggerRefCurrent.current = reminderSettingsTriggerRef;
 
   const undoSnapshotRef = useRef<UndoSnapshot | null>(null);
   const pendingMediaPutIdsRef = useRef<Set<EntityId>>(new Set());
@@ -1751,13 +1783,18 @@ export function CasaOpsAppProvider({
       );
       const currentGraph = effectiveGraphRef.current;
       const title = getEntityTitle(currentGraph, entityId) ?? entityId;
+      const task = currentGraph.tasks[entityId];
+      const hasCalendarDates =
+        task !== undefined && (task.scheduled_date !== null || task.follow_up_date !== null);
 
       const result = await commitGraphMutation(
         (g, ctx, currentToday) => transitionStatus(g, entityId, "deferred", ctx, currentToday),
         () => ({
           undoLabel: `Defer ${title}`,
           refinement: {
-            summary: `Deferred ${title}`,
+            summary: hasCalendarDates
+              ? `${title} — Deferred — hidden from Calendar and reminders until resumed.`
+              : `Deferred ${title}`,
             targetEntityId: entityId,
             targetEntityType: null,
             showDatePresets: false,
@@ -4815,6 +4852,12 @@ export function CasaOpsAppProvider({
     writeDemoFlag(null);
     setDemoFlag(null);
     setIsDemoBannerDismissed(false);
+    clearReminderLedger();
+    setReminderLedger({
+      date: todayRef.current,
+      notified_keys: [],
+      banner_dismissed: false,
+    });
 
     await loadFromAdapter(adapter);
     return true;
@@ -5003,6 +5046,248 @@ export function CasaOpsAppProvider({
     };
   }, [meta, persistenceMode, today]);
 
+  // Auto-reset reminder daily ledger on local midnight rollover
+  useEffect(() => {
+    setReminderLedger((prev) => {
+      if (prev.date === today) {
+        return prev;
+      }
+      return readReminderLedger(today);
+    });
+  }, [today]);
+
+  const updateReminderPrefs = useCallback((patch: Partial<ReminderPreferences>) => {
+    setReminderPrefs((prev) => {
+      const next: ReminderPreferences = { ...prev, ...patch };
+      writeReminderPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const updateReminderLedger = useCallback((next: ReminderDailyLedger) => {
+    writeReminderLedger(next);
+    setReminderLedger(next);
+  }, []);
+
+  const dismissDailyReminderBanner = useCallback(() => {
+    setReminderLedger((prev) => {
+      const base: ReminderDailyLedger =
+        prev.date === todayRef.current
+          ? prev
+          : { date: todayRef.current, notified_keys: [], banner_dismissed: false };
+      const next: ReminderDailyLedger = { ...base, banner_dismissed: true };
+      writeReminderLedger(next);
+      return next;
+    });
+  }, []);
+
+  const openReminderSettings = useCallback((triggerRef?: React.RefObject<HTMLElement | null>) => {
+    const nextTrigger = triggerRef ?? fallbackReminderTriggerRef;
+    if (
+      reminderSettingsOpenRef.current &&
+      reminderSettingsTriggerRefCurrent.current === nextTrigger
+    ) {
+      setReminderSettingsOpen(false);
+      return;
+    }
+    setReminderSettingsTriggerRef(nextTrigger);
+    setReminderSettingsOpen(true);
+  }, []);
+
+  const closeReminderSettings = useCallback(() => {
+    setReminderSettingsOpen(false);
+  }, []);
+
+  const reminderEvaluation = useMemo(
+    () => evaluateReminders(effectiveGraph, derived, today, reminderPrefs),
+    [effectiveGraph, derived, today, reminderPrefs],
+  );
+
+  const isGraphReadyForReminders =
+    (bootStatus === "ready" || bootStatus === "volatile_ready") && !isEmpty;
+
+  const navigateToCalendarFromReminder = useCallback(
+    (inspectEntityId?: EntityId) => {
+      router.navigateFocusCalendar({
+        start: null,
+        inspectId: inspectEntityId ?? null,
+      });
+    },
+    [router.navigateFocusCalendar],
+  );
+
+  const remindersLifecycle = useRemindersLifecycle({
+    today,
+    isGraphReady: isGraphReadyForReminders,
+    isInitialSyncLoading,
+    evaluation: reminderEvaluation,
+    preferences: reminderPrefs,
+    ledger: reminderLedger,
+    onLedgerChange: updateReminderLedger,
+    onUpdatePreferences: updateReminderPrefs,
+    buildBatch: buildBrowserNotificationBatch,
+    onNavigateToCalendar: navigateToCalendarFromReminder,
+  });
+
+  const rescheduleCalendarCard = useCallback(
+    async (request: CalendarRescheduleRequest): Promise<boolean> => {
+      const { card, target, nextDate } = request;
+      const currentGraph = effectiveGraphRef.current;
+      const title = getEntityTitle(currentGraph, card.entity_id) ?? card.title;
+
+      const result = await commitGraphMutation(
+        (g, ctx): Result<{ readonly graph: CasaOpsGraph }, DomainError> => {
+          if (card.entity_type === "task") {
+            const patch: UpdateTaskPatch =
+              target === "both"
+                ? { scheduled_date: nextDate, follow_up_date: nextDate }
+                : target === "follow_up"
+                  ? { follow_up_date: nextDate }
+                  : { scheduled_date: nextDate };
+            return updateTask(g, card.entity_id, patch, ctx);
+          }
+
+          const patch: UpdateGatePatch =
+            target === "both"
+              ? { unlock_date: nextDate, follow_up_date: nextDate }
+              : target === "follow_up"
+                ? { follow_up_date: nextDate }
+                : { unlock_date: nextDate };
+          return updateGate(g, card.entity_id, patch, ctx);
+        },
+        (output) => {
+          const currentToday = todayRef.current;
+          const visibleStart = routeCalendarStartRef.current ?? currentToday;
+          const visibleEnd = addIsoDays(visibleStart, 6);
+          const formattedDate = nextDate !== null ? formatShortDate(nextDate, currentToday) : null;
+          const isOffWeek = nextDate !== null && (nextDate < visibleStart || nextDate > visibleEnd);
+
+          const promotions: RefinementPromotionAction[] = [];
+          if (isOffWeek && nextDate !== null && formattedDate !== null) {
+            promotions.push({
+              label: `View ${formattedDate}`,
+              kind: "jump_calendar_date",
+              calendarDate: nextDate,
+            });
+          }
+
+          if (
+            nextDate === null &&
+            card.entity_type === "gate" &&
+            (target === "primary" || target === "both")
+          ) {
+            const updatedGate = output.graph.gates[card.entity_id];
+            if (
+              updatedGate !== undefined &&
+              updatedGate.status === "locked" &&
+              updatedGate.ball_in_court === "none" &&
+              updatedGate.unlock_date === null
+            ) {
+              return {
+                undoLabel: `Clear unlock date for ${title}`,
+                refinement: {
+                  summary: `Cleared unlock date for "${title}" — gate stays locked in Passive Watch`,
+                  targetEntityId: card.entity_id,
+                  targetEntityType: "gate",
+                  showDatePresets: false,
+                  showNoteAction: false,
+                  promotions,
+                },
+              };
+            }
+          }
+
+          const summary =
+            formattedDate !== null
+              ? `Moved "${title}" to ${formattedDate}`
+              : target === "follow_up"
+                ? `Cleared check-in for "${title}"`
+                : `Cleared date for "${title}"`;
+
+          return {
+            undoLabel:
+              formattedDate !== null
+                ? `Move ${title} to ${formattedDate}`
+                : `Clear date for ${title}`,
+            refinement: {
+              summary,
+              targetEntityId: card.entity_id,
+              targetEntityType: card.entity_type,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions,
+            },
+          };
+        },
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const scheduleExistingTask = useCallback(
+    async (taskId: EntityId, date: IsoDate): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, taskId) ?? taskId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateTask(g, taskId, { scheduled_date: date }, ctx),
+        () => {
+          const currentToday = todayRef.current;
+          const visibleStart = routeCalendarStartRef.current ?? currentToday;
+          const visibleEnd = addIsoDays(visibleStart, 6);
+          const formattedDate = formatShortDate(date, currentToday);
+          const isOffWeek = date < visibleStart || date > visibleEnd;
+          const promotions: RefinementPromotionAction[] = isOffWeek
+            ? [
+                {
+                  label: `View ${formattedDate}`,
+                  kind: "jump_calendar_date",
+                  calendarDate: date,
+                },
+              ]
+            : [];
+          return {
+            undoLabel: `Schedule ${title}`,
+            refinement: {
+              summary: `Scheduled "${title}" for ${formattedDate}`,
+              targetEntityId: taskId,
+              targetEntityType: "task",
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions,
+            },
+          };
+        },
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const clearCalendarCheckIn = useCallback(
+    async (card: CalendarCard): Promise<boolean> => {
+      const title = getEntityTitle(effectiveGraphRef.current, card.entity_id) ?? card.title;
+      const result = await commitGraphMutation(
+        (g, ctx): Result<{ readonly graph: CasaOpsGraph }, DomainError> =>
+          card.entity_type === "task"
+            ? updateTask(g, card.entity_id, { follow_up_date: null }, ctx)
+            : updateGate(g, card.entity_id, { follow_up_date: null }, ctx),
+        () => ({
+          undoLabel: `Clear check-in for ${title}`,
+          refinement: {
+            summary: `Cleared check-in date for "${title}" — item stays open`,
+            targetEntityId: card.entity_id,
+            targetEntityType: card.entity_type,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
   const hasLayer4ModalOpen = captureContext !== null || discoveryExpansionTaskId !== null;
   const resolvedOnExpandDiscovery = dependencies.onExpandDiscovery ?? openDiscoveryExpansion;
 
@@ -5043,6 +5328,9 @@ export function CasaOpsAppProvider({
       lastLocalDeletedIds,
       navigatePillar: router.navigatePillar,
       navigateFocusSegment: router.navigateFocusSegment,
+      navigateFocusQueues: router.navigateFocusQueues,
+      navigateFocusCalendar: router.navigateFocusCalendar,
+      setCalendarStart: router.setCalendarStart,
       navigateExplorePerspective: router.navigateExplorePerspective,
       navigateToBlueprintMap: router.navigateToBlueprintMap,
       navigateToSpacesList: router.navigateToSpacesList,
@@ -5204,6 +5492,23 @@ export function CasaOpsAppProvider({
       requestDiscardUnsaved,
       confirmDiscardUnsaved,
       reloadFromStorage,
+      reminderPrefs,
+      reminderLedger,
+      reminderEvaluation,
+      reminderPermission: remindersLifecycle.permission,
+      reminderStatusMessage: remindersLifecycle.statusMessage,
+      reminderSettingsOpen,
+      reminderSettingsTriggerRef,
+      openReminderSettings,
+      closeReminderSettings,
+      updateReminderPrefs,
+      toggleBrowserAlerts: remindersLifecycle.toggleBrowserAlerts,
+      sendTestBrowserAlert: remindersLifecycle.sendTestBrowserAlert,
+      dismissDailyReminderBanner,
+      setInitialSyncLoading,
+      rescheduleCalendarCard,
+      scheduleExistingTask,
+      clearCalendarCheckIn,
     }),
     [
       acceptAllBlueprintReview,
@@ -5228,6 +5533,7 @@ export function CasaOpsAppProvider({
       bootStatus,
       bulkWireModal,
       captureContext,
+      clearCalendarCheckIn,
       clearDrawerScrollTarget,
       clearLinkOnMap,
       clearRestoredRefinementNote,
@@ -5242,6 +5548,7 @@ export function CasaOpsAppProvider({
       closeInspectEntity,
       closePendingDialog,
       closeQuickSearch,
+      closeReminderSettings,
       closeSpecsPreview,
       commitAtomicGraphChange,
       commitBulkWireGateToBundle,
@@ -5273,6 +5580,7 @@ export function CasaOpsAppProvider({
       dismissAllCancellationReviews,
       dismissBackupNudge,
       dismissCancellationReviewItem,
+      dismissDailyReminderBanner,
       dismissDemoBanner,
       dismissErrorNotice,
       dismissRefinement,
@@ -5318,6 +5626,7 @@ export function CasaOpsAppProvider({
       openImportMediaOnlyModal,
       openImportModal,
       openQuickSearch,
+      openReminderSettings,
       openSpecsPreview,
       pendingDialog,
       persistenceMode,
@@ -5333,6 +5642,15 @@ export function CasaOpsAppProvider({
       rejectBlueprintRegion,
       rejectOtherBundleCandidates,
       reloadFromStorage,
+      reminderEvaluation,
+      reminderLedger,
+      reminderPrefs,
+      reminderSettingsOpen,
+      reminderSettingsTriggerRef,
+      remindersLifecycle.permission,
+      remindersLifecycle.sendTestBrowserAlert,
+      remindersLifecycle.statusMessage,
+      remindersLifecycle.toggleBrowserAlerts,
       removeAdvancesEdge,
       removeDependencyEdge,
       removeFulfillsEdge,
@@ -5349,6 +5667,7 @@ export function CasaOpsAppProvider({
       requestDeferEntity,
       requestDiscardUnsaved,
       requestRestorePreImportBackup,
+      rescheduleCalendarCard,
       resolvedOnExpandDiscovery,
       restoredRefinementNote,
       restoredTimelineDraft,
@@ -5358,6 +5677,8 @@ export function CasaOpsAppProvider({
       router.drawerStack,
       router.graphFocusStack,
       router.navigateExplorePerspective,
+      router.navigateFocusCalendar,
+      router.navigateFocusQueues,
       router.navigateFocusSegment,
       router.navigatePillar,
       router.navigateToBlueprintMap,
@@ -5367,8 +5688,10 @@ export function CasaOpsAppProvider({
       router.pruneGraphFocusIds,
       router.pushGraphFocus,
       router.route,
+      router.setCalendarStart,
       router.setGraphFocus,
       router.setGraphMode,
+      scheduleExistingTask,
       setEntityBallInCourt,
       setEntityParent,
       setTaskOrDeliverableInProgress,
@@ -5395,6 +5718,7 @@ export function CasaOpsAppProvider({
       updateFocusSession,
       updateGateFields,
       updateGateUnlockDate,
+      updateReminderPrefs,
       updateSpaceFields,
       updateSpaceSpec,
       updateTaskFields,

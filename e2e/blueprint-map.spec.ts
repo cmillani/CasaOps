@@ -63,7 +63,7 @@ async function bootSampleAndOpenMap(page: Page): Promise<void> {
   const loadSampleButton = page.getByRole("button", { name: /Load Sample Household/i });
   await loadSampleButton.waitFor({ state: "visible" });
   await loadSampleButton.click();
-  await page.getByRole("tablist").waitFor({ state: "visible" });
+  await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
 
   await page.getByRole("button", { name: /^Explore$/i }).click();
   const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
