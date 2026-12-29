@@ -765,218 +765,236 @@ export function BlueprintEditOverlay({
         );
       })()}
 
-      {pendingDeleteRegion !== null && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.pickerCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-delete-region-title"
-          >
-            <h3 id="confirm-delete-region-title" className={styles.pickerTitle}>
-              Delete region &ldquo;{pendingDeleteRegion.label}&rdquo;?
-            </h3>
-            <p className={styles.confirmBody}>
-              This removes the shape from the floor plan. The linked{" "}
-              {pendingDeleteRegion.kind === "room" ? "Space" : "Fixture"} and all its tasks and
-              deliverables are kept.
-            </p>
-            <div className={styles.pickerActions}>
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={() => setPendingDeleteRegion(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.dangerBtn}
-                onClick={() => {
-                  const regionId = pendingDeleteRegion.id;
-                  setPendingDeleteRegion(null);
-                  onDeleteRegion(regionId);
-                }}
-              >
-                Confirm delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {pendingFinish !== null && pendingFinish.kind === "room" && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.pickerCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="draw-room-chooser-title"
-          >
-            <h3 id="draw-room-chooser-title" className={styles.pickerTitle}>
-              Name &amp; bind room
-            </h3>
-
-            <div className={styles.fieldGroup}>
-              <label htmlFor={roomLabelInputId} className={styles.fieldLabel}>
-                Room label
-              </label>
-              <input
-                id={roomLabelInputId}
-                type="text"
-                className={styles.textInput}
-                placeholder="e.g., Kitchen"
-                value={drawnLabel}
-                onChange={(event) => setDrawnLabel(event.target.value)}
-              />
-            </div>
-
-            <input
-              type="search"
-              className={styles.textInput}
-              placeholder="Search existing spaces..."
-              aria-label="Search existing spaces"
-              value={spaceSearch}
-              onChange={(event) => setSpaceSearch(event.target.value)}
-            />
-
-            <div className={styles.spaceList}>
-              {sortedSpaces.map((space) => (
-                <button
-                  key={space.id}
-                  type="button"
-                  className={styles.spaceOption}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    const label = drawnLabel.trim() || space.title;
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "bind_existing", space_id: space.id });
-                  }}
+      {(() => {
+        const modals = (
+          <>
+            {pendingDeleteRegion !== null && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="confirm-delete-region-title"
                 >
-                  <span className={styles.spaceOptionLabel} title={space.title}>
-                    {space.title}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className={styles.dividerBlock}>
-              <div className={styles.pickerActions}>
-                <button type="button" className={styles.secondaryBtn} onClick={cancelPendingFinish}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={drawnLabel.trim().length === 0}
-                  onClick={() => {
-                    const label = drawnLabel.trim();
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "unbound" });
-                  }}
-                >
-                  Leave unbound
-                </button>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={drawnLabel.trim().length === 0}
-                  onClick={() => {
-                    const label = drawnLabel.trim();
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "create_space", title: label });
-                  }}
-                >
-                  Create Space
-                </button>
+                  <h3 id="confirm-delete-region-title" className={styles.pickerTitle}>
+                    Delete region &ldquo;{pendingDeleteRegion.label}&rdquo;?
+                  </h3>
+                  <p className={styles.confirmBody}>
+                    This removes the shape from the floor plan. The linked{" "}
+                    {pendingDeleteRegion.kind === "room" ? "Space" : "Fixture"} and all its tasks
+                    and deliverables are kept.
+                  </p>
+                  <div className={styles.pickerActions}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => setPendingDeleteRegion(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dangerBtn}
+                      onClick={() => {
+                        const regionId = pendingDeleteRegion.id;
+                        setPendingDeleteRegion(null);
+                        onDeleteRegion(regionId);
+                      }}
+                    >
+                      Confirm delete
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
+            )}
 
-      {pendingFinish !== null && pendingFinish.kind === "component" && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.pickerCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="draw-comp-chooser-title"
-          >
-            <h3 id="draw-comp-chooser-title" className={styles.pickerTitle}>
-              New component
-            </h3>
+            {pendingFinish !== null && pendingFinish.kind === "room" && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="draw-room-chooser-title"
+                >
+                  <h3 id="draw-room-chooser-title" className={styles.pickerTitle}>
+                    Name &amp; bind room
+                  </h3>
 
-            <div className={styles.fieldGroup}>
-              <label htmlFor={compTitleInputId} className={styles.fieldLabel}>
-                Component title
-              </label>
-              <input
-                id={compTitleInputId}
-                type="text"
-                className={styles.textInput}
-                placeholder="e.g., Island Sink"
-                value={drawnLabel}
-                onChange={(event) => setDrawnLabel(event.target.value)}
-              />
-            </div>
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={roomLabelInputId} className={styles.fieldLabel}>
+                      Room label
+                    </label>
+                    <input
+                      id={roomLabelInputId}
+                      type="text"
+                      className={styles.textInput}
+                      placeholder="e.g., Kitchen"
+                      value={drawnLabel}
+                      onChange={(event) => setDrawnLabel(event.target.value)}
+                    />
+                  </div>
 
-            <div className={styles.dividerBlock}>
-              <span className={styles.fieldLabel}>
-                {selectedSpaceId !== null
-                  ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
-                  : "Pick a room for this component"}
-              </span>
-              <input
-                type="search"
-                className={styles.textInput}
-                placeholder="Search spaces..."
-                aria-label="Search spaces"
-                value={spaceSearch}
-                onChange={(event) => setSpaceSearch(event.target.value)}
-              />
-              <div className={styles.spaceList}>
-                {sortedSpaces.map((space) => (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className={`${styles.spaceOption}${selectedSpaceId === space.id ? ` ${styles.spaceOptionSelected}` : ""}`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => setSelectedSpaceId(space.id)}
-                  >
-                    <span className={styles.spaceOptionLabel} title={space.title}>
-                      {space.title}
+                  <input
+                    type="search"
+                    className={styles.textInput}
+                    placeholder="Search existing spaces..."
+                    aria-label="Search existing spaces"
+                    value={spaceSearch}
+                    onChange={(event) => setSpaceSearch(event.target.value)}
+                  />
+
+                  <div className={styles.spaceList}>
+                    {sortedSpaces.map((space) => (
+                      <button
+                        key={space.id}
+                        type="button"
+                        className={styles.spaceOption}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          const label = drawnLabel.trim() || space.title;
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, {
+                            mode: "bind_existing",
+                            space_id: space.id,
+                          });
+                        }}
+                      >
+                        <span className={styles.spaceOptionLabel} title={space.title}>
+                          {space.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className={styles.dividerBlock}>
+                    <div className={styles.pickerActions}>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={cancelPendingFinish}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        disabled={drawnLabel.trim().length === 0}
+                        onClick={() => {
+                          const label = drawnLabel.trim();
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, { mode: "unbound" });
+                        }}
+                      >
+                        Leave unbound
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        disabled={drawnLabel.trim().length === 0}
+                        onClick={() => {
+                          const label = drawnLabel.trim();
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, { mode: "create_space", title: label });
+                        }}
+                      >
+                        Create Space
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pendingFinish !== null && pendingFinish.kind === "component" && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="draw-comp-chooser-title"
+                >
+                  <h3 id="draw-comp-chooser-title" className={styles.pickerTitle}>
+                    New component
+                  </h3>
+
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={compTitleInputId} className={styles.fieldLabel}>
+                      Component title
+                    </label>
+                    <input
+                      id={compTitleInputId}
+                      type="text"
+                      className={styles.textInput}
+                      placeholder="e.g., Island Sink"
+                      value={drawnLabel}
+                      onChange={(event) => setDrawnLabel(event.target.value)}
+                    />
+                  </div>
+
+                  <div className={styles.dividerBlock}>
+                    <span className={styles.fieldLabel}>
+                      {selectedSpaceId !== null
+                        ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
+                        : "Pick a room for this component"}
                     </span>
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <input
+                      type="search"
+                      className={styles.textInput}
+                      placeholder="Search spaces..."
+                      aria-label="Search spaces"
+                      value={spaceSearch}
+                      onChange={(event) => setSpaceSearch(event.target.value)}
+                    />
+                    <div className={styles.spaceList}>
+                      {sortedSpaces.map((space) => (
+                        <button
+                          key={space.id}
+                          type="button"
+                          className={`${styles.spaceOption}${selectedSpaceId === space.id ? ` ${styles.spaceOptionSelected}` : ""}`}
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => setSelectedSpaceId(space.id)}
+                        >
+                          <span className={styles.spaceOptionLabel} title={space.title}>
+                            {space.title}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-            <div className={styles.pickerActions}>
-              <button type="button" className={styles.secondaryBtn} onClick={cancelPendingFinish}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                disabled={drawnLabel.trim().length === 0 || selectedSpaceId === null}
-                onClick={() => {
-                  if (selectedSpaceId === null) return;
-                  const title = drawnLabel.trim();
-                  const poly = pendingFinish.polygon;
-                  setPendingFinish(null);
-                  onCreateDrawnComponent(poly, title, selectedSpaceId);
-                }}
-              >
-                Create component
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                  <div className={styles.pickerActions}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={cancelPendingFinish}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      disabled={drawnLabel.trim().length === 0 || selectedSpaceId === null}
+                      onClick={() => {
+                        if (selectedSpaceId === null) return;
+                        const title = drawnLabel.trim();
+                        const poly = pendingFinish.polygon;
+                        setPendingFinish(null);
+                        onCreateDrawnComponent(poly, title, selectedSpaceId);
+                      }}
+                    >
+                      Create component
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+        return typeof document !== "undefined" ? createPortal(modals, document.body) : modals;
+      })()}
     </div>
   );
 }

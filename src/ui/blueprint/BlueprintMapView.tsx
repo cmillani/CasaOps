@@ -398,14 +398,17 @@ export function BlueprintMapView({
 
   // Media blob -> objectURL resolution with proper revocation
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [mediaLoadState, setMediaLoadState] = useState<"loading" | "ready" | "missing">("loading");
   const activeMediaId = activeFloor?.media.id ?? null;
   const activeMediaSha = activeFloor?.media.sha256 ?? null;
 
   useEffect(() => {
     if (activeMediaId === null || activeMediaSha === null) {
       setImageUrl(null);
+      setMediaLoadState("missing");
       return;
     }
+    setMediaLoadState("loading");
     let cancelled = false;
     let createdUrl: string | null = null;
 
@@ -414,17 +417,21 @@ export function BlueprintMapView({
       if (cancelled) return;
       if (!res.ok || res.value === null || res.value.sha256 !== activeMediaSha) {
         setImageUrl(null);
+        setMediaLoadState("missing");
         return;
       }
       if (typeof URL.createObjectURL === "function") {
         try {
           createdUrl = URL.createObjectURL(res.value.blob);
           setImageUrl(createdUrl);
+          setMediaLoadState("ready");
         } catch {
           setImageUrl(`blob:${activeMediaId}`);
+          setMediaLoadState("ready");
         }
       } else {
         setImageUrl(`blob:${activeMediaId}`);
+        setMediaLoadState("ready");
       }
     })();
 
@@ -450,14 +457,14 @@ export function BlueprintMapView({
     }
   }, [lastPdfSession, onConsumeAddFloorOnMount, openAddFloorOnMount, sortedFloors]);
 
-  // Auto-collapse legend whenever focus, review queue, pick mode, edit mode, or missing image is active (§8)
+  // Auto-collapse legend whenever focus, review queue, pick mode, edit mode, or confirmed missing image is active (§8)
   const hasFocus = focus.kind !== "none";
   const shouldAutoCollapseLegend =
     hasFocus ||
     reviewQueueOpen ||
     blueprintPickEntityId !== null ||
     mode === "edit" ||
-    imageUrl === null;
+    mediaLoadState === "missing";
   useEffect(() => {
     if (shouldAutoCollapseLegend) {
       setLegendOpen(false);
@@ -1018,40 +1025,44 @@ export function BlueprintMapView({
 
       <div className={`${styles.workspace} ${isDesktop ? styles.workspaceDesktop : ""}`}>
         <div className={styles.canvasColumn}>
-          {imageUrl === null && mode !== "edit" && dismissedMissingFloorId !== activeFloor.id && (
-            <div className={styles.missingImageRow} role="status" aria-live="polite">
-              <div className={styles.missingImageCopy}>
-                <p className={styles.missingImageTitle}>Plan image missing — Not on this device</p>
-                <p className={styles.missingImageHint}>
-                  Restoring images keeps your tasks, rooms, and regions untouched.
-                </p>
+          {mediaLoadState === "missing" &&
+            mode !== "edit" &&
+            dismissedMissingFloorId !== activeFloor.id && (
+              <div className={styles.missingImageRow} role="status" aria-live="polite">
+                <div className={styles.missingImageCopy}>
+                  <p className={styles.missingImageTitle}>
+                    Plan image missing — Not on this device
+                  </p>
+                  <p className={styles.missingImageHint}>
+                    Restoring images keeps your tasks, rooms, and regions untouched.
+                  </p>
+                </div>
+                <div className={styles.bannerActions}>
+                  <button
+                    type="button"
+                    className={styles.primaryAction}
+                    onClick={() => handleFloorAction("replace_image")}
+                  >
+                    Re-upload image
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.bannerButton}
+                    onClick={openImportMediaOnlyModal}
+                  >
+                    Import images from backup
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.bannerDismiss}
+                    aria-label="Hide missing image notice"
+                    onClick={() => setDismissedMissingFloorId(activeFloor.id)}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
-              <div className={styles.bannerActions}>
-                <button
-                  type="button"
-                  className={styles.primaryAction}
-                  onClick={() => handleFloorAction("replace_image")}
-                >
-                  Re-upload image
-                </button>
-                <button
-                  type="button"
-                  className={styles.bannerButton}
-                  onClick={openImportMediaOnlyModal}
-                >
-                  Import images from backup
-                </button>
-                <button
-                  type="button"
-                  className={styles.bannerDismiss}
-                  aria-label="Hide missing image notice"
-                  onClick={() => setDismissedMissingFloorId(activeFloor.id)}
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-          )}
+            )}
 
           {mode === "edit" && (
             <div ref={setEditToolbarMountEl} className={styles.editToolbarSlot} />

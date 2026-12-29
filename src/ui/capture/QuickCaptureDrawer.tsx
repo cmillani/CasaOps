@@ -437,7 +437,7 @@ function FixtureAddWorkCaptureContent({
             </button>
             <button
               type="submit"
-              className={styles.savePrimaryButton}
+              className={styles.primaryButton}
               disabled={trimmedTask.length === 0 || isSubmitting}
             >
               Save

@@ -834,7 +834,9 @@ export function BlueprintRegionPanel({
                     </div>
                     <div className={styles.pillGroup}>
                       <span className={priorityClassName(delPriority)}>{delPriority}</span>
-                      <span className={statusToneClassName(delStatus.tone)}>{delStatus.label}</span>
+                      <span className={statusToneClassName(delStatus.tone, delStatus.label)}>
+                        {delStatus.label}
+                      </span>
                     </div>
                     {fulfillingTasks.length > 0 && (
                       <div className={styles.subList}>
@@ -858,7 +860,9 @@ export function BlueprintRegionPanel({
                                 <span className={priorityClassName(taskPriority)}>
                                   {taskPriority}
                                 </span>
-                                <span className={statusToneClassName(taskStatus.tone)}>
+                                <span
+                                  className={statusToneClassName(taskStatus.tone, taskStatus.label)}
+                                >
                                   {taskStatus.label}
                                 </span>
                               </div>
