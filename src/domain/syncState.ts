@@ -105,7 +105,8 @@ export type SyncDecision =
     }
   | { readonly action: "conflict"; readonly remote_revision: number };
 
-export type DiffEntityKind = "task" | "deliverable" | "gate" | "space" | "bundle" | "contact";
+export type DiffEntityKind =
+  "task" | "deliverable" | "gate" | "space" | "bundle" | "contact" | "fixture";
 
 export interface DiffItemHighlight {
   readonly id: EntityId;
@@ -447,6 +448,15 @@ export function computeGraphDiffSummary(
     onlyInRemote,
     modifiedInBoth,
   );
+  diffEntityRecord(
+    "fixture",
+    local.fixtures,
+    remote.fixtures,
+    (entity) => entity.title,
+    onlyInLocal,
+    onlyInRemote,
+    modifiedInBoth,
+  );
 
   const edgeDiffs = [
     countCanonicalArrayDiff(local.edges.depends_on, remote.edges.depends_on),
@@ -455,6 +465,7 @@ export function computeGraphDiffSummary(
     countCanonicalArrayDiff(local.edges.in_space, remote.edges.in_space),
     countCanonicalArrayDiff(local.edges.in_bundle, remote.edges.in_bundle),
     countCanonicalArrayDiff(local.edges.has_contact, remote.edges.has_contact),
+    countCanonicalArrayDiff(local.edges.targets, remote.edges.targets),
   ];
 
   const edgeDiff = {
@@ -473,6 +484,8 @@ export function computeGraphDiffSummary(
     local.cancellation_reviews,
     remote.cancellation_reviews,
   );
+  const floorPlanDiff = countCanonicalArrayDiff(local.floor_plans, remote.floor_plans);
+  const regionDiff = countCanonicalArrayDiff(local.regions, remote.regions);
 
   const hasNonEntityChanges =
     edgeDiff.only_in_local > 0 ||
@@ -480,7 +493,11 @@ export function computeGraphDiffSummary(
     noteDiff.only_in_local > 0 ||
     noteDiff.only_in_remote > 0 ||
     cancellationReviewDiff.only_in_local > 0 ||
-    cancellationReviewDiff.only_in_remote > 0;
+    cancellationReviewDiff.only_in_remote > 0 ||
+    floorPlanDiff.only_in_local > 0 ||
+    floorPlanDiff.only_in_remote > 0 ||
+    regionDiff.only_in_local > 0 ||
+    regionDiff.only_in_remote > 0;
 
   return {
     only_in_local: buildDiffBucket(onlyInLocal, limit),

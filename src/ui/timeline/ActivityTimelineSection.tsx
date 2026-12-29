@@ -53,6 +53,7 @@ function getComposerPlaceholder(entityType: EntityType, entityTitle: string): st
     case "deliverable":
     case "space":
     case "bundle":
+    case "fixture":
       return "Add an update, measurement note, or comment…";
   }
 }

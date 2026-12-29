@@ -135,6 +135,7 @@ function makeRichGraph(): CasaOpsGraph {
         updated_at: TS_1,
       },
     },
+    fixtures: {},
     edges: {
       depends_on: [{ from_id: "tsk-wire", to_id: "gat-permit" }],
       fulfills: [{ task_id: "tsk-wire", deliverable_id: "del-lighting" }],
@@ -142,6 +143,7 @@ function makeRichGraph(): CasaOpsGraph {
       in_space: [{ entity_id: "del-lighting", space_id: "spc-kitchen" }],
       in_bundle: [{ entity_id: "tsk-wire", bundle_id: "bnd-elec" }],
       has_contact: [{ entity_id: "bnd-elec", contact_id: "cnt-sam", role: "candidate" }],
+      targets: [],
     },
     timeline: [
       {
@@ -172,6 +174,8 @@ function makeRichGraph(): CasaOpsGraph {
         dismissed_at: null,
       },
     ],
+    floor_plans: [],
+    regions: [],
   };
 }
 
@@ -764,6 +768,7 @@ describe("computeGraphDiffSummary", () => {
         in_space: [...base.edges.in_space, { entity_id: "tsk-wire", space_id: "spc-kitchen" }],
         in_bundle: base.edges.in_bundle,
         has_contact: [{ entity_id: "bnd-elec", contact_id: "cnt-sam", role: "selected" }],
+        targets: base.edges.targets,
       },
     };
     const edgeSummary = computeGraphDiffSummary(localEdgesOnly, base);
@@ -803,6 +808,76 @@ describe("computeGraphDiffSummary", () => {
     expect(crSummary.edge_diff).toEqual({ only_in_local: 0, only_in_remote: 0 });
     expect(crSummary.note_diff).toEqual({ only_in_local: 0, only_in_remote: 0 });
     expect(crSummary.has_non_entity_changes).toBe(true);
+  });
+
+  it("diffs fixtures, targets edges, floor_plans, and regions accurately", () => {
+    const base = makeRichGraph();
+    const localWithFixture: CasaOpsGraph = {
+      ...base,
+      fixtures: {
+        "fix-fridge": {
+          id: "fix-fridge",
+          title: "Fridge",
+          kind: "appliance",
+          space_id: "spc-kitchen",
+          created_at: TS_1,
+          updated_at: TS_1,
+        },
+      },
+      edges: {
+        ...base.edges,
+        targets: [{ deliverable_id: "del-lighting", fixture_id: "fix-fridge" }],
+      },
+    };
+    const fixDiff = computeGraphDiffSummary(localWithFixture, base);
+    expect(fixDiff.only_in_local.items).toEqual([
+      { id: "fix-fridge", entity_kind: "fixture", label: "Fridge" },
+    ]);
+    expect(fixDiff.edge_diff).toEqual({ only_in_local: 1, only_in_remote: 0 });
+    expect(fixDiff.has_non_entity_changes).toBe(true);
+
+    const localWithFloor: CasaOpsGraph = {
+      ...base,
+      floor_plans: [
+        {
+          id: "fp-1",
+          label: "Ground Floor",
+          order: 0,
+          media: {
+            id: "m-1",
+            sha256: "a".repeat(64),
+            mime: "image/png",
+            width: 800,
+            height: 600,
+            byte_size: 1024,
+          },
+        },
+      ],
+    };
+    const floorDiff = computeGraphDiffSummary(localWithFloor, base);
+    expect(floorDiff.only_in_local.total).toBe(0);
+    expect(floorDiff.has_non_entity_changes).toBe(true);
+
+    const localWithRegion: CasaOpsGraph = {
+      ...localWithFloor,
+      regions: [
+        {
+          id: "reg-1",
+          floor_id: "fp-1",
+          kind: "room",
+          polygon: [
+            [0.1, 0.1],
+            [0.5, 0.1],
+            [0.5, 0.5],
+          ],
+          label: "Kitchen",
+          status: "confirmed",
+          bound_entity_id: "spc-kitchen",
+        },
+      ],
+    };
+    const regionDiff = computeGraphDiffSummary(localWithRegion, localWithFloor);
+    expect(regionDiff.has_non_entity_changes).toBe(true);
   });
 });
 

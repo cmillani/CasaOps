@@ -154,13 +154,119 @@ describe("snapshot envelope contract (AC-1)", () => {
       expect(result.error.issues[0]).toMatchObject({
         code: "UNKNOWN_ENVELOPE_FIELD",
         path: "version",
-        allowed_fields: ["schema_version", "exported_at", "payload"],
+        allowed_fields: ["schema_version", "exported_at", "payload", "media"],
       });
       expect(result.error.issues[1]).toMatchObject({
         code: "UNKNOWN_ENVELOPE_FIELD",
         path: "meta",
-        allowed_fields: ["schema_version", "exported_at", "payload"],
+        allowed_fields: ["schema_version", "exported_at", "payload", "media"],
       });
+    }
+  });
+
+  it("AC-14: rejects media on schema_version 1 with UNKNOWN_ENVELOPE_FIELD", () => {
+    const result = validateSnapshotEnvelope({
+      schema_version: 1,
+      exported_at: "2026-05-01T12:00:00.000Z",
+      payload: {},
+      media: {
+        m1: {
+          mime: "image/png",
+          sha256: "a".repeat(64),
+          data_base64: "iVBORw0KGgo=",
+        },
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("INVALID_ENVELOPE");
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({
+          code: "UNKNOWN_ENVELOPE_FIELD",
+          path: "media",
+          allowed_fields: ["schema_version", "exported_at", "payload"],
+        }),
+      ]);
+    }
+  });
+
+  it("AC-14: accepts and preserves valid optional media on schema_version >= 2 across envelope validators", () => {
+    const media = {
+      "media-floor-1": {
+        mime: "image/png" as const,
+        sha256: "0123456789abcdef".repeat(4),
+        data_base64: "iVBORw0KGgoAAAANSUhEUg==",
+      },
+      "media-floor-2": {
+        mime: "image/jpeg" as const,
+        sha256: "fedcba9876543210".repeat(4),
+        data_base64: "/9j/4AAQSkZJRg==",
+      },
+      "media-floor-3": {
+        mime: "image/webp" as const,
+        sha256: "a".repeat(64),
+        data_base64: "UklGRh4AAABXRUJQ",
+      },
+    };
+    const envelope = createSnapshotEnvelope({ ok: true }, "2026-05-01T12:00:00.000Z", media);
+    expect(envelope.schema_version).toBe(2);
+    expect(envelope.media).toEqual(media);
+
+    const rawValidated = validateSnapshotEnvelope(envelope);
+    expect(rawValidated).toEqual({ ok: true, value: envelope });
+
+    const structured = validateStructuredSnapshotEnvelope(envelope, () => ok({ ok: true }));
+    expect(structured).toEqual({ ok: true, value: envelope });
+  });
+
+  it("AC-14: strictly rejects malformed media containers, bad media keys, unknown entry fields, invalid mime/sha256/data_base64", () => {
+    for (const badMedia of [null, [], "base64", 123]) {
+      const res = validateSnapshotEnvelope({
+        schema_version: 2,
+        exported_at: "2026-05-01T12:00:00.000Z",
+        payload: {},
+        media: badMedia,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("INVALID_ENVELOPE");
+        expect(res.error.issues[0]?.path).toBe("media");
+      }
+    }
+
+    const detailed = validateSnapshotEnvelope({
+      schema_version: 2,
+      exported_at: "2026-05-01T12:00:00.000Z",
+      payload: {},
+      media: {
+        " bad-id ": {
+          mime: "image/png",
+          sha256: "a".repeat(64),
+          data_base64: "abc",
+        },
+        "m-non-obj": "not-an-object",
+        "m-bad-fields": {
+          mime: "image/gif",
+          sha256: "A".repeat(64),
+          data_base64: "   ",
+          extra_key: true,
+        },
+      },
+    });
+    expect(detailed.ok).toBe(false);
+    if (!detailed.ok) {
+      expect(detailed.error.code).toBe("INVALID_ENVELOPE");
+      const byPath = new Map(detailed.error.issues.map((issue) => [issue.path, issue]));
+      expect(byPath.get("media. bad-id ")?.code).toBe("INVALID_ENVELOPE");
+      expect(byPath.get("media.m-non-obj")?.code).toBe("INVALID_ENVELOPE");
+      expect(byPath.get("media.m-bad-fields.extra_key")).toMatchObject({
+        code: "UNKNOWN_ENVELOPE_FIELD",
+        allowed_fields: ["data_base64", "mime", "sha256"],
+      });
+      expect(byPath.get("media.m-bad-fields.mime")?.code).toBe("INVALID_ENVELOPE");
+      expect(byPath.get("media.m-bad-fields.sha256")?.code).toBe("INVALID_ENVELOPE");
+      expect(byPath.get("media.m-bad-fields.data_base64")?.code).toBe("INVALID_ENVELOPE");
     }
   });
 

@@ -235,6 +235,7 @@ function buildRichScenarioGraph(): CasaOpsGraph {
         { entity_id: "task_quotes", contact_id: "contact_glazier", role: "selected" },
         { entity_id: "gate_external_wait", contact_id: "contact_inspector", role: "selected" },
       ],
+      targets: [],
     },
   };
 }

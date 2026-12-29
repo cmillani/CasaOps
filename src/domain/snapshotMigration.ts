@@ -34,7 +34,50 @@ export interface MigratedSnapshotEnvelope {
   readonly migrated_from_version: number | null;
 }
 
-export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [];
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function migrateV1ToV2Payload(payload: unknown): Result<unknown, SnapshotMigrationStepError> {
+  if (!isPlainObject(payload)) {
+    return err("Snapshot v1 payload must be a non-null JSON object.");
+  }
+
+  const nextPayload: Record<string, unknown> = { ...payload };
+  if (!Object.hasOwn(nextPayload, "fixtures") || nextPayload.fixtures === undefined) {
+    nextPayload.fixtures = {};
+  }
+
+  if (isPlainObject(nextPayload.edges)) {
+    const nextEdges: Record<string, unknown> = { ...nextPayload.edges };
+    if (!Object.hasOwn(nextEdges, "targets") || nextEdges.targets === undefined) {
+      nextEdges.targets = [];
+    }
+    nextPayload.edges = nextEdges;
+  }
+
+  if (!Object.hasOwn(nextPayload, "floor_plans") || nextPayload.floor_plans === undefined) {
+    nextPayload.floor_plans = [];
+  }
+
+  if (!Object.hasOwn(nextPayload, "regions") || nextPayload.regions === undefined) {
+    nextPayload.regions = [];
+  }
+
+  return ok(nextPayload);
+}
+
+export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [
+  {
+    from_version: 1,
+    to_version: 2,
+    migrate: (payload) => migrateV1ToV2Payload(payload),
+  },
+];
 
 function invalidRegistryError(message: string): SnapshotMigrationError {
   return {
@@ -185,7 +228,14 @@ export function migrateSnapshotEnvelope(
       schema_version: targetVersion,
       exported_at: envelope.exported_at,
       payload: currentPayload,
+      ...(envelope.media !== undefined ? { media: envelope.media } : {}),
     },
     migrated_from_version: initialVersion,
   });
+}
+
+export function migrateSnapshot(
+  envelope: SnapshotEnvelope<unknown>,
+): Result<MigratedSnapshotEnvelope, SnapshotMigrationError> {
+  return migrateSnapshotEnvelope(envelope, CASAOPS_SNAPSHOT_MIGRATIONS, SCHEMA_VERSION);
 }

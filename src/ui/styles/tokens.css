@@ -64,6 +64,19 @@
   --color-graph-boundary-bg: #f8fafc;
   --color-graph-boundary-border: #5a687c;
 
+  /* Blueprint map semantic tokens (WCAG AA >= 4.5:1) */
+  --color-map-plan-filter: none;
+  --color-map-wash: rgb(248 250 252 / 0.72);
+  --color-map-focus-ring: #0369a1;
+  --color-map-suggested: #b45309;
+  --color-map-region-stroke: #334155;
+  --color-map-badge-bg: #0f172a;
+  --color-map-badge-fg: #f8fafc;
+  --color-map-placeholder-bg: #e2e8f0;
+  --color-map-handle-bg: #ffffff;
+  --color-map-handle-stroke: #0369a1;
+  --map-tint-alpha: 0.22;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -174,6 +187,19 @@
     --color-graph-bottleneck-ring: #fbbf24;
     --color-graph-boundary-bg: #162032;
     --color-graph-boundary-border: #94a3b8;
+
+    /* Blueprint map semantic tokens (WCAG AA >= 4.5:1) */
+    --color-map-plan-filter: invert(0.92) hue-rotate(180deg) brightness(0.86) contrast(0.95);
+    --color-map-wash: rgb(11 17 32 / 0.76);
+    --color-map-focus-ring: #38bdf8;
+    --color-map-suggested: #fbbf24;
+    --color-map-region-stroke: #cbd5e1;
+    --color-map-badge-bg: #f8fafc;
+    --color-map-badge-fg: #0f172a;
+    --color-map-placeholder-bg: #1e293b;
+    --color-map-handle-bg: #0f172a;
+    --color-map-handle-stroke: #38bdf8;
+    --map-tint-alpha: 0.28;
 
     --shadow-sm: 0 1px 2px rgb(2 6 23 / 0.35);
     --shadow-md: 0 8px 24px rgb(2 6 23 / 0.5);

@@ -204,7 +204,12 @@ function makeDerivedTask(
   };
 }
 
-function makeGraph(partial: Partial<CasaOpsGraph> = {}): CasaOpsGraph {
+function makeGraph(
+  partial: Omit<Partial<CasaOpsGraph>, "edges"> & {
+    readonly edges?: Partial<CasaOpsGraph["edges"]>;
+  } = {},
+): CasaOpsGraph {
+  const { edges, ...rest } = partial;
   return {
     spaces: {},
     gates: {},
@@ -212,6 +217,13 @@ function makeGraph(partial: Partial<CasaOpsGraph> = {}): CasaOpsGraph {
     tasks: {},
     bundles: {},
     contacts: {},
+    fixtures: {},
+    timeline: [],
+    reference_specs: [],
+    cancellation_reviews: [],
+    floor_plans: [],
+    regions: [],
+    ...rest,
     edges: {
       depends_on: [],
       fulfills: [],
@@ -219,11 +231,9 @@ function makeGraph(partial: Partial<CasaOpsGraph> = {}): CasaOpsGraph {
       in_space: [],
       in_bundle: [],
       has_contact: [],
+      targets: [],
+      ...edges,
     },
-    timeline: [],
-    reference_specs: [],
-    cancellation_reviews: [],
-    ...partial,
   };
 }
 

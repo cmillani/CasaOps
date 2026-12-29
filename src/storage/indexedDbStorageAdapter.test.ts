@@ -2,10 +2,11 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalStringify } from "../domain/backupFreshness";
 import { err, ok, type Result } from "../domain/result";
-import type {
-  PayloadNormalizer,
-  SnapshotEnvelope,
-  SnapshotValidationIssue,
+import {
+  type PayloadNormalizer,
+  SCHEMA_VERSION,
+  type SnapshotEnvelope,
+  type SnapshotValidationIssue,
 } from "../domain/snapshot";
 import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
 import type { SyncWatermark } from "../domain/syncState";
@@ -99,7 +100,7 @@ function makeSnapshot(
   }>,
 ): SnapshotEnvelope<SyntheticPayload> {
   return {
-    schema_version: overrides?.schema_version ?? 1,
+    schema_version: overrides?.schema_version ?? SCHEMA_VERSION,
     exported_at: overrides?.exported_at ?? "2026-04-01T10:00:00.000Z",
     payload: {
       label: overrides?.label ?? "Synthetic Project Alpha",
@@ -404,7 +405,7 @@ describe("IndexedDbStorageAdapter", () => {
       // Seed corrupt current record and corrupt meta
       await rawPut(idb, dbName, "snapshots", "current", {
         envelope: {
-          schema_version: 1,
+          schema_version: SCHEMA_VERSION,
           exported_at: "2026-04-01T00:00:00.000Z",
           payload: { label: "", items: "not-an-array", notes: 42 },
         },

@@ -3,6 +3,7 @@ import { err, ok } from "./result";
 import { SCHEMA_VERSION, type SnapshotEnvelope } from "./snapshot";
 import {
   CASAOPS_SNAPSHOT_MIGRATIONS,
+  migrateSnapshot,
   migrateSnapshotEnvelope,
   type SnapshotMigrationRegistry,
 } from "./snapshotMigration";
@@ -19,9 +20,98 @@ function makeEnvelope(
   };
 }
 
-describe("migrateSnapshotEnvelope (AC-6)", () => {
-  it("exports an empty v1 CASAOPS_SNAPSHOT_MIGRATIONS registry", () => {
-    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toEqual([]);
+describe("migrateSnapshotEnvelope (AC-1 & AC-6)", () => {
+  it("registers the v1 -> v2 migration step in CASAOPS_SNAPSHOT_MIGRATIONS", () => {
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toHaveLength(1);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.from_version).toBe(1);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.to_version).toBe(2);
+  });
+
+  it("AC-1: migrates a v1 snapshot to v2 with empty fixtures, targets, floor_plans, regions without mutating input, and is idempotent on v2", () => {
+    const v1Payload = Object.freeze({
+      spaces: Object.freeze({
+        s1: Object.freeze({
+          id: "s1",
+          title: "Kitchen",
+          description: "",
+          parent_id: null,
+          created_at: "2026-05-01T12:00:00Z",
+          updated_at: "2026-05-01T12:00:00Z",
+        }),
+      }),
+      gates: Object.freeze({}),
+      deliverables: Object.freeze({}),
+      tasks: Object.freeze({}),
+      bundles: Object.freeze({}),
+      contacts: Object.freeze({}),
+      edges: Object.freeze({
+        depends_on: Object.freeze([]),
+        fulfills: Object.freeze([]),
+        advances: Object.freeze([]),
+        in_space: Object.freeze([]),
+        in_bundle: Object.freeze([]),
+        has_contact: Object.freeze([]),
+      }),
+      timeline: Object.freeze([]),
+      reference_specs: Object.freeze([]),
+      cancellation_reviews: Object.freeze([]),
+    });
+    const v1Envelope = makeEnvelope(1, v1Payload, "2026-05-01T12:00:00Z");
+
+    const migrated = migrateSnapshot(v1Envelope);
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+
+    expect(migrated.value.migrated_from_version).toBe(1);
+    expect(migrated.value.envelope.schema_version).toBe(2);
+    expect(migrated.value.envelope.exported_at).toBe("2026-05-01T12:00:00Z");
+    expect(migrated.value.envelope.payload).toEqual({
+      ...v1Payload,
+      fixtures: {},
+      edges: {
+        ...v1Payload.edges,
+        targets: [],
+      },
+      floor_plans: [],
+      regions: [],
+    });
+
+    // Re-running on v2 is a pure idempotent no-op
+    const secondPass = migrateSnapshot(migrated.value.envelope);
+    expect(secondPass.ok).toBe(true);
+    if (!secondPass.ok) return;
+    expect(secondPass.value.migrated_from_version).toBeNull();
+    expect(secondPass.value.envelope).toBe(migrated.value.envelope);
+  });
+
+  it("AC-1: rejects non-object v1 payloads cleanly during v1 -> v2 migration", () => {
+    const result = migrateSnapshot(makeEnvelope(1, "corrupted-payload"));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("MIGRATION_FAILED");
+      expect(result.error.from_version).toBe(1);
+      expect(result.error.to_version).toBe(2);
+    }
+  });
+
+  it("preserves optional envelope media across multi-version migrations", () => {
+    const media = {
+      m1: { mime: "image/png" as const, sha256: "a".repeat(64), data_base64: "iVBORw0KGgo=" },
+    };
+    const envelope: SnapshotEnvelope<unknown> = {
+      schema_version: 2,
+      exported_at: "2026-05-01T12:00:00Z",
+      payload: { ok: true },
+      media,
+    };
+    const registry: SnapshotMigrationRegistry = [
+      { from_version: 2, to_version: 3, migrate: (p) => ok(p) },
+    ];
+    const result = migrateSnapshotEnvelope(envelope, registry, 3);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.envelope.schema_version).toBe(3);
+    expect(result.value.envelope.media).toEqual(media);
   });
 
   it("returns envelope unmodified with migrated_from_version null when already at targetVersion", () => {

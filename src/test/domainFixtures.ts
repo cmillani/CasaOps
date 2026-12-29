@@ -6,11 +6,15 @@ import type {
   Contact,
   Deliverable,
   EntityId,
+  Fixture,
+  FloorPlan,
   Gate,
   GraphEdges,
   IsoTimestamp,
+  MediaRef,
   MutationContext,
   ReferenceSpec,
+  Region,
   Space,
   Task,
   TimelineEntry,
@@ -122,6 +126,74 @@ export function makeContact(id: EntityId, overrides: Partial<Omit<Contact, "id">
   };
 }
 
+export function makeFixture(
+  id: EntityId,
+  spaceId: EntityId,
+  overrides: Partial<Omit<Fixture, "id" | "space_id">> = {},
+): Fixture {
+  return {
+    id,
+    title: `Fixture ${id}`,
+    kind: "appliance",
+    space_id: spaceId,
+    created_at: DEFAULT_NOW,
+    updated_at: DEFAULT_NOW,
+    ...overrides,
+  };
+}
+
+export const SYNTHETIC_SHA256 = "a".repeat(64);
+
+export function makeMediaRef(
+  id: EntityId,
+  overrides: Partial<Omit<MediaRef, "id">> = {},
+): MediaRef {
+  return {
+    id,
+    sha256: SYNTHETIC_SHA256,
+    mime: "image/png",
+    width: 1200,
+    height: 800,
+    byte_size: 4096,
+    ...overrides,
+  };
+}
+
+export function makeFloorPlan(
+  id: EntityId,
+  order: number,
+  overrides: Partial<Omit<FloorPlan, "id" | "order">> = {},
+): FloorPlan {
+  return {
+    id,
+    label: `Floor ${id}`,
+    order,
+    media: makeMediaRef(`media_${id}`),
+    ...overrides,
+  };
+}
+
+export function makeRegion(
+  id: EntityId,
+  floorId: EntityId,
+  overrides: Partial<Omit<Region, "id" | "floor_id">> = {},
+): Region {
+  return {
+    id,
+    floor_id: floorId,
+    kind: "room",
+    polygon: [
+      [0.1, 0.1],
+      [0.5, 0.1],
+      [0.5, 0.5],
+      [0.1, 0.5],
+    ],
+    label: `Region ${id}`,
+    status: "confirmed",
+    ...overrides,
+  };
+}
+
 export type EntityCollectionInput<T extends { readonly id: EntityId }> =
   readonly T[] | Readonly<Record<EntityId, T>>;
 
@@ -132,10 +204,13 @@ export interface TestGraphInput {
   readonly tasks?: EntityCollectionInput<Task>;
   readonly bundles?: EntityCollectionInput<Bundle>;
   readonly contacts?: EntityCollectionInput<Contact>;
+  readonly fixtures?: EntityCollectionInput<Fixture>;
   readonly edges?: Partial<GraphEdges>;
   readonly timeline?: readonly TimelineEntry[];
   readonly reference_specs?: readonly ReferenceSpec[];
   readonly cancellation_reviews?: readonly CancellationReview[];
+  readonly floor_plans?: readonly FloorPlan[];
+  readonly regions?: readonly Region[];
 }
 
 function isEntityArray<T extends { readonly id: EntityId }>(
@@ -169,6 +244,7 @@ export function buildTestGraph(partial: TestGraphInput = {}): CasaOpsGraph {
     tasks: { ...base.tasks, ...toEntityRecord(partial.tasks) },
     bundles: { ...base.bundles, ...toEntityRecord(partial.bundles) },
     contacts: { ...base.contacts, ...toEntityRecord(partial.contacts) },
+    fixtures: { ...base.fixtures, ...toEntityRecord(partial.fixtures) },
     edges: {
       depends_on: [...(partial.edges?.depends_on ?? base.edges.depends_on)],
       fulfills: [...(partial.edges?.fulfills ?? base.edges.fulfills)],
@@ -176,10 +252,13 @@ export function buildTestGraph(partial: TestGraphInput = {}): CasaOpsGraph {
       in_space: [...(partial.edges?.in_space ?? base.edges.in_space)],
       in_bundle: [...(partial.edges?.in_bundle ?? base.edges.in_bundle)],
       has_contact: [...(partial.edges?.has_contact ?? base.edges.has_contact)],
+      targets: [...(partial.edges?.targets ?? base.edges.targets)],
     },
     timeline: [...(partial.timeline ?? base.timeline)],
     reference_specs: [...(partial.reference_specs ?? base.reference_specs)],
     cancellation_reviews: [...(partial.cancellation_reviews ?? base.cancellation_reviews)],
+    floor_plans: [...(partial.floor_plans ?? base.floor_plans)],
+    regions: [...(partial.regions ?? base.regions)],
   };
 }
 

@@ -7,11 +7,20 @@ import {
   makeBundle,
   makeContact,
   makeDeliverable,
+  makeFixture,
+  makeFloorPlan,
   makeGate,
+  makeRegion,
   makeSpace,
   makeTask,
 } from "../../test/domainFixtures";
-import type { CasaOpsGraph, DeleteChildrenPolicy, EntityId } from "../types";
+import type {
+  CasaOpsGraph,
+  DeleteChildrenPolicy,
+  DeleteEntityOptions,
+  DeleteFixturesPolicy,
+  EntityId,
+} from "../types";
 import { deleteEntity, simulateDeleteImpact } from "./delete";
 
 const LATER_NOW = "2026-04-20T15:30:00Z";
@@ -23,14 +32,15 @@ function countAllEdges(graph: CasaOpsGraph): number {
     graph.edges.advances.length +
     graph.edges.in_space.length +
     graph.edges.in_bundle.length +
-    graph.edges.has_contact.length
+    graph.edges.has_contact.length +
+    graph.edges.targets.length
   );
 }
 
 function expectImpactMatchesDeleteDelta(
   before: CasaOpsGraph,
   entityId: EntityId,
-  options?: { readonly children_policy?: DeleteChildrenPolicy },
+  options?: DeleteEntityOptions,
 ): CasaOpsGraph {
   const beforeSnapshot = structuredClone(before);
   const impactResult = simulateDeleteImpact(before, entityId, options);
@@ -471,6 +481,9 @@ describe("simulateDeleteImpact and deleteEntity", () => {
           direct_child_ids: ["S_A", "S_B"],
           reparented_child_ids: [],
           affected_dependent_ids: [],
+          affected_fixture_ids: [],
+          unbound_region_ids: [],
+          cleared_floor_ids: [],
           removed_edge_count: 0,
           removed_timeline_count: 0,
           removed_spec_count: 0,
@@ -641,6 +654,9 @@ describe("simulateDeleteImpact and deleteEntity", () => {
           direct_child_ids: ["T_DEFERRED", "T_DONE", "T_TODO"],
           reparented_child_ids: [],
           affected_dependent_ids: ["D1"],
+          affected_fixture_ids: [],
+          unbound_region_ids: [],
+          cleared_floor_ids: [],
           removed_edge_count: 0,
           removed_timeline_count: 0,
           removed_spec_count: 0,
@@ -767,6 +783,9 @@ describe("simulateDeleteImpact and deleteEntity", () => {
           direct_child_ids: ["S_MID"],
           reparented_child_ids: [],
           affected_dependent_ids: [],
+          affected_fixture_ids: [],
+          unbound_region_ids: [],
+          cleared_floor_ids: [],
           removed_edge_count: 2,
           removed_timeline_count: 2,
           removed_spec_count: 1,
@@ -864,6 +883,9 @@ describe("simulateDeleteImpact and deleteEntity", () => {
           direct_child_ids: ["T_CHILD"],
           reparented_child_ids: [],
           affected_dependent_ids: ["D_SURV", "T_SURV"],
+          affected_fixture_ids: [],
+          unbound_region_ids: [],
+          cleared_floor_ids: [],
           removed_edge_count: 9,
           removed_timeline_count: 2,
           removed_spec_count: 1,
@@ -1006,6 +1028,283 @@ describe("simulateDeleteImpact and deleteEntity", () => {
 
       const afterGateDelete = expectImpactMatchesDeleteDelta(afterTaskDelete, "G_DEL");
       expect(afterGateDelete.timeline).toEqual(afterTaskDelete.timeline);
+    });
+  });
+
+  describe("AC-2: Space fixture/item policies, region unbinding, FloorPlan clearing, and Fixture deletion", () => {
+    it("rejects deleting a Space with fixtures under default fixtures_policy (including cascade descendants) with sorted fixture_ids", () => {
+      const graph = buildTestGraph({
+        spaces: [
+          makeSpace("S_FLOOR", { title: "Ground Floor" }),
+          makeSpace("S_DINING", { title: "Dining", parent_id: "S_FLOOR" }),
+          makeSpace("S_KITCHEN", { title: "Kitchen" }),
+        ],
+        fixtures: [
+          makeFixture("FX_B", "S_DINING", { title: "Dining Pendant" }),
+          makeFixture("FX_A", "S_FLOOR", { title: "Entry Bench" }),
+          makeFixture("FX_KEEP", "S_KITCHEN", { title: "Fridge" }),
+        ],
+        floor_plans: [makeFloorPlan("FP_1", 0, { space_id: "S_FLOOR" })],
+        regions: [
+          makeRegion("REG_DINING", "FP_1", { kind: "room", bound_entity_id: "S_DINING" }),
+          makeRegion("REG_FX_B", "FP_1", { kind: "component", bound_entity_id: "FX_B" }),
+        ],
+      });
+
+      const sim = simulateDeleteImpact(graph, "S_FLOOR", { children_policy: "cascade" });
+      expect(sim.ok).toBe(true);
+      if (sim.ok) {
+        expect(sim.value.allowed).toBe(false);
+        expect(sim.value.blocked_reason).toBe("SPACE_HAS_FIXTURES");
+        expect(sim.value.affected_fixture_ids).toEqual(["FX_A", "FX_B"]);
+        expect(sim.value.unbound_region_ids).toEqual(["REG_DINING"]);
+        expect(sim.value.cleared_floor_ids).toEqual(["FP_1"]);
+      }
+
+      const del = deleteEntity(graph, "S_FLOOR", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+      });
+      expect(del.ok).toBe(false);
+      if (!del.ok) {
+        expect(del.error.code).toBe("SPACE_HAS_FIXTURES");
+        expect(del.error.entity_id).toBe("S_FLOOR");
+        expect(del.error.fixture_ids).toEqual(["FX_A", "FX_B"]);
+      }
+    });
+
+    it("moves fixtures and deduplicates re-pointed IN_SPACE items while unbinding room regions and clearing FloorPlan.space_id", () => {
+      const graph = buildTestGraph({
+        spaces: [
+          makeSpace("S_WING", { title: "East Wing" }),
+          makeSpace("S_DINING", { title: "Dining", parent_id: "S_WING" }),
+          makeSpace("S_KITCHEN", { title: "Kitchen" }),
+        ],
+        deliverables: [
+          makeDeliverable("D_BOTH", { title: "Shared Flooring" }),
+          makeDeliverable("D_DINING_ONLY", { title: "Dining Table" }),
+        ],
+        tasks: [makeTask("T_LIGHT", { title: "Hang Pendant" })],
+        fixtures: [
+          makeFixture("FX_PENDANT", "S_DINING", { title: "Pendant Light", kind: "lighting" }),
+          makeFixture("FX_BENCH", "S_WING", { title: "Wing Bench", kind: "furniture" }),
+        ],
+        edges: {
+          in_space: [
+            { entity_id: "D_BOTH", space_id: "S_KITCHEN" },
+            { entity_id: "D_BOTH", space_id: "S_DINING" },
+            { entity_id: "D_DINING_ONLY", space_id: "S_DINING" },
+            { entity_id: "T_LIGHT", space_id: "S_WING" },
+          ],
+          targets: [{ deliverable_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" }],
+        },
+        floor_plans: [
+          makeFloorPlan("FP_1", 0, { space_id: "S_WING" }),
+          makeFloorPlan("FP_2", 1, { space_id: "S_KITCHEN" }),
+        ],
+        regions: [
+          makeRegion("REG_DINING", "FP_1", { kind: "room", bound_entity_id: "S_DINING" }),
+          makeRegion("REG_KITCHEN", "FP_1", { kind: "room", bound_entity_id: "S_KITCHEN" }),
+          makeRegion("REG_PENDANT", "FP_1", { kind: "component", bound_entity_id: "FX_PENDANT" }),
+        ],
+      });
+
+      const options = {
+        children_policy: "cascade" as const,
+        fixtures_policy: "move" as const,
+        move_fixtures_to: "S_KITCHEN",
+        move_items_to: "S_KITCHEN",
+      };
+
+      const sim = simulateDeleteImpact(graph, "S_WING", options);
+      expect(sim.ok).toBe(true);
+      if (sim.ok) {
+        expect(sim.value.allowed).toBe(true);
+        expect(sim.value.deleted_ids).toEqual(["S_DINING", "S_WING"]);
+        expect(sim.value.affected_fixture_ids).toEqual(["FX_BENCH", "FX_PENDANT"]);
+        expect(sim.value.unbound_region_ids).toEqual(["REG_DINING"]);
+        expect(sim.value.cleared_floor_ids).toEqual(["FP_1"]);
+        // Only the deduplicated duplicate edge D_BOTH -> S_DINING is removed
+        expect(sim.value.removed_edge_count).toBe(1);
+      }
+
+      const after = expectImpactMatchesDeleteDelta(graph, "S_WING", options);
+      expect(Object.keys(after.spaces)).toEqual(["S_KITCHEN"]);
+      // Fixtures moved with updated timestamps; component region remains bound!
+      expect(after.fixtures.FX_PENDANT?.space_id).toBe("S_KITCHEN");
+      expect(after.fixtures.FX_PENDANT?.updated_at).toBe(LATER_NOW);
+      expect(after.fixtures.FX_BENCH?.space_id).toBe("S_KITCHEN");
+      expect(after.edges.targets).toEqual([
+        { deliverable_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" },
+      ]);
+      // IN_SPACE edges re-pointed & deduplicated
+      expect(after.edges.in_space).toEqual([
+        { entity_id: "D_BOTH", space_id: "S_KITCHEN" },
+        { entity_id: "D_DINING_ONLY", space_id: "S_KITCHEN" },
+        { entity_id: "T_LIGHT", space_id: "S_KITCHEN" },
+      ]);
+      // Room region unbound (key omitted), other regions untouched
+      const diningReg = after.regions.find((r) => r.id === "REG_DINING");
+      expect(diningReg).toBeDefined();
+      expect(Object.hasOwn(diningReg ?? {}, "bound_entity_id")).toBe(false);
+      expect(after.regions.find((r) => r.id === "REG_KITCHEN")?.bound_entity_id).toBe("S_KITCHEN");
+      expect(after.regions.find((r) => r.id === "REG_PENDANT")?.bound_entity_id).toBe("FX_PENDANT");
+      // FloorPlan.space_id cleared on FP_1 (key omitted), kept on FP_2
+      const fp1 = after.floor_plans.find((f) => f.id === "FP_1");
+      expect(fp1).toBeDefined();
+      expect(Object.hasOwn(fp1 ?? {}, "space_id")).toBe(false);
+      expect(after.floor_plans.find((f) => f.id === "FP_2")?.space_id).toBe("S_KITCHEN");
+    });
+
+    it("deletes affected fixtures under fixtures_policy: 'delete', removing TARGETS edges, unbinding component & room regions, and keeping IN_SPACE items without move_items_to", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S_DINING"), makeSpace("S_KITCHEN")],
+        deliverables: [makeDeliverable("D_TABLE")],
+        fixtures: [makeFixture("FX_TABLE", "S_DINING"), makeFixture("FX_FRIDGE", "S_KITCHEN")],
+        edges: {
+          in_space: [{ entity_id: "D_TABLE", space_id: "S_DINING" }],
+          targets: [{ deliverable_id: "D_TABLE", fixture_id: "FX_TABLE" }],
+        },
+        floor_plans: [makeFloorPlan("FP_1", 0, { space_id: "S_DINING" })],
+        regions: [
+          makeRegion("REG_DINING", "FP_1", { kind: "room", bound_entity_id: "S_DINING" }),
+          makeRegion("REG_TABLE", "FP_1", { kind: "component", bound_entity_id: "FX_TABLE" }),
+        ],
+      });
+
+      const options = { fixtures_policy: "delete" as const };
+      const sim = simulateDeleteImpact(graph, "S_DINING", options);
+      expect(sim.ok).toBe(true);
+      if (sim.ok) {
+        expect(sim.value.allowed).toBe(true);
+        expect(sim.value.deleted_ids).toEqual(["FX_TABLE", "S_DINING"]);
+        expect(sim.value.affected_fixture_ids).toEqual(["FX_TABLE"]);
+        expect(sim.value.unbound_region_ids).toEqual(["REG_DINING", "REG_TABLE"]);
+        expect(sim.value.cleared_floor_ids).toEqual(["FP_1"]);
+        expect(sim.value.removed_edge_count).toBe(2);
+      }
+
+      const after = expectImpactMatchesDeleteDelta(graph, "S_DINING", options);
+      expect(Object.keys(after.spaces)).toEqual(["S_KITCHEN"]);
+      expect(Object.keys(after.fixtures)).toEqual(["FX_FRIDGE"]);
+      // Deliverable itself is kept; its IN_SPACE and TARGETS edges are removed
+      expect(after.deliverables.D_TABLE).toBeDefined();
+      expect(after.edges.in_space).toEqual([]);
+      expect(after.edges.targets).toEqual([]);
+      // Both room and component regions kept as unbound
+      expect(after.regions).toHaveLength(2);
+      for (const region of after.regions) {
+        expect(Object.hasOwn(region, "bound_entity_id")).toBe(false);
+      }
+    });
+
+    it("rejects invalid fixtures_policy, missing/invalid/deleted move_fixtures_to, and invalid/deleted move_items_to", () => {
+      const graph = buildTestGraph({
+        spaces: [
+          makeSpace("S_DEL"),
+          makeSpace("S_CHILD", { parent_id: "S_DEL" }),
+          makeSpace("S_OK"),
+        ],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S_DEL")],
+      });
+
+      const badPolicy = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        fixtures_policy: "invalid" as unknown as DeleteFixturesPolicy,
+      });
+      expect(badPolicy.ok).toBe(false);
+      if (!badPolicy.ok) expect(badPolicy.error.code).toBe("INVALID_FIELD");
+
+      const missingTarget = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+        fixtures_policy: "move",
+      });
+      expect(missingTarget.ok).toBe(false);
+      if (!missingTarget.ok) expect(missingTarget.error.code).toBe("INVALID_FIELD");
+
+      const unknownTarget = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+        fixtures_policy: "move",
+        move_fixtures_to: "S_MISSING",
+      });
+      expect(unknownTarget.ok).toBe(false);
+      if (!unknownTarget.ok) expect(unknownTarget.error.code).toBe("ENTITY_NOT_FOUND");
+
+      const wrongTypeTarget = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+        fixtures_policy: "move",
+        move_fixtures_to: "D1",
+      });
+      expect(wrongTypeTarget.ok).toBe(false);
+      if (!wrongTypeTarget.ok) expect(wrongTypeTarget.error.code).toBe("INVALID_EDGE_ENDPOINT");
+
+      const deletedDescendantTarget = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+        fixtures_policy: "move",
+        move_fixtures_to: "S_CHILD",
+      });
+      expect(deletedDescendantTarget.ok).toBe(false);
+      if (!deletedDescendantTarget.ok)
+        expect(deletedDescendantTarget.error.code).toBe("INVALID_FIELD");
+
+      const badMoveItems = deleteEntity(graph, "S_DEL", createTestContext(LATER_NOW), {
+        children_policy: "cascade",
+        fixtures_policy: "delete",
+        move_items_to: "S_DEL",
+      });
+      expect(badMoveItems.ok).toBe(false);
+      if (!badMoveItems.ok) expect(badMoveItems.error.code).toBe("INVALID_FIELD");
+    });
+
+    it("deletes a Fixture directly, removing its TARGETS edges and unbinding (while keeping) its component region", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S1"), makeFixture("FX2", "S1")],
+        edges: {
+          targets: [
+            { deliverable_id: "D1", fixture_id: "FX1" },
+            { deliverable_id: "D1", fixture_id: "FX2" },
+          ],
+        },
+        floor_plans: [makeFloorPlan("FP1", 0)],
+        regions: [
+          makeRegion("REG_FX1", "FP1", { kind: "component", bound_entity_id: "FX1" }),
+          makeRegion("REG_FX2", "FP1", { kind: "component", bound_entity_id: "FX2" }),
+        ],
+      });
+
+      const sim = simulateDeleteImpact(graph, "FX1");
+      expect(sim.ok).toBe(true);
+      if (sim.ok) {
+        expect(sim.value.allowed).toBe(true);
+        expect(sim.value.deleted_ids).toEqual(["FX1"]);
+        expect(sim.value.unbound_region_ids).toEqual(["REG_FX1"]);
+        expect(sim.value.removed_edge_count).toBe(1);
+      }
+
+      const after = expectImpactMatchesDeleteDelta(graph, "FX1");
+      expect(Object.keys(after.fixtures)).toEqual(["FX2"]);
+      expect(after.edges.targets).toEqual([{ deliverable_id: "D1", fixture_id: "FX2" }]);
+      const unbound = after.regions.find((r) => r.id === "REG_FX1");
+      expect(unbound).toBeDefined();
+      expect(Object.hasOwn(unbound ?? {}, "bound_entity_id")).toBe(false);
+      expect(after.regions.find((r) => r.id === "REG_FX2")?.bound_entity_id).toBe("FX2");
+    });
+
+    it("removes TARGETS edges when deleting a Deliverable while keeping the targeted Fixture", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S1")],
+        edges: {
+          targets: [{ deliverable_id: "D1", fixture_id: "FX1" }],
+        },
+      });
+
+      const after = expectImpactMatchesDeleteDelta(graph, "D1");
+      expect(after.deliverables.D1).toBeUndefined();
+      expect(after.fixtures.FX1).toBeDefined();
+      expect(after.edges.targets).toEqual([]);
     });
   });
 });

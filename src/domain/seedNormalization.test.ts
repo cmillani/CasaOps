@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { normalizeCasaOpsSeedPayload } from "./seedNormalization";
 import type { NormalizationContext, SnapshotValidationIssue } from "./snapshot";
+import { migrateSnapshot } from "./snapshotMigration";
 import type { CasaOpsGraph, SystemTimelineEvent } from "./types";
 import { validateGraph } from "./validate";
 
-const DEFAULT_CTX: NormalizationContext = {
+const V1_CTX: NormalizationContext = {
   exported_at: "2026-10-01T12:00:00Z",
   source_version: 1,
+};
+
+const DEFAULT_CTX: NormalizationContext = {
+  exported_at: "2026-10-01T12:00:00Z",
+  source_version: 2,
 };
 
 function deepFreeze<T>(value: T): T {
@@ -135,6 +141,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         updated_at: ts,
       },
     },
+    fixtures: {},
     edges: {
       in_space: [{ entity_id: "deliv-shower", space_id: "space-bath-1" }],
       depends_on: [
@@ -151,6 +158,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         { entity_id: "bundle-glazing", contact_id: "contact-glazier-a", role: "selected" },
         { entity_id: "task-quote-glazing", contact_id: "contact-glazier-a", role: null },
       ],
+      targets: [],
     },
     timeline: [
       {
@@ -249,16 +257,18 @@ function createCanonicalGraph(): CasaOpsGraph {
         dismissed_at: null,
       },
     ],
+    floor_plans: [],
+    regions: [],
   };
 }
 
 describe("normalizeCasaOpsSeedPayload", () => {
   describe("version scope and non-object inputs", () => {
-    it("returns payload untouched when ctx.source_version > 1", () => {
+    it("returns payload untouched when ctx.source_version > 2", () => {
       const raw = { spaces: { s1: { title: "Bath 1", future_field: true } } };
       const result = normalizeCasaOpsSeedPayload(raw, {
         exported_at: "2026-10-01T12:00:00Z",
-        source_version: 2,
+        source_version: 3,
       });
 
       expect(result.payload).toBe(raw);
@@ -297,7 +307,7 @@ describe("normalizeCasaOpsSeedPayload", () => {
   });
 
   describe("§5.2 synthetic Day-1 seed normalization", () => {
-    it("normalizes the §5.2 synthetic Day-1 seed and passes validateGraph with defaults_applied: true", () => {
+    it("normalizes the §5.2 synthetic Day-1 v1 seed, migrates to v2, and passes validateGraph with defaults_applied: true", () => {
       const dayOneSeed = deepFreeze({
         spaces: {
           "space-bath-1": { title: "Bath 1" },
@@ -364,12 +374,20 @@ describe("normalizeCasaOpsSeedPayload", () => {
         },
       });
 
-      const norm = normalizeCasaOpsSeedPayload(dayOneSeed, DEFAULT_CTX);
+      const norm = normalizeCasaOpsSeedPayload(dayOneSeed, V1_CTX);
 
       expect(norm.defaults_applied).toBe(true);
       expect(norm.issues).toEqual([]);
 
-      const validated = validateGraph(norm.payload);
+      const migrated = migrateSnapshot({
+        schema_version: 1,
+        exported_at: V1_CTX.exported_at,
+        payload: norm.payload,
+      });
+      expect(migrated.ok).toBe(true);
+      if (!migrated.ok) return;
+
+      const validated = validateGraph(migrated.value.envelope.payload);
       expect(validated.ok).toBe(true);
       if (!validated.ok) return;
 
@@ -436,7 +454,9 @@ describe("normalizeCasaOpsSeedPayload", () => {
         created_at: "2026-10-01T12:00:00Z",
         updated_at: "2026-10-01T12:00:00Z",
       });
+      expect(graph.fixtures).toEqual({});
       expect(graph.edges.advances).toEqual([]);
+      expect(graph.edges.targets).toEqual([]);
       expect(graph.edges.has_contact).toEqual([
         { entity_id: "bundle-glazing", contact_id: "contact-glazier-a", role: "selected" },
         { entity_id: "task-quote-glazing", contact_id: "contact-glazier-a", role: null },
@@ -444,6 +464,8 @@ describe("normalizeCasaOpsSeedPayload", () => {
       expect(graph.timeline).toEqual([]);
       expect(graph.reference_specs).toEqual([]);
       expect(graph.cancellation_reviews).toEqual([]);
+      expect(graph.floor_plans).toEqual([]);
+      expect(graph.regions).toEqual([]);
     });
   });
 
@@ -464,6 +486,7 @@ describe("normalizeCasaOpsSeedPayload", () => {
           tasks: {},
           bundles: {},
           contacts: {},
+          fixtures: {},
           edges: {
             depends_on: [],
             fulfills: [],
@@ -471,10 +494,13 @@ describe("normalizeCasaOpsSeedPayload", () => {
             in_space: [],
             in_bundle: [],
             has_contact: [],
+            targets: [],
           },
           timeline: [],
           reference_specs: [],
           cancellation_reviews: [],
+          floor_plans: [],
+          regions: [],
         });
       }
     });
@@ -628,10 +654,13 @@ describe("normalizeCasaOpsSeedPayload", () => {
         tasks: {},
         bundles: {},
         contacts: {},
+        fixtures: {},
         edges: null,
         timeline: "bad",
         reference_specs: {},
         cancellation_reviews: null,
+        floor_plans: "bad",
+        regions: null,
       });
       const norm = normalizeCasaOpsSeedPayload(nullProto, DEFAULT_CTX);
 
@@ -642,6 +671,8 @@ describe("normalizeCasaOpsSeedPayload", () => {
       expect(payload.timeline).toBe("bad");
       expect(payload.reference_specs).toEqual({});
       expect(payload.cancellation_reviews).toBeNull();
+      expect(payload.floor_plans).toBe("bad");
+      expect(payload.regions).toBeNull();
     });
 
     it("never defaults required fields across all 6 entity types", () => {
@@ -1038,6 +1069,99 @@ describe("normalizeCasaOpsSeedPayload", () => {
         (issue) => issue.code === "G_PREC_CYCLE" && issue.path === "g_prec",
       );
       expect(cycleIssue).toBeDefined();
+    });
+
+    it("normalizes v2 fixtures, targets, floor_plans (including media.remote), and regions while stripping unknown keys", () => {
+      const rawV2 = {
+        spaces: {
+          "space-kitchen": { title: "Kitchen" },
+        },
+        deliverables: {
+          "deliv-fridge": { title: "Install Fridge", status: "planned", priority: "P1" },
+        },
+        fixtures: {
+          "fix-fridge": {
+            title: "Fridge",
+            kind: "appliance",
+            space_id: "space-kitchen",
+            bogus_fix: 1,
+          },
+        },
+        edges: {
+          targets: [
+            {
+              deliverable_id: "deliv-fridge",
+              fixture_id: "fix-fridge",
+              bogus_edge: true,
+            },
+          ],
+        },
+        floor_plans: [
+          {
+            id: "floor-1",
+            label: "Ground Floor",
+            order: 0,
+            space_id: "space-kitchen",
+            bogus_floor: "x",
+            media: {
+              id: "media-1",
+              sha256: "a".repeat(64),
+              mime: "image/png",
+              width: 1000,
+              height: 800,
+              byte_size: 4096,
+              bogus_media: 2,
+              remote: {
+                provider: "firebase_storage",
+                path: "households/h1/media/aaa",
+                bogus_remote: 3,
+              },
+            },
+          },
+          "non-object-floor",
+        ],
+        regions: [
+          {
+            id: "reg-1",
+            floor_id: "floor-1",
+            kind: "room",
+            polygon: [
+              [0.1, 0.1],
+              [0.5, 0.1],
+              [0.5, 0.5],
+              [0.1, 0.5],
+            ],
+            label: "Kitchen",
+            status: "confirmed",
+            bound_entity_id: "space-kitchen",
+            bogus_region: "y",
+          },
+          42,
+        ],
+      };
+
+      const norm = normalizeCasaOpsSeedPayload(rawV2, DEFAULT_CTX);
+      expect(norm.defaults_applied).toBe(true);
+      expect(norm.issues.map((i) => i.path)).toEqual([
+        "fixtures.fix-fridge.bogus_fix",
+        "edges.targets[0].bogus_edge",
+        "floor_plans[0].bogus_floor",
+        "floor_plans[0].media.bogus_media",
+        "floor_plans[0].media.remote.bogus_remote",
+        "regions[0].bogus_region",
+      ]);
+      const payload = norm.payload as Record<string, unknown>;
+      const fixtures = payload.fixtures as Record<string, Record<string, unknown>>;
+      expect(fixtures["fix-fridge"]).toEqual({
+        id: "fix-fridge",
+        title: "Fridge",
+        kind: "appliance",
+        space_id: "space-kitchen",
+        created_at: "2026-10-01T12:00:00Z",
+        updated_at: "2026-10-01T12:00:00Z",
+      });
+      expect((payload.floor_plans as unknown[])[1]).toBe("non-object-floor");
+      expect((payload.regions as unknown[])[1]).toBe(42);
     });
   });
 });

@@ -11,6 +11,7 @@ import type {
   EntityId,
   EntityType,
   ExecutionType,
+  Fixture,
   Gate,
   HasContactEdge,
   MutationContext,
@@ -61,6 +62,7 @@ export function createEmptyGraph(): CasaOpsGraph {
     tasks: {},
     bundles: {},
     contacts: {},
+    fixtures: {},
     edges: {
       depends_on: [],
       fulfills: [],
@@ -68,10 +70,13 @@ export function createEmptyGraph(): CasaOpsGraph {
       in_space: [],
       in_bundle: [],
       has_contact: [],
+      targets: [],
     },
     timeline: [],
     reference_specs: [],
     cancellation_reviews: [],
+    floor_plans: [],
+    regions: [],
   };
 }
 
@@ -97,7 +102,8 @@ export type EntityLookup =
   | { readonly type: "deliverable"; readonly entity: Deliverable }
   | { readonly type: "task"; readonly entity: Task }
   | { readonly type: "bundle"; readonly entity: CasaOpsGraph["bundles"][EntityId] }
-  | { readonly type: "contact"; readonly entity: CasaOpsGraph["contacts"][EntityId] };
+  | { readonly type: "contact"; readonly entity: CasaOpsGraph["contacts"][EntityId] }
+  | { readonly type: "fixture"; readonly entity: Fixture };
 
 export function getEntity(graph: CasaOpsGraph, id: EntityId): EntityLookup | null {
   const space = getOwnRecordValue(graph.spaces, id);
@@ -123,6 +129,10 @@ export function getEntity(graph: CasaOpsGraph, id: EntityId): EntityLookup | nul
   const contact = getOwnRecordValue(graph.contacts, id);
   if (contact !== undefined) {
     return { type: "contact", entity: contact };
+  }
+  const fixture = getOwnRecordValue(graph.fixtures, id);
+  if (fixture !== undefined) {
+    return { type: "fixture", entity: fixture };
   }
   return null;
 }
@@ -264,6 +274,7 @@ export interface GraphIndex {
   readonly spaceChildren: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly gateChildren: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly taskChildren: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly spaceFixtures: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly dependsOnTargets: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly dependsOnDependents: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly fulfillsDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>;
@@ -276,6 +287,8 @@ export interface GraphIndex {
   readonly bundleEntities: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly entityContacts: ReadonlyMap<EntityId, readonly HasContactEdge[]>;
   readonly contactEntities: ReadonlyMap<EntityId, readonly HasContactEdge[]>;
+  readonly deliverableTargets: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly fixtureTargetDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly activeCancellationReviewsByDependent: ReadonlyMap<
     EntityId,
     readonly CancellationReview[]
@@ -305,6 +318,7 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
   const spaceChildren = new Map<EntityId, EntityId[]>();
   const gateChildren = new Map<EntityId, EntityId[]>();
   const taskChildren = new Map<EntityId, EntityId[]>();
+  const spaceFixtures = new Map<EntityId, EntityId[]>();
 
   for (const space of Object.values(graph.spaces)) {
     entityTypeById.set(space.id, "space");
@@ -335,6 +349,10 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
   }
   for (const contact of Object.values(graph.contacts)) {
     entityTypeById.set(contact.id, "contact");
+  }
+  for (const fixture of Object.values(graph.fixtures)) {
+    entityTypeById.set(fixture.id, "fixture");
+    pushToArrayMap(spaceFixtures, fixture.space_id, fixture.id);
   }
 
   blockableIds.sort(compareIds);
@@ -381,6 +399,13 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
     pushToArrayMap(contactEntities, edge.contact_id, edge);
   }
 
+  const deliverableTargets = new Map<EntityId, EntityId[]>();
+  const fixtureTargetDeliverables = new Map<EntityId, EntityId[]>();
+  for (const edge of graph.edges.targets) {
+    pushToArrayMap(deliverableTargets, edge.deliverable_id, edge.fixture_id);
+    pushToArrayMap(fixtureTargetDeliverables, edge.fixture_id, edge.deliverable_id);
+  }
+
   const activeCancellationReviewsByDependent = new Map<EntityId, CancellationReview[]>();
   for (const review of graph.cancellation_reviews) {
     if (review.dismissed_at === null) {
@@ -394,6 +419,7 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
     spaceChildren: sortIdValues(spaceChildren),
     gateChildren: sortIdValues(gateChildren),
     taskChildren: sortIdValues(taskChildren),
+    spaceFixtures: sortIdValues(spaceFixtures),
     dependsOnTargets: sortIdValues(dependsOnTargets),
     dependsOnDependents: sortIdValues(dependsOnDependents),
     fulfillsDeliverables: sortIdValues(fulfillsDeliverables),
@@ -406,6 +432,8 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
     bundleEntities: sortIdValues(bundleEntities),
     entityContacts,
     contactEntities,
+    deliverableTargets: sortIdValues(deliverableTargets),
+    fixtureTargetDeliverables: sortIdValues(fixtureTargetDeliverables),
     activeCancellationReviewsByDependent,
   };
 }

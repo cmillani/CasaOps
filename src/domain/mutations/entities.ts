@@ -17,6 +17,7 @@ import type {
   CreateBundleInput,
   CreateContactInput,
   CreateDeliverableInput,
+  CreateFixtureInput,
   CreateGateInput,
   CreateSpaceInput,
   CreateTaskInput,
@@ -26,6 +27,8 @@ import type {
   EntityId,
   EntityMutationOutput,
   ExecutionType,
+  Fixture,
+  FixtureKind,
   Gate,
   GateBallInCourt,
   GateStatus,
@@ -41,6 +44,7 @@ import type {
   UpdateBundlePatch,
   UpdateContactPatch,
   UpdateDeliverablePatch,
+  UpdateFixturePatch,
   UpdateGatePatch,
   UpdateSpacePatch,
   UpdateTaskPatch,
@@ -73,6 +77,16 @@ const TASK_STATUSES: readonly TaskStatus[] = [
 const GATE_BALL_IN_COURT: readonly GateBallInCourt[] = ["me", "external", "none"];
 const TASK_BALL_IN_COURT: readonly TaskBallInCourt[] = ["me", "external"];
 const BUNDLE_KINDS: readonly BundleKind[] = ["vendor_quote", "work_window", "purchase_batch"];
+const FIXTURE_KINDS: readonly FixtureKind[] = [
+  "appliance",
+  "cabinetry",
+  "furniture",
+  "plumbing_fixture",
+  "lighting",
+  "electrical",
+  "opening",
+  "other",
+];
 
 function withRecordEntry<T>(
   record: Readonly<Record<EntityId, T>>,
@@ -974,6 +988,142 @@ export function updateContact(
     graph: {
       ...graph,
       contacts: withRecordEntry(graph.contacts, entity.id, entity),
+    },
+    entity,
+  });
+}
+
+function validateFixtureSpaceId(
+  graph: CasaOpsGraph,
+  spaceId: EntityId,
+): Result<EntityId, DomainError> {
+  const spaceLookup = getEntity(graph, spaceId);
+  if (spaceLookup === null) {
+    return err({
+      code: "ENTITY_NOT_FOUND",
+      entity_id: spaceId,
+      message: `Space "${spaceId}" does not exist in the graph.`,
+    });
+  }
+  if (spaceLookup.type !== "space") {
+    return err({
+      code: "INVALID_EDGE_ENDPOINT",
+      entity_id: spaceId,
+      message: `Fixture space_id "${spaceId}" must reference a Space, got ${spaceLookup.type}.`,
+    });
+  }
+  return ok(spaceId);
+}
+
+export function createFixture(
+  graph: CasaOpsGraph,
+  input: CreateFixtureInput,
+  ctx: MutationContext,
+): Result<EntityMutationOutput<Fixture>, DomainError> {
+  const nowRes = validateIsoTimestamp(ctx.now);
+  if (!nowRes.ok) {
+    return nowRes;
+  }
+
+  const titleRes = validateNonEmptyText(input.title, "title");
+  if (!titleRes.ok) {
+    return titleRes;
+  }
+
+  const kindRes = validateEnumField(input.kind, FIXTURE_KINDS, "kind");
+  if (!kindRes.ok) {
+    return kindRes;
+  }
+
+  const spaceRes = validateFixtureSpaceId(graph, input.space_id);
+  if (!spaceRes.ok) {
+    return spaceRes;
+  }
+
+  if (input.notes !== undefined && typeof input.notes !== "string") {
+    return err({
+      code: "INVALID_FIELD",
+      message: `Field "notes" must be a string.`,
+    });
+  }
+
+  const idRes = resolveNewEntityId(graph, input.id, ctx);
+  if (!idRes.ok) {
+    return idRes;
+  }
+
+  const entity: Fixture = {
+    id: idRes.value,
+    title: titleRes.value,
+    kind: kindRes.value,
+    space_id: spaceRes.value,
+    ...(input.notes !== undefined ? { notes: input.notes } : {}),
+    created_at: nowRes.value,
+    updated_at: nowRes.value,
+  };
+
+  return ok({
+    graph: {
+      ...graph,
+      fixtures: withRecordEntry(graph.fixtures, entity.id, entity),
+    },
+    entity,
+  });
+}
+
+export function updateFixture(
+  graph: CasaOpsGraph,
+  fixtureId: EntityId,
+  patch: UpdateFixturePatch,
+  ctx: MutationContext,
+): Result<EntityMutationOutput<Fixture>, DomainError> {
+  const header = validateUpdateHeader(graph.fixtures, fixtureId, "Fixture", ctx);
+  if (!header.ok) {
+    return header;
+  }
+  const { now, existing } = header.value;
+
+  const titleRes = validateOptionalTitle(patch.title, "title", existing.title);
+  if (!titleRes.ok) {
+    return titleRes;
+  }
+
+  const kindRes = validateEnumField(patch.kind, FIXTURE_KINDS, "kind", existing.kind);
+  if (!kindRes.ok) {
+    return kindRes;
+  }
+
+  let nextSpaceId = existing.space_id;
+  if (patch.space_id !== undefined) {
+    const spaceRes = validateFixtureSpaceId(graph, patch.space_id);
+    if (!spaceRes.ok) {
+      return spaceRes;
+    }
+    nextSpaceId = spaceRes.value;
+  }
+
+  if (patch.notes !== undefined && typeof patch.notes !== "string") {
+    return err({
+      code: "INVALID_FIELD",
+      message: `Field "notes" must be a string.`,
+    });
+  }
+  const nextNotes = patch.notes !== undefined ? patch.notes : existing.notes;
+
+  const entity: Fixture = {
+    id: existing.id,
+    title: titleRes.value,
+    kind: kindRes.value,
+    space_id: nextSpaceId,
+    ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+    created_at: existing.created_at,
+    updated_at: now,
+  };
+
+  return ok({
+    graph: {
+      ...graph,
+      fixtures: withRecordEntry(graph.fixtures, entity.id, entity),
     },
     entity,
   });

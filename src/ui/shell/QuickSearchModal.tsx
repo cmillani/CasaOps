@@ -25,6 +25,7 @@ const BOOSTED_TYPE_ORDER: Record<EntityType, number> = {
   deliverable: 3,
   gate: 4,
   task: 5,
+  fixture: 6,
 };
 
 const SUBSTRING_TYPE_ORDER: Record<EntityType, number> = {
@@ -34,6 +35,7 @@ const SUBSTRING_TYPE_ORDER: Record<EntityType, number> = {
   space: 3,
   bundle: 4,
   contact: 5,
+  fixture: 6,
 };
 
 interface RankedCandidate {
