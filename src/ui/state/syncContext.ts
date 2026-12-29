@@ -3,6 +3,13 @@ import type { SyncStateSnapshot } from "../../storage/syncAdapter";
 
 export type SyncModalMode = "auto" | "sign_out" | null;
 
+export type BackgroundImportUploadNoticeKind = "retryable" | "payload_too_large" | "error";
+
+export interface BackgroundImportUploadNotice {
+  readonly kind: BackgroundImportUploadNoticeKind;
+  readonly errorMessage: string | null;
+}
+
 export const DEFAULT_UNCONFIGURED_SYNC_STATE: SyncStateSnapshot = {
   status: "unconfigured",
   user: null,
@@ -17,6 +24,7 @@ export const DEFAULT_UNCONFIGURED_SYNC_STATE: SyncStateSnapshot = {
   queued_sync_completed_seq: 0,
   last_error: null,
   is_online: true,
+  activity_phase: "idle",
 };
 
 export interface CasaOpsSyncContextValue {
@@ -30,6 +38,17 @@ export interface CasaOpsSyncContextValue {
   readonly openSyncModal: (mode?: "auto" | "sign_out") => void;
   readonly closeSyncModal: () => void;
   readonly signInSync: () => Promise<boolean>;
+  readonly cancelSignIn: () => void;
+  readonly retryInitialSync: () => Promise<boolean>;
+  readonly getLatestSyncSnapshot: () => SyncStateSnapshot;
+  readonly postImportConflictContext: boolean;
+  readonly setPostImportConflictContext: (active: boolean) => void;
+  readonly backgroundImportUploadPending: boolean;
+  readonly backgroundImportUploadNotice: BackgroundImportUploadNotice | null;
+  readonly markBackgroundImportUpload: () => void;
+  readonly dismissBackgroundImportUploadNotice: () => void;
+  readonly dataBackupMenuOpenRequestSeq: number;
+  readonly requestOpenDataBackupMenu: () => void;
   readonly confirmSignOutSync: (options?: {
     readonly eraseLocalDevice?: boolean;
   }) => Promise<boolean>;
@@ -47,6 +66,7 @@ export interface CasaOpsSyncContextValue {
 
 const noopSync = (): void => {};
 const noopAsyncFalse = async (): Promise<boolean> => false;
+const defaultLatestSyncSnapshot = (): SyncStateSnapshot => DEFAULT_UNCONFIGURED_SYNC_STATE;
 
 export const DEFAULT_UNCONFIGURED_SYNC_CONTEXT: CasaOpsSyncContextValue = {
   sync: DEFAULT_UNCONFIGURED_SYNC_STATE,
@@ -59,6 +79,17 @@ export const DEFAULT_UNCONFIGURED_SYNC_CONTEXT: CasaOpsSyncContextValue = {
   openSyncModal: noopSync,
   closeSyncModal: noopSync,
   signInSync: noopAsyncFalse,
+  cancelSignIn: noopSync,
+  retryInitialSync: noopAsyncFalse,
+  getLatestSyncSnapshot: defaultLatestSyncSnapshot,
+  postImportConflictContext: false,
+  setPostImportConflictContext: noopSync,
+  backgroundImportUploadPending: false,
+  backgroundImportUploadNotice: null,
+  markBackgroundImportUpload: noopSync,
+  dismissBackgroundImportUploadNotice: noopSync,
+  dataBackupMenuOpenRequestSeq: 0,
+  requestOpenDataBackupMenu: noopSync,
   confirmSignOutSync: noopAsyncFalse,
   disconnectSyncForLocalAction: noopAsyncFalse,
   selectSyncHousehold: noopAsyncFalse,

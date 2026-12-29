@@ -112,6 +112,7 @@ import {
   CasaOpsAppContext,
   type CasaOpsAppContextValue,
   type CasaOpsRuntimeDependencies,
+  type CommitImportStage,
   type CreateEntityModalState,
   type DrawerScrollTarget,
   getUnsavedStateCopy,
@@ -3339,7 +3340,11 @@ export function CasaOpsAppProvider({
   const commitImportJson = useCallback(
     async (
       rawJson: string,
-      options: { readonly expectedRevision: number; readonly exportCurrentFirst: boolean },
+      options: {
+        readonly expectedRevision: number;
+        readonly exportCurrentFirst: boolean;
+        readonly onStageChange?: (stage: CommitImportStage) => void;
+      },
     ): Promise<
       | { readonly ok: true; readonly preImportBackupSaved: boolean }
       | { readonly ok: false; readonly error: StorageError }
@@ -3366,6 +3371,7 @@ export function CasaOpsAppProvider({
       const now = clockRef.current();
 
       if (options.exportCurrentFirst) {
+        options.onStageChange?.("exporting_safety_copy");
         const exported = await adapter.exportJson({ now, local_date: todayRef.current });
         if (!mountedRef.current) {
           return {
@@ -3382,6 +3388,7 @@ export function CasaOpsAppProvider({
         setMeta(exported.value.meta);
       }
 
+      options.onStageChange?.("saving_local");
       const committed = await adapter.commitImport(rawJson, {
         expected_revision: options.expectedRevision,
         now,

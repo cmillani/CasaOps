@@ -213,6 +213,8 @@ export type PendingDialogState =
     }
   | { readonly kind: "discard_unsaved" };
 
+export type CommitImportStage = "exporting_safety_copy" | "saving_local";
+
 export interface QuickSearchOpenOptions {
   readonly focusRecentlyCompleted?: boolean;
 }
@@ -531,7 +533,11 @@ export interface CasaOpsAppContextValue {
   ) => Promise<Result<ImportPreview<CasaOpsPayloadSummary>, StorageError>>;
   readonly commitImportJson: (
     rawJson: string,
-    options: { readonly expectedRevision: number; readonly exportCurrentFirst: boolean },
+    options: {
+      readonly expectedRevision: number;
+      readonly exportCurrentFirst: boolean;
+      readonly onStageChange?: (stage: CommitImportStage) => void;
+    },
   ) => Promise<
     | { readonly ok: true; readonly preImportBackupSaved: boolean }
     | { readonly ok: false; readonly error: StorageError }

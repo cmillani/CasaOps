@@ -37,6 +37,7 @@ describe("syncContext (AC-1 unconfigured defaults & context hook)", () => {
       queued_sync_completed_seq: 0,
       last_error: null,
       is_online: true,
+      activity_phase: "idle",
     });
   });
 
@@ -48,14 +49,31 @@ describe("syncContext (AC-1 unconfigured defaults & context hook)", () => {
     expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.hasUnsyncedLocalChanges).toBe(false);
     expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.syncModalMode).toBeNull();
     expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.isSyncModalOpen).toBe(false);
+    expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.getLatestSyncSnapshot()).toBe(
+      DEFAULT_UNCONFIGURED_SYNC_STATE,
+    );
+    expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.postImportConflictContext).toBe(false);
+    expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.backgroundImportUploadPending).toBe(false);
+    expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.backgroundImportUploadNotice).toBeNull();
+    expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.dataBackupMenuOpenRequestSeq).toBe(0);
 
     expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.openSyncModal("auto")).not.toThrow();
     expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.closeSyncModal()).not.toThrow();
     expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.decideLaterSyncConflict()).not.toThrow();
     expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.downloadBothSyncBackups()).not.toThrow();
     expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.reloadAppForSync()).not.toThrow();
+    expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.cancelSignIn()).not.toThrow();
+    expect(() =>
+      DEFAULT_UNCONFIGURED_SYNC_CONTEXT.setPostImportConflictContext(true),
+    ).not.toThrow();
+    expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.markBackgroundImportUpload()).not.toThrow();
+    expect(() =>
+      DEFAULT_UNCONFIGURED_SYNC_CONTEXT.dismissBackgroundImportUploadNotice(),
+    ).not.toThrow();
+    expect(() => DEFAULT_UNCONFIGURED_SYNC_CONTEXT.requestOpenDataBackupMenu()).not.toThrow();
 
     await expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.signInSync()).resolves.toBe(false);
+    await expect(DEFAULT_UNCONFIGURED_SYNC_CONTEXT.retryInitialSync()).resolves.toBe(false);
     await expect(
       DEFAULT_UNCONFIGURED_SYNC_CONTEXT.confirmSignOutSync({ eraseLocalDevice: false }),
     ).resolves.toBe(false);
