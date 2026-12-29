@@ -71,11 +71,12 @@ Break every spec into **2–6 cohesive sub-PRs** organized into sequential waves
 ### Step 1 — Decompose Spec on `"pro"` Tier & Approve Slice Plan
 
 1. Inspect the target spec (`docs/specs/<feature>.md`), its originating GitHub Issue, and existing files in the target layer (`src/domain/`, `src/storage/`, `src/ui/`).
-2. Produce the **Wave-Ordered Slice Plan** on `"pro"` tier (via `casaops-planner` with `Model: "pro"`, or directly if the coordinator is already on a pro/flagship model) following the schema in [references/slice-prompt-template.md](./references/slice-prompt-template.md):
+2. **Honor any coordinator Cross-Issue Pre-Contract:** If this spec is running alongside other concurrent issues (per `AGENTS.md` §5), pass the coordinator's Cross-Issue Pre-Contract verbatim to `casaops-planner` (or apply it directly) so Wave 0 `SCHEMA_VERSION` / IndexedDB allocations, shared hot-spot interfaces (`AppRoute`, `DataBackupMenu`, `sampleHousehold`), and qualified accessible test queries align from commit 1 instead of colliding on rebase.
+3. Produce the **Wave-Ordered Slice Plan** on `"pro"` tier (via `casaops-planner` with `Model: "pro"`, or directly if the coordinator is already on a pro/flagship model) following the schema in [references/slice-prompt-template.md](./references/slice-prompt-template.md):
    - Every slice specifies: `Slice ID`, `Wave`, `Branch`, `Base`, `Model` (`flash` default or `pro` with justification), `Owned Files` (strictly disjoint within each wave), `Read-Only Ref Files` (≤ 3), `Spec Line Ranges`, `Exported Contracts`, and `Mapped AC IDs`.
    - Verify **100% AC coverage** (every acceptance criterion in the spec belongs to at least one slice) and **zero file overlap** within every wave.
-3. Save the plan to `<artifact_dir>/scratch/slice-plan.md` (never commit scratch files to Git).
-4. Present the concise Slice Plan summary table to the user and confirm the PR integration mode (Mode A Wave-by-Wave vs Mode B Stacked) before launching workers—unless the user already pre-approved autonomous execution.
+4. Save the plan to `<artifact_dir>/scratch/slice-plan.md` (never commit scratch files to Git).
+5. Present the concise Slice Plan summary table to the user and confirm the PR integration mode (Mode A Wave-by-Wave vs Mode B Stacked) before launching workers—unless the user already pre-approved autonomous execution.
 
 ### Step 2 — Prepare Isolated Git Worktrees for the Active Wave
 
