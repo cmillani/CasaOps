@@ -74,6 +74,7 @@ function makeGraph(parts: {
     tasks: Object.fromEntries((parts.tasks ?? []).map((e) => [e.id, e])),
     bundles: {},
     contacts: {},
+    fixtures: {},
     edges: {
       depends_on: parts.edges?.depends_on ?? [],
       fulfills: parts.edges?.fulfills ?? [],
@@ -81,10 +82,13 @@ function makeGraph(parts: {
       in_space: parts.edges?.in_space ?? [],
       in_bundle: parts.edges?.in_bundle ?? [],
       has_contact: parts.edges?.has_contact ?? [],
+      targets: parts.edges?.targets ?? [],
     },
     timeline: [],
     reference_specs: [],
     cancellation_reviews: [],
+    floor_plans: [],
+    regions: [],
   };
 }
 
