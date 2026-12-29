@@ -51,7 +51,12 @@
   cursor: pointer;
 }
 
-.closeButton:hover {
+.closeButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.closeButton:hover:not(:disabled) {
   background: var(--color-surface-subtle);
   color: var(--color-ink);
 }
@@ -296,4 +301,28 @@
   border-color: var(--color-status-overdue-border);
   background: var(--color-danger);
   color: var(--color-accent-ink);
+}
+
+.successBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-ready-border);
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  font-size: 0.875rem;
+}
+
+.undoHint {
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink-muted);
+  font-size: 0.875rem;
 }

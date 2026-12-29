@@ -2,6 +2,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -10,11 +11,79 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CasaOpsPayloadSummary, ImportPreview, StorageError } from "../../storage";
+import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImportBackupModal.module.css";
+
+export type ImportProgressStage =
+  | "reading_file"
+  | "validating_backup"
+  | "disconnecting_sync"
+  | "exporting_safety_copy"
+  | "saving_local"
+  | "uploading_cloud";
+
+export interface ImportBackupModalProps {
+  readonly slowUploadHintMs?: number;
+}
+
+type CommitMode = "local" | "sync_all" | "disconnect_local";
+
+interface CloudPendingState {
+  readonly kind: "offline_or_network" | "payload_too_large" | "error";
+  readonly errorMessage: string | null;
+  readonly retryable: boolean;
+  readonly preImportBackupSaved: boolean;
+}
+
+const DEFAULT_SLOW_UPLOAD_HINT_MS = 5_000;
+
+const STAGE_PANEL_MESSAGE: Record<ImportProgressStage, string> = {
+  reading_file: "Reading household backup file…",
+  validating_backup: "Checking household backup…",
+  disconnecting_sync: "Disconnecting Cloud Sync…",
+  exporting_safety_copy: "Downloading safety copy of your current household…",
+  saving_local: "Saving household backup to this device…",
+  uploading_cloud: "Saved on this device — uploading household to Cloud Sync…",
+};
+
+const STAGE_BUTTON_LABEL: Record<ImportProgressStage, string> = {
+  reading_file: "Reading…",
+  validating_backup: "Checking…",
+  disconnecting_sync: "Disconnecting…",
+  exporting_safety_copy: "Saving safety copy…",
+  saving_local: "Importing…",
+  uploading_cloud: "Uploading…",
+};
+
+const SLOW_UPLOAD_DETAIL =
+  "Still working — waiting for Cloud Sync. Your household is already saved on this device.";
+
+function yieldForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      const rafId = window.requestAnimationFrame(() => {
+        window.clearTimeout(fallbackId);
+        finish();
+      });
+      const fallbackId = window.setTimeout(() => {
+        window.cancelAnimationFrame(rafId);
+        finish();
+      }, 50);
+      return;
+    }
+    setTimeout(finish, 0);
+  });
+}
 
 function readFileText(file: File): Promise<string> {
   if (typeof file.text === "function") {
@@ -26,13 +95,16 @@ function readFileText(file: File): Promise<string> {
       resolve(typeof reader.result === "string" ? reader.result : "");
     };
     reader.onerror = () => {
-      reject(new Error("Could not read the selected file."));
+      reject(new Error("Could not read selected file."));
     };
     reader.readAsText(file);
   });
 }
 
 function describeImportErrorPlainEnglish(error: StorageError): string {
+  if (error.message === "Could not read selected file.") {
+    return error.message;
+  }
   switch (error.code) {
     case "INVALID_JSON":
       return "The file is not valid JSON.";
@@ -96,7 +168,8 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(selector));
 }
 
-export function ImportBackupModal(): React.JSX.Element | null {
+export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX.Element | null {
+  const { slowUploadHintMs = DEFAULT_SLOW_UPLOAD_HINT_MS } = props;
   const {
     importModalOpen,
     closeImportModal,
@@ -106,9 +179,11 @@ export function ImportBackupModal(): React.JSX.Element | null {
     reloadFromStorage,
   } = useCasaOpsApp();
   const {
-    sync,
     isConnected,
     isSignedIn,
+    getLatestSyncSnapshot,
+    setPostImportConflictContext,
+    markBackgroundImportUpload,
     syncNow,
     reopenSyncConflict,
     disconnectSyncForLocalAction,
@@ -122,19 +197,28 @@ export function ImportBackupModal(): React.JSX.Element | null {
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [exportCurrentFirst, setExportCurrentFirst] = useState(true);
-  const [isBusy, setIsBusy] = useState(false);
+  const [stage, setStage] = useState<ImportProgressStage | null>(null);
+  const [commitMode, setCommitMode] = useState<CommitMode | null>(null);
+  const [cloudPending, setCloudPending] = useState<CloudPendingState | null>(null);
+  const [showSlowUploadHint, setShowSlowUploadHint] = useState(false);
 
+  const opSeqRef = useRef(0);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previousActiveRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const detailsPanelId = useId();
   const fileInputId = useId();
   const pasteInputId = useId();
 
+  const isBusy = stage !== null;
+  const canDismiss = stage === null || stage === "reading_file";
+
   useEffect(() => {
     if (!importModalOpen) return;
     previousActiveRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    opSeqRef.current += 1;
     setRawJson("");
     setSelectedFileName(null);
     setPreview(null);
@@ -142,7 +226,13 @@ export function ImportBackupModal(): React.JSX.Element | null {
     setCommitNotice(null);
     setShowTechDetails(false);
     setExportCurrentFirst(true);
-    setIsBusy(false);
+    setStage(null);
+    setCommitMode(null);
+    setCloudPending(null);
+    setShowSlowUploadHint(false);
+    if (fileInputRef.current !== null) {
+      fileInputRef.current.value = "";
+    }
 
     if (dialogRef.current !== null) {
       const focusable = getFocusableElements(dialogRef.current);
@@ -154,6 +244,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
     }
 
     return () => {
+      opSeqRef.current += 1;
       const prev = previousActiveRef.current;
       previousActiveRef.current = null;
       if (prev?.isConnected) {
@@ -163,30 +254,68 @@ export function ImportBackupModal(): React.JSX.Element | null {
   }, [importModalOpen]);
 
   useEffect(() => {
+    if (stage !== "uploading_cloud") {
+      setShowSlowUploadHint(false);
+      return;
+    }
+    setShowSlowUploadHint(false);
+    const timerId = window.setTimeout(() => {
+      setShowSlowUploadHint(true);
+    }, slowUploadHintMs);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [stage, slowUploadHintMs]);
+
+  const handleDismiss = useCallback(() => {
+    if (!canDismiss) return;
+    opSeqRef.current += 1;
+    if (stage === "reading_file") {
+      setStage(null);
+      setSelectedFileName(null);
+      if (fileInputRef.current !== null) {
+        fileInputRef.current.value = "";
+      }
+    }
+    closeImportModal();
+  }, [canDismiss, stage, closeImportModal]);
+
+  useEffect(() => {
     if (!importModalOpen) return;
     const handleDocumentKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isBusy) {
+      if (event.key === "Escape" && canDismiss) {
         event.preventDefault();
-        closeImportModal();
+        handleDismiss();
       }
     };
     document.addEventListener("keydown", handleDocumentKeyDown);
     return () => {
       document.removeEventListener("keydown", handleDocumentKeyDown);
     };
-  }, [importModalOpen, isBusy, closeImportModal]);
+  }, [importModalOpen, canDismiss, handleDismiss]);
 
   if (!importModalOpen) {
     return null;
   }
 
-  const runPreview = async (inputJson: string) => {
-    setIsBusy(true);
+  const handleContinueInBackground = () => {
+    opSeqRef.current += 1;
+    setStage(null);
+    setCommitMode(null);
+    markBackgroundImportUpload();
+    closeImportModal();
+  };
+
+  const runValidationWithSeq = async (inputJson: string, seq: number) => {
+    setStage("validating_backup");
     setValidationError(null);
     setCommitNotice(null);
     setShowTechDetails(false);
     try {
+      await yieldForPaint();
+      if (seq !== opSeqRef.current) return;
       const result = await previewImportJson(inputJson);
+      if (seq !== opSeqRef.current) return;
       if (result.ok) {
         setPreview(result.value);
         setExportCurrentFirst(result.value.current_state === "valid");
@@ -194,20 +323,42 @@ export function ImportBackupModal(): React.JSX.Element | null {
         setPreview(null);
         setValidationError(result.error);
       }
+    } catch {
+      if (seq !== opSeqRef.current) return;
+      setPreview(null);
+      setValidationError({
+        code: "INVALID_JSON",
+        message: "Could not validate the backup file.",
+      });
     } finally {
-      setIsBusy(false);
+      if (seq === opSeqRef.current) {
+        setStage(null);
+      }
     }
+  };
+
+  const handleValidateClick = async () => {
+    const seq = ++opSeqRef.current;
+    await runValidationWithSeq(rawJson, seq);
   };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file === undefined) return;
+    const seq = ++opSeqRef.current;
     setSelectedFileName(file.name);
+    setValidationError(null);
+    setCommitNotice(null);
+    setShowTechDetails(false);
+    setStage("reading_file");
     try {
       const text = await readFileText(file);
+      if (seq !== opSeqRef.current) return;
       setRawJson(text);
-      await runPreview(text);
+      await runValidationWithSeq(text, seq);
     } catch {
+      if (seq !== opSeqRef.current) return;
+      setStage(null);
       setValidationError({
         code: "INVALID_JSON",
         message: "Could not read selected file.",
@@ -215,15 +366,110 @@ export function ImportBackupModal(): React.JSX.Element | null {
     }
   };
 
-  const handleCommit = async (mode: "local" | "sync_all" | "disconnect_local" = "local") => {
+  const runPostImportCloudUpload = async (seq: number, preImportBackupSaved: boolean) => {
+    setCloudPending(null);
+    setCommitNotice(null);
+    setPostImportConflictContext(true);
+
+    const beforeSnapshot = getLatestSyncSnapshot();
+    if (beforeSnapshot.status === "conflict" || beforeSnapshot.conflict !== null) {
+      opSeqRef.current += 1;
+      setStage(null);
+      setCommitMode(null);
+      closeImportModal();
+      void reopenSyncConflict();
+      return;
+    }
+
+    setStage("uploading_cloud");
+    let syncSucceeded = false;
+    let thrownErrorMessage: string | null = null;
+    try {
+      syncSucceeded = await syncNow();
+    } catch (error) {
+      syncSucceeded = false;
+      thrownErrorMessage =
+        error instanceof Error && error.message.length > 0 ? error.message : null;
+    }
+
+    if (seq !== opSeqRef.current) {
+      return;
+    }
+
+    const latest = getLatestSyncSnapshot();
+
+    if (latest.status === "conflict" || latest.conflict !== null) {
+      opSeqRef.current += 1;
+      setStage(null);
+      setCommitMode(null);
+      closeImportModal();
+      void reopenSyncConflict();
+      return;
+    }
+
+    if (syncSucceeded && latest.status === "synced") {
+      opSeqRef.current += 1;
+      setStage(null);
+      setCommitMode(null);
+      closeImportModal();
+      return;
+    }
+
+    setStage(null);
+    setCommitMode(null);
+
+    const errorCode = latest.last_error?.code ?? null;
+    if (errorCode === "PAYLOAD_TOO_LARGE_FOR_SYNC") {
+      setCloudPending({
+        kind: "payload_too_large",
+        errorMessage: latest.last_error?.message ?? null,
+        retryable: false,
+        preImportBackupSaved,
+      });
+      return;
+    }
+
+    if (
+      latest.status === "offline_pending" ||
+      errorCode === "TIMEOUT" ||
+      errorCode === "NETWORK_ERROR" ||
+      errorCode === "OFFLINE"
+    ) {
+      setCloudPending({
+        kind: "offline_or_network",
+        errorMessage: latest.last_error?.message ?? null,
+        retryable: true,
+        preImportBackupSaved,
+      });
+      return;
+    }
+
+    setCloudPending({
+      kind: "error",
+      errorMessage: latest.last_error?.message ?? thrownErrorMessage,
+      retryable: false,
+      preImportBackupSaved,
+    });
+  };
+
+  const handleRetryCloudUpload = async () => {
+    if (cloudPending === null) return;
+    const seq = ++opSeqRef.current;
+    await runPostImportCloudUpload(seq, cloudPending.preImportBackupSaved);
+  };
+
+  const handleCommit = async (mode: CommitMode = "local") => {
     if (preview === null || preview.current_state === "unsupported_version") {
       return;
     }
-    setIsBusy(true);
+    const seq = ++opSeqRef.current;
+    setCommitMode(mode);
     setCommitNotice(null);
     try {
       if (mode === "disconnect_local") {
+        setStage("disconnecting_sync");
         const disconnected = await disconnectSyncForLocalAction();
+        if (seq !== opSeqRef.current) return;
         if (!disconnected) {
           setCommitNotice(
             "Could not disconnect Cloud Sync before importing. Try again or sign out first.",
@@ -231,29 +477,45 @@ export function ImportBackupModal(): React.JSX.Element | null {
           return;
         }
       }
+
+      const willExportSafetyCopy = preview.current_state === "valid" && exportCurrentFirst;
+      setStage(willExportSafetyCopy ? "exporting_safety_copy" : "saving_local");
+      await yieldForPaint();
+      if (seq !== opSeqRef.current) return;
+
       const result = await commitImportJson(rawJson, {
         expectedRevision: preview.current_revision,
-        exportCurrentFirst: preview.current_state === "valid" ? exportCurrentFirst : false,
-      });
-      if (result.ok) {
-        closeImportModal();
-        if (mode === "sync_all") {
-          if (sync.conflict !== null) {
-            void reopenSyncConflict();
-          } else {
-            void syncNow();
+        exportCurrentFirst: willExportSafetyCopy,
+        onStageChange: (nextStage) => {
+          if (seq === opSeqRef.current) {
+            setStage(nextStage);
           }
+        },
+      });
+      if (seq !== opSeqRef.current) return;
+
+      if (result.ok) {
+        if (mode === "sync_all") {
+          await runPostImportCloudUpload(seq, result.preImportBackupSaved);
+          return;
         }
+        opSeqRef.current += 1;
+        setStage(null);
+        setCommitMode(null);
+        closeImportModal();
         return;
       }
+
       if (result.error.code === "REVISION_CONFLICT") {
         await reloadFromStorage();
+        if (seq !== opSeqRef.current) return;
         const refreshed = await previewImportJson(rawJson);
+        if (seq !== opSeqRef.current) return;
         if (refreshed.ok) {
           setPreview(refreshed.value);
           setExportCurrentFirst(refreshed.value.current_state === "valid");
           setCommitNotice(
-            "Data changed in another tab — preview refreshed. Review and confirm again.",
+            "Data changed in another window — preview refreshed. Review and confirm again.",
           );
         } else {
           setPreview(null);
@@ -262,8 +524,18 @@ export function ImportBackupModal(): React.JSX.Element | null {
       } else {
         setCommitNotice(result.error.message);
       }
+    } catch (error) {
+      if (seq !== opSeqRef.current) return;
+      setCommitNotice(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Could not complete household backup import.",
+      );
     } finally {
-      setIsBusy(false);
+      if (seq === opSeqRef.current) {
+        setStage(null);
+        setCommitMode(null);
+      }
     }
   };
 
@@ -288,6 +560,11 @@ export function ImportBackupModal(): React.JSX.Element | null {
   };
 
   const issueCount = validationError?.issues?.length ?? 0;
+  const stagePanelDetail =
+    stage === "uploading_cloud" && showSlowUploadHint ? SLOW_UPLOAD_DETAIL : null;
+
+  const isPhaseBCommitStage =
+    stage === "disconnecting_sync" || stage === "exporting_safety_copy" || stage === "saving_local";
 
   return (
     <div className={styles.backdrop}>
@@ -296,17 +573,14 @@ export function ImportBackupModal(): React.JSX.Element | null {
         className={styles.backdropButton}
         aria-label="Close Import Backup backdrop"
         tabIndex={-1}
-        onClick={() => {
-          if (!isBusy) {
-            closeImportModal();
-          }
-        }}
+        onClick={handleDismiss}
       />
       <div
         ref={dialogRef}
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
+        aria-busy={isBusy}
         aria-labelledby={titleId}
         onKeyDown={handleKeyDown}
       >
@@ -318,15 +592,67 @@ export function ImportBackupModal(): React.JSX.Element | null {
             type="button"
             className={styles.closeButton}
             aria-label="Close Import Backup dialog"
-            disabled={isBusy}
-            onClick={closeImportModal}
+            disabled={!canDismiss}
+            onClick={handleDismiss}
           >
             <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         <div className={styles.body}>
-          {preview === null ? (
+          {stage !== null ? (
+            <StageStatusPanel message={STAGE_PANEL_MESSAGE[stage]} detail={stagePanelDetail} />
+          ) : null}
+
+          {cloudPending !== null ? (
+            <>
+              <div className={styles.successBox} role="status">
+                <p className={styles.errorLead}>
+                  <CheckCircle2 size={15} aria-hidden="true" /> Household backup saved on this
+                  device.
+                </p>
+              </div>
+
+              {cloudPending.kind === "offline_or_network" ? (
+                <div className={styles.warningBox}>
+                  <p className={styles.errorReason}>
+                    Cloud Sync is paused while offline or waiting for a connection. Your imported
+                    household is active here and will sync automatically when you&apos;re back
+                    online.
+                  </p>
+                </div>
+              ) : cloudPending.kind === "payload_too_large" ? (
+                <div className={styles.warningBox} role="alert">
+                  <p className={styles.errorReason}>
+                    Saved on this device, but your household backup exceeds Cloud Sync&apos;s 900 KB
+                    limit. Shorten long notes or remove old items to resume Cloud Sync.
+                  </p>
+                </div>
+              ) : (
+                <div className={styles.alertBox} role="alert">
+                  <p className={styles.errorLead}>
+                    Your imported household is active on this device, but couldn&apos;t upload to
+                    Cloud Sync yet.
+                  </p>
+                  {cloudPending.errorMessage !== null && cloudPending.errorMessage.length > 0 ? (
+                    <p className={styles.errorReason}>{cloudPending.errorMessage}</p>
+                  ) : null}
+                </div>
+              )}
+
+              {cloudPending.preImportBackupSaved ? (
+                <p className={styles.undoHint}>
+                  Need to undo? Your previous household is still available in Data &amp; Sync →
+                  Restore Previous Data.
+                </p>
+              ) : null}
+            </>
+          ) : stage === "uploading_cloud" ? (
+            <p className={styles.compareMeta}>
+              Your household backup is already saved safely on this device. You can wait for Cloud
+              Sync to finish or continue in the background.
+            </p>
+          ) : preview === null ? (
             <>
               <p className={styles.stepLabel}>Step 1 of 4 — Select &amp; Validate Backup</p>
 
@@ -335,6 +661,7 @@ export function ImportBackupModal(): React.JSX.Element | null {
                   Choose a CasaOps JSON backup file (.json)
                 </label>
                 <input
+                  ref={fileInputRef}
                   id={fileInputId}
                   type="file"
                   accept=".json,application/json"
@@ -566,13 +893,45 @@ export function ImportBackupModal(): React.JSX.Element | null {
         </div>
 
         <div className={styles.footer}>
-          {preview === null ? (
+          {cloudPending !== null ? (
+            <>
+              {cloudPending.retryable ? (
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => {
+                    void handleRetryCloudUpload();
+                  }}
+                >
+                  <RefreshCw size={16} aria-hidden="true" />
+                  <span>Retry Cloud Upload</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`${styles.button} ${styles.primaryButton}`}
+                onClick={handleDismiss}
+              >
+                <span>Done</span>
+              </button>
+            </>
+          ) : stage === "uploading_cloud" ? (
+            <>
+              <button type="button" className={styles.button} onClick={handleContinueInBackground}>
+                <span>Continue in Background</span>
+              </button>
+              <button type="button" className={`${styles.button} ${styles.primaryButton}`} disabled>
+                <ProgressSpinner size="sm" />
+                <span>{STAGE_BUTTON_LABEL.uploading_cloud}</span>
+              </button>
+            </>
+          ) : preview === null ? (
             <>
               <button
                 type="button"
                 className={styles.button}
-                disabled={isBusy}
-                onClick={closeImportModal}
+                disabled={!canDismiss}
+                onClick={handleDismiss}
               >
                 Cancel
               </button>
@@ -581,11 +940,20 @@ export function ImportBackupModal(): React.JSX.Element | null {
                 className={`${styles.button} ${styles.primaryButton}`}
                 disabled={isBusy || rawJson.trim() === ""}
                 onClick={() => {
-                  void runPreview(rawJson);
+                  void handleValidateClick();
                 }}
               >
-                <Upload size={16} aria-hidden="true" />
-                <span>Validate Backup</span>
+                {stage === "reading_file" || stage === "validating_backup" ? (
+                  <>
+                    <ProgressSpinner size="sm" />
+                    <span>{STAGE_BUTTON_LABEL[stage]}</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload size={16} aria-hidden="true" />
+                    <span>Validate Backup</span>
+                  </>
+                )}
               </button>
             </>
           ) : (
@@ -612,7 +980,14 @@ export function ImportBackupModal(): React.JSX.Element | null {
                       void handleCommit("disconnect_local");
                     }}
                   >
-                    <span>Disconnect Sync &amp; Import Locally</span>
+                    {isPhaseBCommitStage && commitMode === "disconnect_local" && stage !== null ? (
+                      <>
+                        <ProgressSpinner size="sm" />
+                        <span>{STAGE_BUTTON_LABEL[stage]}</span>
+                      </>
+                    ) : (
+                      <span>Disconnect Sync &amp; Import Locally</span>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -622,7 +997,14 @@ export function ImportBackupModal(): React.JSX.Element | null {
                       void handleCommit("sync_all");
                     }}
                   >
-                    <span>Import &amp; Sync to All Devices</span>
+                    {isPhaseBCommitStage && commitMode === "sync_all" && stage !== null ? (
+                      <>
+                        <ProgressSpinner size="sm" />
+                        <span>{STAGE_BUTTON_LABEL[stage]}</span>
+                      </>
+                    ) : (
+                      <span>Import &amp; Sync to All Devices</span>
+                    )}
                   </button>
                 </>
               ) : (
@@ -634,7 +1016,14 @@ export function ImportBackupModal(): React.JSX.Element | null {
                     void handleCommit("local");
                   }}
                 >
-                  <span>Replace Local Data</span>
+                  {isPhaseBCommitStage && commitMode === "local" && stage !== null ? (
+                    <>
+                      <ProgressSpinner size="sm" />
+                      <span>{STAGE_BUTTON_LABEL[stage]}</span>
+                    </>
+                  ) : (
+                    <span>Replace Local Data</span>
+                  )}
                 </button>
               )}
             </>
