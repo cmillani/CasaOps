@@ -1,7 +1,14 @@
 import type React from "react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CasaOpsGraph, DerivedGraphState, EntityId, IsoDate, Priority } from "../../domain";
+import {
+  type CasaOpsGraph,
+  type DerivedGraphState,
+  type EntityId,
+  type IsoDate,
+  type Priority,
+  validateIsoDate,
+} from "../../domain";
 import { addIsoDays } from "../../domain/temporal";
 import { formatShortDate } from "../format/dates";
 import styles from "./ScheduleExistingTaskSheet.module.css";
@@ -14,8 +21,6 @@ export interface ScheduleExistingTaskSheetProps {
   readonly onClose: () => void;
   readonly onSchedule: (taskId: EntityId, date: IsoDate) => Promise<boolean>;
 }
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PRIORITY_RANK: Record<Priority, number> = {
   P0: 0,
@@ -144,9 +149,11 @@ export function ScheduleExistingTaskSheet({
     }
   };
 
+  const isChosenDateValid = validateIsoDate(chosenDate).ok;
+
   const handleFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (selectedTaskId === null || !ISO_DATE_RE.test(chosenDate)) {
+    if (selectedTaskId === null || !validateIsoDate(chosenDate).ok) {
       return;
     }
     void handleCommit(selectedTaskId, chosenDate);
@@ -240,7 +247,7 @@ export function ScheduleExistingTaskSheet({
                 <button
                   type="submit"
                   className={styles.scheduleButton}
-                  disabled={isSubmitting || !ISO_DATE_RE.test(chosenDate)}
+                  disabled={isSubmitting || !isChosenDateValid}
                 >
                   Schedule
                 </button>

@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { EntityId, IsoDate } from "../../domain";
+import { type EntityId, type IsoDate, validateIsoDate } from "../../domain";
 import type { CalendarCard } from "../../domain/calendar";
 import { addIsoDays } from "../../domain/temporal";
 import { formatShortDate } from "../format/dates";
@@ -28,7 +28,6 @@ export interface CalendarReschedulePopoverProps {
   readonly onViewInGraph?: (entityId: EntityId) => void;
 }
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const POPOVER_WIDTH = 288;
 const POPOVER_ESTIMATED_HEIGHT = 360;
 const VIEWPORT_MARGIN = 8;
@@ -64,7 +63,8 @@ export function CalendarReschedulePopover({
   const [desktopPosition, setDesktopPosition] = useState<{
     readonly top: number;
     readonly left: number;
-  }>({ top: VIEWPORT_MARGIN, left: VIEWPORT_MARGIN });
+    readonly maxHeight: number;
+  }>({ top: VIEWPORT_MARGIN, left: VIEWPORT_MARGIN, maxHeight: 784 });
 
   useEffect(() => {
     if (isOpen) {
@@ -85,6 +85,11 @@ export function CalendarReschedulePopover({
     const rect = triggerEl.getBoundingClientRect();
     const viewportWidth = window.innerWidth || 1280;
     const viewportHeight = window.innerHeight || 800;
+    const measuredRect = portalContentRef.current?.getBoundingClientRect();
+    const measuredHeight =
+      measuredRect !== undefined && measuredRect.height > 0
+        ? measuredRect.height
+        : POPOVER_ESTIMATED_HEIGHT;
 
     let left = rect.left;
     if (left + POPOVER_WIDTH > viewportWidth - VIEWPORT_MARGIN) {
@@ -97,21 +102,40 @@ export function CalendarReschedulePopover({
 
     const spaceBelow = viewportHeight - rect.bottom - VIEWPORT_MARGIN;
     let top = rect.bottom + 6;
-    if (spaceBelow < POPOVER_ESTIMATED_HEIGHT && rect.top > spaceBelow) {
-      top = Math.max(VIEWPORT_MARGIN, rect.top - POPOVER_ESTIMATED_HEIGHT - 6);
+    if (spaceBelow < measuredHeight && rect.top > spaceBelow) {
+      top = Math.max(VIEWPORT_MARGIN, rect.top - measuredHeight - 6);
     }
-    top = Math.max(VIEWPORT_MARGIN, Math.min(top, viewportHeight - VIEWPORT_MARGIN - 200));
+    const maxTop = Math.max(VIEWPORT_MARGIN, viewportHeight - VIEWPORT_MARGIN - measuredHeight);
+    top = Math.max(VIEWPORT_MARGIN, Math.min(top, maxTop));
+    const maxHeight = Math.max(160, viewportHeight - top - VIEWPORT_MARGIN);
 
-    setDesktopPosition({ top, left });
+    setDesktopPosition({ top, left, maxHeight });
   }, [isOpen, isDesktop, triggerRef]);
 
   useDismissiblePopover({
-    isOpen,
+    isOpen: isOpen && isDesktop,
     containerRef,
     portalContentRef,
     onDismiss,
     returnFocusOnEscapeRef: triggerRef,
   });
+
+  useEffect(() => {
+    if (!isOpen || isDesktop) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onDismiss();
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, isDesktop, onDismiss, triggerRef]);
 
   if (!isOpen) {
     return null;
@@ -120,6 +144,7 @@ export function CalendarReschedulePopover({
   const activeTarget = isCoalesced ? selectedTarget : getDefaultTarget(card);
   const showGateClearReassurance =
     card.entity_type === "gate" && (activeTarget === "primary" || activeTarget === "both");
+  const isCustomDateValid = validateIsoDate(customDate).ok;
 
   const tomorrow = addIsoDays(today, 1);
   const plus3d = addIsoDays(today, 3);
@@ -152,7 +177,7 @@ export function CalendarReschedulePopover({
 
   const handleCustomSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!ISO_DATE_RE.test(customDate)) {
+    if (!validateIsoDate(customDate).ok) {
       return;
     }
     void handleCommit(activeTarget, customDate);
@@ -249,7 +274,7 @@ export function CalendarReschedulePopover({
         <button
           type="submit"
           className={styles.applyButton}
-          disabled={isSubmitting || !ISO_DATE_RE.test(customDate)}
+          disabled={isSubmitting || !isCustomDateValid}
         >
           Apply
         </button>
@@ -320,7 +345,11 @@ export function CalendarReschedulePopover({
       role="dialog"
       aria-labelledby={headingId}
       className={styles.desktopPopover}
-      style={{ top: desktopPosition.top, left: desktopPosition.left }}
+      style={{
+        top: desktopPosition.top,
+        left: desktopPosition.left,
+        maxHeight: desktopPosition.maxHeight,
+      }}
     >
       {content}
     </div>,

@@ -163,4 +163,31 @@ describe("ScheduleExistingTaskSheet", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("rejects invalid Gregorian dates like 2026-02-30 on custom schedule submit", () => {
+    const graph = buildGraphWithTasks([makeTask("t1", "Seal bathroom grout")]);
+    const derived = deriveOrThrow(graph, "2026-05-12");
+    const onSchedule = vi.fn().mockResolvedValue(true);
+
+    render(
+      <ScheduleExistingTaskSheet
+        isOpen={true}
+        graph={graph}
+        derived={derived}
+        today="2026-05-12"
+        onClose={vi.fn()}
+        onSchedule={onSchedule}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Seal bathroom grout/ }));
+    fireEvent.change(screen.getByLabelText("Schedule date"), {
+      target: { value: "2026-02-30" },
+    });
+
+    const scheduleBtn = screen.getByRole("button", { name: "Schedule" });
+    expect(scheduleBtn).toBeDisabled();
+    fireEvent.submit(scheduleBtn.closest("form") as HTMLFormElement);
+    expect(onSchedule).not.toHaveBeenCalled();
+  });
 });

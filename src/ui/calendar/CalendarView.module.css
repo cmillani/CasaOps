@@ -104,6 +104,8 @@
   z-index: var(--z-dropdown);
   min-width: 220px;
   max-width: calc(100vw - var(--space-6));
+  max-height: calc(100dvh - var(--header-height-mobile) - var(--space-6));
+  overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -266,6 +268,8 @@
   z-index: var(--z-dropdown);
   width: 280px;
   max-width: calc(100vw - var(--space-4));
+  max-height: calc(100dvh - var(--header-height-desktop) - var(--space-8));
+  overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -482,7 +486,7 @@
 
 .mobileRibbon {
   position: sticky;
-  top: 0;
+  top: var(--header-height-mobile);
   z-index: var(--z-sticky);
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

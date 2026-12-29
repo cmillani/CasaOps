@@ -490,4 +490,63 @@ describe("CalendarView", () => {
       );
     });
   });
+
+  it("counts only active cards in day column headers when Show completed is enabled", () => {
+    const base = createEmptyGraph();
+    const graph: CasaOpsGraph = {
+      ...base,
+      tasks: {
+        tActive: makeTask("tActive", "Install trim", { scheduled_date: "2026-05-12" }),
+        tDoneSameDay: makeTask("tDoneSameDay", "Prime trim", {
+          status: "done",
+          scheduled_date: "2026-05-12",
+        }),
+        tDoneOnlyDay: makeTask("tDoneOnlyDay", "Order primer", {
+          status: "done",
+          scheduled_date: "2026-05-13",
+        }),
+      },
+    };
+
+    renderCalendarView(graph, { isDesktop: true });
+
+    fireEvent.click(screen.getByRole("button", { name: /Filter/ }));
+    fireEvent.click(screen.getByLabelText("Show completed"));
+
+    const may12Col = screen.getByRole("region", { name: "Tue · May 12" });
+    expect(within(may12Col).getByText("Install trim")).toBeInTheDocument();
+    expect(within(may12Col).getByText("Prime trim")).toBeInTheDocument();
+    expect(within(may12Col).getByText("1")).toBeInTheDocument();
+    expect(within(may12Col).queryByText("2")).not.toBeInTheDocument();
+
+    const may13Col = screen.getByRole("region", { name: "Wed · May 13" });
+    expect(within(may13Col).getByText("Order primer")).toBeInTheDocument();
+    expect(within(may13Col).queryByText("1")).not.toBeInTheDocument();
+  });
+
+  it("ignores invalid Gregorian dates in date-jump picker and dismisses mobile Filter sheet on Escape", () => {
+    const base = createEmptyGraph();
+    const graph: CasaOpsGraph = {
+      ...base,
+      tasks: {
+        t1: makeTask("t1", "Install faucet", { scheduled_date: "2026-05-12" }),
+      },
+    };
+
+    const { props } = renderCalendarView(graph, { isDesktop: false });
+
+    fireEvent.click(screen.getByRole("button", { name: /May 12 – May 18/ }));
+    fireEvent.change(screen.getByLabelText("Jump to start date"), {
+      target: { value: "2026-02-30" },
+    });
+    expect(props.onChangeWindowStart).not.toHaveBeenCalled();
+
+    const filterTrigger = screen.getByRole("button", { name: "Filter" });
+    fireEvent.click(filterTrigger);
+    expect(screen.getByRole("dialog", { name: "Calendar filters" })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Calendar filters" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(filterTrigger);
+  });
 });

@@ -1,7 +1,14 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CasaOpsGraph, DerivedGraphState, EntityId, IsoDate, Priority } from "../../domain";
+import {
+  type CasaOpsGraph,
+  type DerivedGraphState,
+  type EntityId,
+  type IsoDate,
+  type Priority,
+  validateIsoDate,
+} from "../../domain";
 import {
   buildCalendarViewModel,
   type CalendarCard,
@@ -33,7 +40,6 @@ export interface CalendarViewProps {
 
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const WEEKDAY_INITIAL = ["S", "M", "T", "W", "T", "F", "S"] as const;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const OVERDUE_DESKTOP_CAP = 3;
 
 const KIND_OPTIONS: readonly {
@@ -216,12 +222,29 @@ export function CalendarView({
   });
 
   useDismissiblePopover({
-    isOpen: filterOpen,
+    isOpen: filterOpen && isDesktop,
     containerRef: filterContainerRef,
     portalContentRef: filterPortalRef,
     onDismiss: () => setFilterOpen(false),
     returnFocusOnEscapeRef: filterTriggerRef,
   });
+
+  useEffect(() => {
+    if (!filterOpen || isDesktop) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setFilterOpen(false);
+        filterTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [filterOpen, isDesktop]);
 
   const filters = useMemo<CalendarFilters>(
     () => ({
@@ -630,7 +653,7 @@ export function CalendarView({
                     value={windowStart}
                     onChange={(event) => {
                       const next = event.target.value;
-                      if (ISO_DATE_RE.test(next)) {
+                      if (validateIsoDate(next).ok) {
                         onChangeWindowStart(next);
                         setDateJumpOpen(false);
                       }
@@ -961,6 +984,8 @@ export function CalendarView({
                   .filter(Boolean)
                   .join(" ");
 
+                const activeCardCount = col.cards.filter((card) => !card.is_completed).length;
+
                 return (
                   <section
                     key={col.date}
@@ -978,8 +1003,8 @@ export function CalendarView({
                           {dayTitle}
                         </h3>
                         {col.is_today && <span className={styles.todayBadge}>Today</span>}
-                        {col.cards.length > 0 && (
-                          <span className={styles.dayCountPill}>{col.cards.length}</span>
+                        {activeCardCount > 0 && (
+                          <span className={styles.dayCountPill}>{activeCardCount}</span>
                         )}
                       </div>
                       <button

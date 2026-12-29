@@ -307,6 +307,13 @@ describe("CalendarReschedulePopover", () => {
         fireEvent.click(scrim);
       }
       expect(onDismiss).toHaveBeenCalledTimes(1);
+
+      // Escape also dismisses on mobile and restores focus to trigger
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Reschedule trigger" }),
+      );
     } finally {
       Object.defineProperty(window, "matchMedia", {
         writable: true,
@@ -314,5 +321,86 @@ describe("CalendarReschedulePopover", () => {
         value: originalMatchMedia,
       });
     }
+  });
+
+  it("clamps desktop popover top and maxHeight inside viewport when anchored near bottom edge", () => {
+    const originalInnerHeight = window.innerHeight;
+    const originalInnerWidth = window.innerWidth;
+    const getBoundingClientRectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("role") === "dialog") {
+          return {
+            top: 0,
+            bottom: 420,
+            left: 0,
+            right: 288,
+            width: 288,
+            height: 420,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 720,
+          bottom: 764,
+          left: 1100,
+          right: 1200,
+          width: 100,
+          height: 44,
+          x: 1100,
+          y: 720,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    Object.defineProperty(window, "innerHeight", {
+      writable: true,
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(window, "innerWidth", {
+      writable: true,
+      configurable: true,
+      value: 1280,
+    });
+
+    try {
+      render(<PopoverHarness card={makeCard()} />);
+      const dialog = screen.getByRole("dialog");
+      const top = Number.parseFloat(dialog.style.top);
+      const maxHeight = Number.parseFloat(dialog.style.maxHeight);
+
+      expect(top).toBeGreaterThanOrEqual(8);
+      expect(top + 420).toBeLessThanOrEqual(800 - 8);
+      expect(maxHeight).toBeGreaterThanOrEqual(160);
+      expect(top + maxHeight).toBeLessThanOrEqual(800 - 8);
+    } finally {
+      getBoundingClientRectSpy.mockRestore();
+      Object.defineProperty(window, "innerHeight", {
+        writable: true,
+        configurable: true,
+        value: originalInnerHeight,
+      });
+      Object.defineProperty(window, "innerWidth", {
+        writable: true,
+        configurable: true,
+        value: originalInnerWidth,
+      });
+    }
+  });
+
+  it("rejects invalid Gregorian dates like 2026-02-30 on custom date submit", () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    render(<PopoverHarness card={makeCard()} onSubmit={onSubmit} />);
+
+    const dateInput = screen.getByLabelText("Custom date");
+    fireEvent.change(dateInput, { target: { value: "2026-02-30" } });
+
+    const applyBtn = screen.getByRole("button", { name: "Apply" });
+    expect(applyBtn).toBeDisabled();
+    fireEvent.submit(applyBtn.closest("form") as HTMLFormElement);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
