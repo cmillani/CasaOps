@@ -553,11 +553,13 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
   };
 
   const handleImportMediaOnly = async (jsonSource: string) => {
-    setIsBusy(true);
+    const seq = ++opSeqRef.current;
+    setStage("saving_local");
     setMediaOnlyError(null);
     setMediaOnlyResult(null);
     try {
       const res = await importMediaOnlyJson(jsonSource);
+      if (seq !== opSeqRef.current) return;
       if (!res.ok) {
         setMediaOnlyError(res.message);
       } else {
@@ -568,7 +570,9 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
         });
       }
     } finally {
-      setIsBusy(false);
+      if (seq === opSeqRef.current) {
+        setStage(null);
+      }
     }
   };
 
