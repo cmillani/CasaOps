@@ -44,6 +44,7 @@ export interface CaptureDraft {
   readonly turnAutoSwitchedByDate: boolean;
   readonly unlockDate: IsoDate | null;
   readonly followUpDate: IsoDate | null;
+  readonly scheduledDate: IsoDate | null;
   readonly spaceIds: readonly EntityId[];
   readonly bundleIds: readonly EntityId[];
   readonly contactIds: readonly EntityId[];
@@ -76,7 +77,8 @@ export type InheritedContextKeyKind =
   | "advances"
   | "parentTask"
   | "parentGate"
-  | "sourceTask";
+  | "sourceTask"
+  | "scheduledDate";
 
 export function makeInheritedKey(kind: InheritedContextKeyKind, id: EntityId): string {
   return `${kind}:${id}`;
@@ -197,6 +199,13 @@ export function createInitialCaptureDraft(
         ? rawParentTask.id
         : null;
 
+  const initialScheduledDate =
+    context.initialScheduledDate !== undefined &&
+    context.initialScheduledDate !== null &&
+    validateIsoDate(context.initialScheduledDate).ok
+      ? context.initialScheduledDate
+      : null;
+
   return {
     entityType,
     title: "",
@@ -211,6 +220,7 @@ export function createInitialCaptureDraft(
     turnAutoSwitchedByDate: false,
     unlockDate: null,
     followUpDate: null,
+    scheduledDate: initialScheduledDate,
     spaceIds,
     bundleIds,
     contactIds,
@@ -270,6 +280,30 @@ export function setDraftBallInCourt(draft: CaptureDraft, turn: GateBallInCourt):
     ballInCourt: turn,
     turnManuallyOverridden: true,
     turnAutoSwitchedByDate: false,
+  };
+}
+
+export function switchCaptureEntityType(
+  draft: CaptureDraft,
+  nextType: CaptureEntityType,
+  context: CaptureContext,
+): CaptureDraft {
+  if (nextType === draft.entityType) {
+    return draft;
+  }
+
+  if (
+    draft.entityType === "task" &&
+    nextType === "gate" &&
+    draft.scheduledDate !== null &&
+    draft.unlockDate === null
+  ) {
+    return setDraftUnlockDate({ ...draft, entityType: "gate" }, draft.scheduledDate, context);
+  }
+
+  return {
+    ...draft,
+    entityType: nextType,
   };
 }
 
@@ -344,9 +378,15 @@ export function resetDraftForAddAnother(
     base.sourceTaskId !== null && !removedSet.has(makeInheritedKey("sourceTask", base.sourceTaskId))
       ? base.sourceTaskId
       : null;
+  const scheduledDate =
+    base.scheduledDate !== null &&
+    !removedSet.has(makeInheritedKey("scheduledDate", base.scheduledDate))
+      ? base.scheduledDate
+      : null;
 
   return {
     ...base,
+    scheduledDate,
     spaceIds,
     bundleIds,
     contactIds,
@@ -381,6 +421,7 @@ export function isCaptureDraftDirty(draft: CaptureDraft, baseline: CaptureDraft)
     draft.turnManuallyOverridden !== baseline.turnManuallyOverridden ||
     draft.unlockDate !== baseline.unlockDate ||
     draft.followUpDate !== baseline.followUpDate ||
+    draft.scheduledDate !== baseline.scheduledDate ||
     draft.fulfillsDeliverableId !== baseline.fulfillsDeliverableId ||
     draft.prerequisiteForDeliverableId !== baseline.prerequisiteForDeliverableId ||
     draft.advancesGateId !== baseline.advancesGateId ||
@@ -608,6 +649,7 @@ export function buildQuickCapturePreviewGraph(
         execution_type: draft.executionType,
         priority: draft.priority ?? "P2",
         ball_in_court: draft.ballInCourt === "external" ? "external" : "me",
+        scheduled_date: draft.scheduledDate,
       },
       previewCtx,
     );
@@ -691,7 +733,7 @@ export function countCollapsedMoreOptions(draft: CaptureDraft): number {
     if (draft.blockedByIds.length > 0) count += 1;
     if (draft.description.trim() !== "") count += 1;
   } else if (draft.entityType === "gate") {
-    if (draft.followUpDate !== null) count += 1;
+    if (draft.unlockDate === null && draft.followUpDate !== null) count += 1;
     if (draft.priority !== null) count += 1;
     if (draft.blockedByIds.length > 0) count += 1;
     if (draft.description.trim() !== "") count += 1;
@@ -754,6 +796,7 @@ export function applyQuickCaptureDraft(
         priority: draft.priority ?? "P2",
         ball_in_court: taskTurn,
         follow_up_date: draft.followUpDate,
+        scheduled_date: draft.scheduledDate,
       },
       ctx,
     );

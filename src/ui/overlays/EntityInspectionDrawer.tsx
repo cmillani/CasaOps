@@ -47,12 +47,15 @@ import {
   getFixtureRoomMismatchWarnings,
   getOwnRecordValue,
   getTaskInheritedSpaceSpecs,
+  type IsoDate,
   isResolvedNode,
   type Priority,
+  updateTask,
 } from "../../domain";
+import { computeScheduleConflict } from "../../domain/calendar";
 import { DiscoveryFulfillsRepairBanner } from "../discovery/DiscoveryFulfillsRepairBanner";
 import { buildContactChannels } from "../format/contacts";
-import { addIsoDays, formatCheckInDate, formatUnlockDate } from "../format/dates";
+import { addIsoDays, formatCheckInDate, formatShortDate, formatUnlockDate } from "../format/dates";
 import {
   BALL_IN_COURT_LABELS,
   BUNDLE_CONTACT_ROLE_LABELS,
@@ -335,6 +338,7 @@ export function EntityInspectionDrawer({
     updateTaskFields,
     updateBundleFields,
     updateContactFields,
+    commitAtomicGraphChange,
     addDependencyEdge,
     removeDependencyEdge,
     addFulfillsEdge,
@@ -1382,6 +1386,42 @@ export function EntityInspectionDrawer({
     }
   };
 
+  const scheduleConflict =
+    lookup.type === "task" && !isResolved && !isDirectlyDeferred
+      ? computeScheduleConflict(graph, derived, entityId)
+      : null;
+
+  const applyScheduledDate = async (nextDate: IsoDate | null) => {
+    if (lookup.type !== "task") return;
+    const taskTitle = lookup.entity.title;
+    setIsBusy(true);
+    try {
+      await commitAtomicGraphChange(
+        (currentGraph, ctx) =>
+          updateTask(currentGraph, entityId, { scheduled_date: nextDate }, ctx),
+        () => {
+          const label =
+            nextDate !== null
+              ? `Scheduled "${taskTitle}" for ${formatShortDate(nextDate, today)}`
+              : `Cleared scheduled date for "${taskTitle}"`;
+          return {
+            undoLabel: label,
+            refinement: {
+              summary: label,
+              targetEntityId: entityId,
+              targetEntityType: "task",
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          };
+        },
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   // Highest effective priority across active members of a Bundle
   let bundleHighestPriority: Priority | null = null;
   if (lookup.type === "bundle") {
@@ -2322,6 +2362,48 @@ export function EntityInspectionDrawer({
             </section>
           )}
 
+          {lookup.type === "task" && scheduleConflict !== null && (
+            <section
+              aria-label="Schedule date clash"
+              className={`${styles.banner} ${styles.bannerNudge}`}
+            >
+              <h3 className={styles.bannerTitle}>Schedule Date Clash</h3>
+              <p className={styles.bannerText}>
+                Scheduled for{" "}
+                {lookup.entity.scheduled_date !== null
+                  ? formatShortDate(lookup.entity.scheduled_date, today)
+                  : ""}{" "}
+                — blocked by <strong>{scheduleConflict.blocker_title}</strong> (
+                {scheduleConflict.blocker_type === "gate" ? "unlocks" : "scheduled"}{" "}
+                {formatShortDate(scheduleConflict.blocker_date, today)})
+                {scheduleConflict.additional_blocker_count > 0
+                  ? ` · +${scheduleConflict.additional_blocker_count} other ${
+                      scheduleConflict.additional_blocker_count === 1 ? "blocker" : "blockers"
+                    }`
+                  : ""}
+              </p>
+              <div className={styles.actionBar}>
+                <button
+                  type="button"
+                  className={styles.primaryButton}
+                  disabled={isBusy}
+                  onClick={() => {
+                    void applyScheduledDate(scheduleConflict.recommended_clear_date);
+                  }}
+                >
+                  Move to {formatShortDate(scheduleConflict.recommended_clear_date, today)}
+                </button>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => pushInspectEntity(scheduleConflict.blocker_id)}
+                >
+                  Inspect Blocker
+                </button>
+              </div>
+            </section>
+          )}
+
           {derivedNode !== null &&
             (derivedNode.is_blocked ||
               (derivedGate !== null && derivedGate.locked_sub_gate_count > 0)) && (
@@ -2458,6 +2540,13 @@ export function EntityInspectionDrawer({
                   ? ` — blocking ${deferredQueueEntry.active_blocked_dependent_ids.length} active ${deferredQueueEntry.active_blocked_dependent_ids.length === 1 ? "item" : "items"}`
                   : ""}
               </h3>
+              {lookup.type === "task" &&
+                (lookup.entity.scheduled_date !== null ||
+                  lookup.entity.follow_up_date !== null) && (
+                  <p className={styles.bannerText}>
+                    Deferred — hidden from Calendar and reminders until resumed.
+                  </p>
+                )}
               <div className={styles.actionBar}>
                 <button
                   type="button"
@@ -4800,6 +4889,79 @@ export function EntityInspectionDrawer({
                         </option>
                       ))}
                     </select>
+                  </div>
+                )}
+
+                {lookup.type === "task" && (
+                  <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                    <label className={styles.metaLabel} htmlFor={`scheduled-date-${entityId}`}>
+                      Scheduled Date
+                    </label>
+                    <div className={styles.actionBar}>
+                      <input
+                        id={`scheduled-date-${entityId}`}
+                        type="date"
+                        aria-label="Scheduled Date"
+                        className={styles.dateInput}
+                        value={lookup.entity.scheduled_date ?? ""}
+                        disabled={isBusy || isResolved}
+                        onChange={(event) => {
+                          const val = event.target.value;
+                          if (val === "") {
+                            void applyScheduledDate(null);
+                          } else if (ISO_DATE_RE.test(val)) {
+                            void applyScheduledDate(val);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        disabled={isBusy || isResolved}
+                        onClick={() => {
+                          void applyScheduledDate(today);
+                        }}
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        disabled={isBusy || isResolved}
+                        onClick={() => {
+                          void applyScheduledDate(addIsoDays(today, 1));
+                        }}
+                      >
+                        Tomorrow
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        aria-label="Schedule +1w"
+                        disabled={isBusy || isResolved}
+                        onClick={() => {
+                          void applyScheduledDate(addIsoDays(today, 7));
+                        }}
+                      >
+                        +1w
+                      </button>
+                      {lookup.entity.scheduled_date !== null && (
+                        <button
+                          type="button"
+                          className={styles.compactButton}
+                          aria-label="Clear scheduled date"
+                          disabled={isBusy || isResolved}
+                          onClick={() => {
+                            void applyScheduledDate(null);
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <span className={styles.helperNote}>
+                      Planned visit or work date — can still be prepped or finished early.
+                    </span>
                   </div>
                 )}
 

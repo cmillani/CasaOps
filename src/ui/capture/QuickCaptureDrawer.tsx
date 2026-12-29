@@ -18,7 +18,9 @@ import {
   type Priority,
   validateIsoDate,
 } from "../../domain";
+import { addIsoDays } from "../../domain/temporal";
 import { resolveFixtureAddWorkState } from "../blueprint/fixtureAddWork";
+import { formatShortDate } from "../format/dates";
 import {
   BALL_IN_COURT_LABELS,
   EXECUTION_TYPE_HINTS,
@@ -52,6 +54,7 @@ import {
   resetDraftForAddAnother,
   setDraftBallInCourt,
   setDraftUnlockDate,
+  switchCaptureEntityType,
   switchDraftFulfillsToPrerequisite,
 } from "./quickCaptureLogic";
 import type { CaptureEntityType, PendingContactDraft } from "./types";
@@ -105,7 +108,7 @@ const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 type ActiveLayer5Picker = "contact" | "space" | "bundle" | "blocked_by" | null;
-type ActiveInlinePopover = "priority" | "type" | null;
+type ActiveInlinePopover = "priority" | "type" | "scheduled" | null;
 
 type PendingDismissIntent =
   | { readonly kind: "close" }
@@ -517,6 +520,7 @@ function QuickCaptureDrawerContent({
   const emailInputId = `${drawerId}-email`;
   const unlockDateId = `${drawerId}-unlock-date`;
   const checkInDateId = `${drawerId}-checkin-date`;
+  const scheduledDateId = `${drawerId}-scheduled-date`;
 
   const isDirty = useMemo(() => isCaptureDraftDirty(draft, baseline), [draft, baseline]);
   const isDirtyRef = useRef(isDirty);
@@ -623,6 +627,14 @@ function QuickCaptureDrawerContent({
         const dateRes = validateIsoDate(draft.unlockDate);
         if (!dateRes.ok) {
           setSubmitError("Unlock Date must be a valid YYYY-MM-DD date.");
+          return;
+        }
+      }
+
+      if (draft.entityType === "task" && draft.scheduledDate !== null) {
+        const dateRes = validateIsoDate(draft.scheduledDate);
+        if (!dateRes.ok) {
+          setSubmitError("Scheduled Date must be a valid YYYY-MM-DD date.");
           return;
         }
       }
@@ -1058,6 +1070,24 @@ function QuickCaptureDrawerContent({
         }
       }
 
+      if (draft.scheduledDate !== null) {
+        const scheduledIso = draft.scheduledDate;
+        chips.push({
+          key: `scheduled:${scheduledIso}`,
+          label: `Scheduled: ${formatShortDate(scheduledIso, today)}`,
+          onRemove: () => {
+            setDraft((prev) => ({
+              ...prev,
+              scheduledDate: null,
+              removedInheritedKeys:
+                captureContext.initialScheduledDate === scheduledIso
+                  ? [...prev.removedInheritedKeys, makeInheritedKey("scheduledDate", scheduledIso)]
+                  : prev.removedInheritedKeys,
+            }));
+          },
+        });
+      }
+
       if (draft.parentTaskId !== null) {
         const parentId = draft.parentTaskId;
         const title = getEntityTitle(graph, parentId);
@@ -1188,7 +1218,7 @@ function QuickCaptureDrawerContent({
     }
 
     return chips;
-  }, [captureContext, draft, graph]);
+  }, [captureContext, draft, graph, today]);
 
   const effectiveTaskTurn: "me" | "external" = draft.ballInCourt === "external" ? "external" : "me";
 
@@ -1198,6 +1228,8 @@ function QuickCaptureDrawerContent({
 
   const showTaskCheckInInCore =
     draft.entityType === "task" && (isDesktop || effectiveTaskTurn === "external");
+  const showGateCheckInInCore =
+    draft.entityType === "gate" && (isDesktop || draft.unlockDate !== null);
 
   const priorityChipLabel =
     draft.entityType === "gate"
@@ -1252,58 +1284,61 @@ function QuickCaptureDrawerContent({
   };
 
   const renderCheckInControl = () => (
-    <div className={styles.dateControlRow}>
-      <div className={styles.dateFieldInline}>
-        <label htmlFor={checkInDateId} className={styles.label}>
-          Check-In Date
-        </label>
-        <input
-          id={checkInDateId}
-          type="date"
-          className={styles.dateInput}
-          value={draft.followUpDate ?? ""}
-          onChange={(event) =>
-            setDraft((prev) => ({
-              ...prev,
-              followUpDate: event.target.value !== "" ? event.target.value : null,
-            }))
-          }
-        />
-      </div>
-      <button
-        type="button"
-        className={styles.compactActionButton}
-        onClick={() =>
-          setDraft((prev) => ({
-            ...prev,
-            followUpDate: addDaysToIsoDate(today, 2),
-          }))
-        }
-      >
-        +2d
-      </button>
-      <button
-        type="button"
-        className={styles.compactActionButton}
-        onClick={() =>
-          setDraft((prev) => ({
-            ...prev,
-            followUpDate: addDaysToIsoDate(today, 7),
-          }))
-        }
-      >
-        +1w
-      </button>
-      {draft.followUpDate !== null ? (
+    <div className={styles.fieldGroup}>
+      <div className={styles.dateControlRow}>
+        <div className={styles.dateFieldInline}>
+          <label htmlFor={checkInDateId} className={styles.label}>
+            Check-In Date
+          </label>
+          <input
+            id={checkInDateId}
+            type="date"
+            className={styles.dateInput}
+            value={draft.followUpDate ?? ""}
+            onChange={(event) =>
+              setDraft((prev) => ({
+                ...prev,
+                followUpDate: event.target.value !== "" ? event.target.value : null,
+              }))
+            }
+          />
+        </div>
         <button
           type="button"
           className={styles.compactActionButton}
-          aria-label="Clear check-in date"
-          onClick={() => setDraft((prev) => ({ ...prev, followUpDate: null }))}
+          onClick={() =>
+            setDraft((prev) => ({
+              ...prev,
+              followUpDate: addDaysToIsoDate(today, 2),
+            }))
+          }
         >
-          Clear
+          +2d
         </button>
-      ) : null}
+        <button
+          type="button"
+          className={styles.compactActionButton}
+          onClick={() =>
+            setDraft((prev) => ({
+              ...prev,
+              followUpDate: addDaysToIsoDate(today, 7),
+            }))
+          }
+        >
+          +1w
+        </button>
+        {draft.followUpDate !== null ? (
+          <button
+            type="button"
+            className={styles.compactActionButton}
+            aria-label="Clear check-in date"
+            onClick={() => setDraft((prev) => ({ ...prev, followUpDate: null }))}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+      <p className={styles.inlineHelper}>Reminder date to follow up</p>
     </div>
   );
 
@@ -1385,6 +1420,88 @@ function QuickCaptureDrawerContent({
     );
   };
 
+  const renderScheduledPopover = () => {
+    if (inlinePopover !== "scheduled" || draft.entityType !== "task") return null;
+    const todayIso = today;
+    const tomorrowIso = addIsoDays(today, 1);
+    const plus3dIso = addIsoDays(today, 3);
+    const plus1wIso = addIsoDays(today, 7);
+    const presets: readonly { readonly label: string; readonly iso: string }[] = [
+      { label: `Today (${formatShortDate(todayIso, today)})`, iso: todayIso },
+      { label: `Tomorrow (${formatShortDate(tomorrowIso, today)})`, iso: tomorrowIso },
+      { label: `+3d (${formatShortDate(plus3dIso, today)})`, iso: plus3dIso },
+      { label: `+1w (${formatShortDate(plus1wIso, today)})`, iso: plus1wIso },
+    ];
+    return (
+      <fieldset className={styles.inlinePickerPanel} aria-label="Choose scheduled date">
+        <p className={styles.inlineHelper}>
+          Planned visit, work, or drop-off date — can still be done early
+        </p>
+        <div className={styles.scheduledPresetRow}>
+          {presets.map((preset) => (
+            <button
+              key={preset.iso}
+              type="button"
+              className={`${styles.compactActionButton} ${
+                draft.scheduledDate === preset.iso ? styles.chipButtonActive : ""
+              }`}
+              onClick={() => {
+                setDraft((prev) => ({ ...prev, scheduledDate: preset.iso }));
+                setInlinePopover(null);
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className={styles.dateControlRow}>
+          <div className={styles.dateFieldInline}>
+            <label htmlFor={scheduledDateId} className={styles.label}>
+              Pick scheduled date
+            </label>
+            <input
+              id={scheduledDateId}
+              type="date"
+              className={styles.dateInput}
+              value={draft.scheduledDate ?? ""}
+              onChange={(event) => {
+                const val = event.target.value !== "" ? event.target.value : null;
+                setDraft((prev) => ({ ...prev, scheduledDate: val }));
+                if (val !== null) {
+                  setInlinePopover(null);
+                }
+              }}
+            />
+          </div>
+          {draft.scheduledDate !== null ? (
+            <button
+              type="button"
+              className={styles.compactActionButton}
+              aria-label="Clear scheduled date"
+              onClick={() => {
+                setDraft((prev) => ({
+                  ...prev,
+                  scheduledDate: null,
+                  removedInheritedKeys:
+                    captureContext.initialScheduledDate !== undefined &&
+                    captureContext.initialScheduledDate !== null &&
+                    prev.scheduledDate === captureContext.initialScheduledDate
+                      ? [
+                          ...prev.removedInheritedKeys,
+                          makeInheritedKey("scheduledDate", captureContext.initialScheduledDate),
+                        ]
+                      : prev.removedInheritedKeys,
+                }));
+                setInlinePopover(null);
+              }}
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+      </fieldset>
+    );
+  };
   return (
     <>
       <div className={styles.backdrop}>
@@ -1568,7 +1685,7 @@ function QuickCaptureDrawerContent({
                     aria-selected={selected}
                     className={`${styles.tab} ${selected ? styles.tabActive : ""}`}
                     onClick={() => {
-                      setDraft((prev) => ({ ...prev, entityType: tab.id }));
+                      setDraft((prev) => switchCaptureEntityType(prev, tab.id, captureContext));
                       setInlinePopover(null);
                       setTitleError(null);
                       setSubmitError(null);
@@ -1854,6 +1971,18 @@ function QuickCaptureDrawerContent({
                   <button
                     type="button"
                     className={`${styles.chipButton} ${
+                      draft.scheduledDate !== null ? styles.chipButtonActive : ""
+                    }`}
+                    aria-expanded={inlinePopover === "scheduled"}
+                    onClick={() =>
+                      setInlinePopover((prev) => (prev === "scheduled" ? null : "scheduled"))
+                    }
+                  >
+                    Scheduled
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.chipButton} ${
                       contactCount > 0 ? styles.chipButtonActive : ""
                     }`}
                     onClick={() => {
@@ -1868,6 +1997,7 @@ function QuickCaptureDrawerContent({
 
                 {renderPriorityPopover()}
                 {renderTypePopover()}
+                {renderScheduledPopover()}
 
                 {/* FULFILLS vs Prerequisite Modeling Guardrail (AC-5) */}
                 {showFulfillsGuardrail && fulfillsDeliverableTitle !== null ? (
@@ -1944,34 +2074,40 @@ function QuickCaptureDrawerContent({
             {/* Gate Core Controls */}
             {draft.entityType === "gate" ? (
               <div className={styles.inlineSection}>
-                <div className={styles.dateControlRow}>
-                  <div className={styles.dateFieldInline}>
-                    <label htmlFor={unlockDateId} className={styles.label}>
-                      Unlock Date
-                    </label>
-                    <input
-                      id={unlockDateId}
-                      type="date"
-                      className={styles.dateInput}
-                      value={draft.unlockDate ?? ""}
-                      onChange={(event) => {
-                        const val = event.target.value !== "" ? event.target.value : null;
-                        setDraft((prev) => setDraftUnlockDate(prev, val, captureContext));
-                      }}
-                    />
+                <div className={styles.fieldGroup}>
+                  <div className={styles.dateControlRow}>
+                    <div className={styles.dateFieldInline}>
+                      <label htmlFor={unlockDateId} className={styles.label}>
+                        Unlock Date
+                      </label>
+                      <input
+                        id={unlockDateId}
+                        type="date"
+                        className={styles.dateInput}
+                        value={draft.unlockDate ?? ""}
+                        onChange={(event) => {
+                          const val = event.target.value !== "" ? event.target.value : null;
+                          setDraft((prev) => setDraftUnlockDate(prev, val, captureContext));
+                        }}
+                      />
+                    </div>
+                    {draft.unlockDate !== null ? (
+                      <button
+                        type="button"
+                        className={styles.compactActionButton}
+                        aria-label="Clear unlock date"
+                        onClick={() =>
+                          setDraft((prev) => setDraftUnlockDate(prev, null, captureContext))
+                        }
+                      >
+                        Clear
+                      </button>
+                    ) : null}
                   </div>
-                  {draft.unlockDate !== null ? (
-                    <button
-                      type="button"
-                      className={styles.compactActionButton}
-                      aria-label="Clear unlock date"
-                      onClick={() =>
-                        setDraft((prev) => setDraftUnlockDate(prev, null, captureContext))
-                      }
-                    >
-                      Clear
-                    </button>
-                  ) : null}
+                  <p className={styles.inlineHelper}>
+                    Date when an external hold or availability window opens — blocks dependent work
+                    until unlocked
+                  </p>
                 </div>
 
                 <fieldset className={styles.turnRow} aria-label="Turn">
@@ -2010,6 +2146,8 @@ function QuickCaptureDrawerContent({
                     Contact{contactCount > 0 ? ` (${contactCount})` : ""}
                   </button>
                 </div>
+
+                {showGateCheckInInCore ? renderCheckInControl() : null}
               </div>
             ) : null}
 
@@ -2091,7 +2229,7 @@ function QuickCaptureDrawerContent({
                 {draft.entityType === "gate" ? renderPriorityPopover() : null}
 
                 {((draft.entityType === "task" && !showTaskCheckInInCore) ||
-                  draft.entityType === "gate") &&
+                  (draft.entityType === "gate" && !showGateCheckInInCore)) &&
                   renderCheckInControl()}
 
                 {isDesktop && !descriptionExpanded && draft.description === "" ? (

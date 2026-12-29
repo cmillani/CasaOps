@@ -2,6 +2,7 @@ import type React from "react";
 import {
   type CasaOpsGraph,
   type DerivedBlockableBase,
+  type DerivedGraphState,
   type DerivedTaskState,
   type EntityId,
   getEntityTitle,
@@ -9,7 +10,8 @@ import {
   type IsoDate,
   type Priority,
 } from "../../domain";
-import { type DateTone, diffIsoDays, formatCheckInDate } from "../format/dates";
+import { computeScheduleConflict } from "../../domain/calendar";
+import { type DateTone, diffIsoDays, formatCheckInDate, formatShortDate } from "../format/dates";
 import { ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS, formatPriorityTooltip } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import styles from "./QueueRow.module.css";
@@ -18,6 +20,7 @@ export interface QueueRowProps {
   readonly entityId: EntityId;
   readonly showUnlockSingle?: boolean;
   readonly dateContext?: "do-now" | "waiting" | "none";
+  readonly isDeferredDisplay?: boolean;
   readonly subtitle?: React.ReactNode;
   readonly extraBadges?: React.ReactNode;
   readonly contactAttribution?: React.ReactNode;
@@ -293,10 +296,86 @@ function resolveDateChip(
   return null;
 }
 
+interface RowDateChip {
+  readonly key: string;
+  readonly text: string;
+  readonly tone: DateTone;
+}
+
+function resolveScheduledChip(
+  entityId: EntityId,
+  graph: CasaOpsGraph,
+  derived: DerivedGraphState,
+  today: IsoDate,
+): RowDateChip | null {
+  const task = getOwnRecordValue(graph.tasks, entityId);
+  const derivedTask = getOwnRecordValue(derived.tasks, entityId);
+  if (
+    task === undefined ||
+    derivedTask === undefined ||
+    task.scheduled_date === null ||
+    (task.status !== "todo" && task.status !== "in_progress") ||
+    derivedTask.is_effectively_deferred
+  ) {
+    return null;
+  }
+
+  const shortDate = formatShortDate(task.scheduled_date, today);
+  if (derivedTask.is_blocked && computeScheduleConflict(graph, derived, task.id) !== null) {
+    return {
+      key: `scheduled-clash:${task.scheduled_date}`,
+      text: `Scheduled ${shortDate} · date clash`,
+      tone: "nudge",
+    };
+  }
+  if (task.scheduled_date < today) {
+    return {
+      key: `scheduled-overdue:${task.scheduled_date}`,
+      text: `Scheduled · Overdue (${shortDate})`,
+      tone: "overdue",
+    };
+  }
+  if (task.scheduled_date === today) {
+    return {
+      key: `scheduled-today:${task.scheduled_date}`,
+      text: "Scheduled · Today",
+      tone: "calendar",
+    };
+  }
+  return {
+    key: `scheduled-future:${task.scheduled_date}`,
+    text: `Scheduled · ${shortDate}`,
+    tone: "neutral",
+  };
+}
+
+function resolveDeferredDateChips(
+  entityId: EntityId,
+  graph: CasaOpsGraph,
+  today: IsoDate,
+): readonly RowDateChip[] {
+  const task = getOwnRecordValue(graph.tasks, entityId);
+  const gate = getOwnRecordValue(graph.gates, entityId);
+  const dates: IsoDate[] = [];
+  if (task?.scheduled_date !== undefined && task.scheduled_date !== null) {
+    dates.push(task.scheduled_date);
+  }
+  const followUp = task?.follow_up_date ?? gate?.follow_up_date ?? null;
+  if (followUp !== null && !dates.includes(followUp)) {
+    dates.push(followUp);
+  }
+  return dates.map((iso) => ({
+    key: `paused-date:${iso}`,
+    text: `Paused · ${formatShortDate(iso, today)}`,
+    tone: "neutral" as const,
+  }));
+}
+
 export function QueueRow({
   entityId,
   showUnlockSingle = false,
   dateContext = "none",
+  isDeferredDisplay = false,
   subtitle,
   extraBadges,
   contactAttribution,
@@ -346,9 +425,26 @@ export function QueueRow({
   const visibleBreadcrumbs = breadcrumbs.slice(0, breadcrumbCap);
   const hiddenBreadcrumbCount = Math.max(0, breadcrumbs.length - visibleBreadcrumbs.length);
 
-  const dateChip = resolveDateChip(entityId, dateContext, graph, derivedTask, today);
+  const dateChips: RowDateChip[] = [];
+  if (isDeferredDisplay) {
+    dateChips.push(...resolveDeferredDateChips(entityId, graph, today));
+  } else {
+    const scheduledChip = resolveScheduledChip(entityId, graph, derived, today);
+    if (scheduledChip !== null) {
+      dateChips.push(scheduledChip);
+    }
+    const followUpChip = resolveDateChip(entityId, dateContext, graph, derivedTask, today);
+    if (followUpChip !== null) {
+      dateChips.push({
+        key: `followup:${followUpChip.text}`,
+        text: followUpChip.text,
+        tone: followUpChip.tone,
+      });
+    }
+  }
+
   const hasContextLine =
-    visibleBreadcrumbs.length > 0 || dateChip !== null || contactAttribution !== undefined;
+    visibleBreadcrumbs.length > 0 || dateChips.length > 0 || contactAttribution !== undefined;
 
   return (
     <article className={styles.row} data-entity-id={entityId}>
@@ -404,7 +500,9 @@ export function QueueRow({
               <button
                 key={crumb.key}
                 type="button"
-                className={`${styles.breadcrumbChip} ${crumb.isOverdue ? (styles.breadcrumbOverdue ?? "") : ""}`}
+                className={`${styles.breadcrumbChip} ${
+                  !isDeferredDisplay && crumb.isOverdue ? (styles.breadcrumbOverdue ?? "") : ""
+                }`}
                 onClick={(event) => {
                   event.stopPropagation();
                   inspectEntity(crumb.targetId);
@@ -416,11 +514,15 @@ export function QueueRow({
             {hiddenBreadcrumbCount > 0 ? (
               <span className={styles.overflowBadge}>+{hiddenBreadcrumbCount}</span>
             ) : null}
-            {dateChip !== null ? (
-              <span className={`${styles.dateChip} ${getDateToneClass(dateChip.tone)}`}>
-                {dateChip.text}
+            {dateChips.map((chip) => (
+              <span
+                key={chip.key}
+                data-tone={chip.tone}
+                className={`${styles.dateChip} ${getDateToneClass(chip.tone)}`}
+              >
+                {chip.text}
               </span>
-            ) : null}
+            ))}
             {contactAttribution}
           </div>
         ) : null}

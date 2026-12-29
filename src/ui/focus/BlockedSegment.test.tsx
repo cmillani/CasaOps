@@ -299,4 +299,53 @@ describe("BlockedSegment", () => {
     fireEvent.click(within(childRow).getByRole("button", { name: "Resume Order custom door" }));
     expect(resumeDeferredTargets).toHaveBeenCalledWith(["tk_paused_root"]);
   });
+
+  it("AC-5 & AC-6: shows date-clash chip on blocked scheduled tasks and suppresses overdue styling on deferred tasks", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildBlockedGraph();
+    const baseDateTask = graph.tasks.tk_blocked_by_date;
+    const basePausedRoot = graph.tasks.tk_paused_root;
+    if (baseDateTask === undefined || basePausedRoot === undefined) {
+      throw new Error("Expected fixture tasks");
+    }
+    const updatedGraph: CasaOpsGraph = {
+      ...graph,
+      tasks: {
+        ...graph.tasks,
+        tk_blocked_by_date: {
+          ...baseDateTask,
+          scheduled_date: "2026-04-15", // earlier than gt_date_only unlock_date 2026-04-18
+        },
+        tk_paused_root: {
+          ...basePausedRoot,
+          scheduled_date: "2026-04-05",
+          follow_up_date: "2026-04-06",
+        },
+      },
+    };
+    const ctx = createMockAppContext({
+      graph: updatedGraph,
+      today: "2026-04-10",
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <BlockedSegment />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const clashRow = screen
+      .getByText("Unpack appliances")
+      .closest("[data-entity-id]") as HTMLElement;
+    const clashChip = within(clashRow).getByText("Scheduled Apr 15 · date clash");
+    expect(clashChip).toHaveAttribute("data-tone", "nudge");
+
+    // Paused (Deferred) auto-expands because tk_paused_root has a conflict
+    const pausedRow = screen
+      .getByText("Order custom door")
+      .closest("[data-entity-id]") as HTMLElement;
+    expect(within(pausedRow).queryByText(/Overdue/i)).not.toBeInTheDocument();
+    expect(within(pausedRow).getByText("Paused · Apr 5")).toHaveAttribute("data-tone", "neutral");
+    expect(within(pausedRow).getByText("Paused · Apr 6")).toHaveAttribute("data-tone", "neutral");
+  });
 });

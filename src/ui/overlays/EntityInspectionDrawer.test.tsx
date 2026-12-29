@@ -2170,4 +2170,244 @@ describe("EntityInspectionDrawer", () => {
       }),
     );
   });
+
+  it("AC-6: renders Scheduled Date picker, quick presets, and helper text on Task Detail only (never Gate Detail) and persists via commitAtomicGraphChange", async () => {
+    const user = userEvent.setup();
+    const initialGraph = buildRichGraph();
+    const commitAtomicGraphChange = vi.fn(async (mutator, buildMeta) => {
+      const res = mutator(initialGraph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      if (!res.ok) {
+        return { ok: false as const, message: res.error.message, domainError: res.error };
+      }
+      buildMeta(res.value);
+      return { ok: true as const, output: res.value };
+    });
+
+    const { unmount } = renderDrawer({
+      graph: initialGraph,
+      drawerStack: ["task_1"],
+      commitAtomicGraphChange,
+    });
+
+    expect(
+      screen.getByText("Planned visit or work date — can still be prepped or finished early."),
+    ).toBeInTheDocument();
+
+    const scheduledInput = screen.getByLabelText(/^Scheduled Date$/i);
+    expect(scheduledInput).toHaveValue("");
+
+    // Preset Today -> 2026-04-10
+    await user.click(screen.getByRole("button", { name: /^Today$/i }));
+    await waitFor(() => {
+      expect(commitAtomicGraphChange).toHaveBeenCalledTimes(1);
+    });
+    const firstCallMutator = commitAtomicGraphChange.mock.calls[0]?.[0];
+    expect(firstCallMutator).toBeDefined();
+    if (firstCallMutator !== undefined) {
+      const out = firstCallMutator(initialGraph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      expect(out.ok).toBe(true);
+      if (out.ok) {
+        expect(out.value.graph.tasks.task_1?.scheduled_date).toBe("2026-04-10");
+      }
+    }
+
+    // Preset Tomorrow -> 2026-04-11
+    await user.click(screen.getByRole("button", { name: /^Tomorrow$/i }));
+    await waitFor(() => {
+      expect(commitAtomicGraphChange).toHaveBeenCalledTimes(2);
+    });
+    const secondCallMutator = commitAtomicGraphChange.mock.calls[1]?.[0];
+    if (secondCallMutator !== undefined) {
+      const out = secondCallMutator(initialGraph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      expect(out.ok).toBe(true);
+      if (out.ok) {
+        expect(out.value.graph.tasks.task_1?.scheduled_date).toBe("2026-04-11");
+      }
+    }
+
+    // Preset +1w -> 2026-04-17
+    await user.click(screen.getByRole("button", { name: /Schedule \+1w/i }));
+    await waitFor(() => {
+      expect(commitAtomicGraphChange).toHaveBeenCalledTimes(3);
+    });
+    const thirdCallMutator = commitAtomicGraphChange.mock.calls[2]?.[0];
+    if (thirdCallMutator !== undefined) {
+      const out = thirdCallMutator(initialGraph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      expect(out.ok).toBe(true);
+      if (out.ok) {
+        expect(out.value.graph.tasks.task_1?.scheduled_date).toBe("2026-04-17");
+      }
+    }
+
+    // Direct date input change
+    fireEvent.change(scheduledInput, { target: { value: "2026-04-22" } });
+    await waitFor(() => {
+      expect(commitAtomicGraphChange).toHaveBeenCalledTimes(4);
+    });
+    unmount();
+
+    // Clear preset when scheduled_date is already set
+    const withDateRes = updateTask(
+      initialGraph,
+      "task_1",
+      { scheduled_date: "2026-04-22" },
+      { now: NOW },
+    );
+    if (!withDateRes.ok) throw new Error(withDateRes.error.message);
+    const clearCommit = vi.fn(async (mutator, buildMeta) => {
+      const res = mutator(withDateRes.value.graph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      if (!res.ok) {
+        return { ok: false as const, message: res.error.message, domainError: res.error };
+      }
+      buildMeta(res.value);
+      return { ok: true as const, output: res.value };
+    });
+    const { unmount: unmountClear } = renderDrawer({
+      graph: withDateRes.value.graph,
+      drawerStack: ["task_1"],
+      commitAtomicGraphChange: clearCommit,
+    });
+    await user.click(screen.getByRole("button", { name: /Clear scheduled date/i }));
+    await waitFor(() => {
+      expect(clearCommit).toHaveBeenCalledTimes(1);
+    });
+    const clearMutator = clearCommit.mock.calls[0]?.[0];
+    if (clearMutator !== undefined) {
+      const out = clearMutator(withDateRes.value.graph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      expect(out.ok).toBe(true);
+      if (out.ok) {
+        expect(out.value.graph.tasks.task_1?.scheduled_date).toBeNull();
+      }
+    }
+    unmountClear();
+
+    // Gate Detail NEVER renders Scheduled Date
+    renderDrawer({ graph: initialGraph, drawerStack: ["gate_parent"] });
+    expect(screen.queryByLabelText(/^Scheduled Date$/i)).not.toBeInTheDocument();
+  });
+
+  it("AC-5: displays Date-Clash Warning Banner on Task Detail with 1-tap Move to <recommended_clear_date> and Inspect Blocker", async () => {
+    const user = userEvent.setup();
+    let graph = createEmptyGraph();
+
+    const g1 = createGate(
+      graph,
+      { title: "City Electrical Permit", unlock_date: "2026-05-18", ball_in_court: "none" },
+      { now: NOW, nextId: () => "gt_clash" },
+    );
+    if (!g1.ok) throw new Error(g1.error.message);
+    graph = g1.value.graph;
+
+    const g2 = createGate(
+      graph,
+      { title: "Materials Delivery", unlock_date: "2026-05-15", ball_in_court: "none" },
+      { now: NOW, nextId: () => "gt_other" },
+    );
+    if (!g2.ok) throw new Error(g2.error.message);
+    graph = g2.value.graph;
+
+    const tk = createTask(
+      graph,
+      { title: "Install recessed lights", scheduled_date: "2026-05-12", execution_type: "vendor" },
+      { now: NOW, nextId: () => "tk_clash" },
+    );
+    if (!tk.ok) throw new Error(tk.error.message);
+    graph = tk.value.graph;
+
+    const dep1 = addDependency(graph, "tk_clash", "gt_clash");
+    if (!dep1.ok) throw new Error(dep1.error.message);
+    graph = dep1.value.graph;
+
+    const dep2 = addDependency(graph, "tk_clash", "gt_other");
+    if (!dep2.ok) throw new Error(dep2.error.message);
+    graph = dep2.value.graph;
+
+    const commitAtomicGraphChange = vi.fn(async (mutator, buildMeta) => {
+      const res = mutator(graph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      if (!res.ok) {
+        return { ok: false as const, message: res.error.message, domainError: res.error };
+      }
+      buildMeta(res.value);
+      return { ok: true as const, output: res.value };
+    });
+
+    const { ctx } = renderDrawer({
+      graph,
+      drawerStack: ["tk_clash"],
+      commitAtomicGraphChange,
+    });
+
+    const clashBanner = screen.getByRole("region", { name: /schedule date clash/i });
+    expect(within(clashBanner).getByText(/City Electrical Permit/i)).toBeInTheDocument();
+    expect(within(clashBanner).getByText(/\+1 other blocker/i)).toBeInTheDocument();
+
+    await user.click(within(clashBanner).getByRole("button", { name: /Inspect Blocker/i }));
+    expect(ctx.pushInspectEntity).toHaveBeenCalledWith("gt_clash");
+
+    await user.click(within(clashBanner).getByRole("button", { name: /Move to May 18/i }));
+    await waitFor(() => {
+      expect(commitAtomicGraphChange).toHaveBeenCalledTimes(1);
+    });
+    const mutator = commitAtomicGraphChange.mock.calls[0]?.[0];
+    if (mutator !== undefined) {
+      const out = mutator(graph, { now: NOW, nextId: () => "id_1" }, TODAY);
+      expect(out.ok).toBe(true);
+      if (out.ok) {
+        expect(out.value.graph.tasks.tk_clash?.scheduled_date).toBe("2026-05-18");
+      }
+    }
+  });
+
+  it("AC-6: shows calm hidden-from-Calendar deferral notice in Paused banner for dated deferred tasks only", () => {
+    let graph = createEmptyGraph();
+    let seq = 0;
+    const nextId = () => `dn_${++seq}`;
+
+    const dated = createTask(
+      graph,
+      { title: "Paint hallway", scheduled_date: "2026-05-14" },
+      { now: NOW, nextId: () => "tk_dated_def" },
+    );
+    if (!dated.ok) throw new Error(dated.error.message);
+    graph = dated.value.graph;
+
+    const undated = createTask(
+      graph,
+      { title: "Sort garage bins" },
+      { now: NOW, nextId: () => "tk_undated_def" },
+    );
+    if (!undated.ok) throw new Error(undated.error.message);
+    graph = undated.value.graph;
+
+    const defDated = transitionStatus(
+      graph,
+      "tk_dated_def",
+      "deferred",
+      { now: NOW, nextId },
+      TODAY,
+    );
+    if (!defDated.ok) throw new Error(defDated.error.message);
+    graph = defDated.value.graph;
+
+    const defUndated = transitionStatus(
+      graph,
+      "tk_undated_def",
+      "deferred",
+      { now: NOW, nextId },
+      TODAY,
+    );
+    if (!defUndated.ok) throw new Error(defUndated.error.message);
+    graph = defUndated.value.graph;
+
+    const { unmount } = renderDrawer({ graph, drawerStack: ["tk_dated_def"] });
+    expect(
+      screen.getByText("Deferred — hidden from Calendar and reminders until resumed."),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderDrawer({ graph, drawerStack: ["tk_undated_def"] });
+    expect(
+      screen.queryByText("Deferred — hidden from Calendar and reminders until resumed."),
+    ).not.toBeInTheDocument();
+  });
 });

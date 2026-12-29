@@ -503,4 +503,97 @@ describe("DoNowSegment", () => {
       expect(within(diyRow).queryByRole("button", { name: /^Expand$/i })).not.toBeInTheDocument();
     }
   });
+
+  it("AC-1 & AC-6: groups future-scheduled tasks into Scheduled Ahead (N) expanded when <= 3 and still completable early", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_undated: makeBaseTask("tk_undated", "Patch drywall"),
+        tk_today: makeBaseTask("tk_today", "Meet plumber", { scheduled_date: "2026-04-10" }),
+        tk_overdue: makeBaseTask("tk_overdue", "Pick up trim", { scheduled_date: "2026-04-08" }),
+        tk_future_1: makeBaseTask("tk_future_1", "Paint hallway", { scheduled_date: "2026-04-14" }),
+        tk_future_2: makeBaseTask("tk_future_2", "Hang mirror", { scheduled_date: "2026-04-16" }),
+      },
+    };
+    const completeOrUnlock = vi.fn(async () => true);
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      completeOrUnlock,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <DoNowSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const scheduledAheadSection = screen.getByRole("region", { name: /Scheduled Ahead/i });
+    const toggleBtn = within(scheduledAheadSection).getByRole("button", {
+      name: /Scheduled Ahead \(2\)/i,
+    });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(scheduledAheadSection).getByText(
+        "Planned for a future day — still open if you want to prep or finish early",
+      ),
+    ).toBeInTheDocument();
+
+    // Future tasks live in Scheduled Ahead, while undated/today/overdue stay above
+    expect(within(scheduledAheadSection).getByText("Paint hallway")).toBeInTheDocument();
+    expect(within(scheduledAheadSection).getByText("Hang mirror")).toBeInTheDocument();
+    expect(within(scheduledAheadSection).queryByText("Patch drywall")).not.toBeInTheDocument();
+    expect(within(scheduledAheadSection).queryByText("Meet plumber")).not.toBeInTheDocument();
+    expect(within(scheduledAheadSection).queryByText("Pick up trim")).not.toBeInTheDocument();
+
+    // Can still be completed early (AC-1)
+    const futureRow = within(scheduledAheadSection)
+      .getByText("Paint hallway")
+      .closest("[data-entity-id]") as HTMLElement;
+    fireEvent.click(within(futureRow).getByRole("button", { name: "Done" }));
+    expect(completeOrUnlock).toHaveBeenCalledWith("tk_future_1");
+
+    // User can collapse and re-expand
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(scheduledAheadSection).queryByText("Paint hallway")).not.toBeInTheDocument();
+  });
+
+  it("AC-6: collapses Scheduled Ahead by default when > 3 future-scheduled tasks exist", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_f1: makeBaseTask("tk_f1", "Future task 1", { scheduled_date: "2026-04-12" }),
+        tk_f2: makeBaseTask("tk_f2", "Future task 2", { scheduled_date: "2026-04-13" }),
+        tk_f3: makeBaseTask("tk_f3", "Future task 3", { scheduled_date: "2026-04-14" }),
+        tk_f4: makeBaseTask("tk_f4", "Future task 4", { scheduled_date: "2026-04-15" }),
+      },
+    };
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <DoNowSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Should not show "Nothing waiting on your turn right now" when only Scheduled Ahead items exist
+    expect(screen.queryByText("Nothing waiting on your turn right now")).not.toBeInTheDocument();
+
+    const scheduledAheadSection = screen.getByRole("region", { name: /Scheduled Ahead/i });
+    const toggleBtn = within(scheduledAheadSection).getByRole("button", {
+      name: /Scheduled Ahead \(4\)/i,
+    });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(scheduledAheadSection).queryByText("Future task 1")).not.toBeInTheDocument();
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(within(scheduledAheadSection).getByText("Future task 1")).toBeInTheDocument();
+  });
 });

@@ -314,6 +314,7 @@ export function BlockedSegment(): React.JSX.Element {
                     <QueueRow
                       key={entry.entity_id}
                       entityId={entry.entity_id}
+                      isDeferredDisplay
                       extraBadges={
                         <>
                           {conflictCount > 0 ? (

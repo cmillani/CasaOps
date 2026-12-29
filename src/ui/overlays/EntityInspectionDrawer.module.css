@@ -350,6 +350,12 @@
   color: var(--color-status-blocked-ink);
 }
 
+.bannerNudge {
+  background: var(--color-status-nudge-bg);
+  border-color: var(--color-status-nudge-border);
+  color: var(--color-status-nudge-ink);
+}
+
 .bannerAlert {
   background: var(--color-status-overdue-bg);
   border-color: var(--color-status-overdue-border);

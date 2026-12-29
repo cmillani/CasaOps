@@ -840,4 +840,105 @@ describe("QuickCaptureDrawer", () => {
     expect(screen.getByText(/Contact: Alex Rivera/i)).toBeInTheDocument();
     expect(screen.getByText(/New: Samira Patel/i)).toBeInTheDocument();
   });
+
+  it("AC-6: Task Scheduled chip shows plain-language hints and presets anchored to today and persists scheduled_date", async () => {
+    const user = userEvent.setup();
+    const { getApp } = await renderWithProvider({
+      isDesktop: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+
+    // Check-In hint visible on desktop Task view
+    expect(screen.getByText("Reminder date to follow up")).toBeInTheDocument();
+
+    // Open Scheduled inline picker
+    const scheduledChip = screen.getByRole("button", { name: /^Scheduled$/i });
+    await user.click(scheduledChip);
+
+    expect(
+      screen.getByText("Planned visit, work, or drop-off date — can still be done early"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Today.*Apr 10/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tomorrow.*Apr 11/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /\+3d.*Apr 13/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /\+1w.*Apr 17/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Pick scheduled date/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /\+1w.*Apr 17/i }));
+    expect(screen.getByText("Scheduled: Apr 17")).toBeInTheDocument();
+
+    // Save & Add Another resets transient scheduledDate chip on post-save
+    await user.type(screen.getByLabelText(/^Title/i), "Install towel bar");
+    await user.click(screen.getByRole("button", { name: /Save & Add Another/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Saved "Install towel bar"')).toBeInTheDocument();
+    });
+    const savedTask = Object.values(getApp().graph.tasks).find(
+      (t) => t.title === "Install towel bar",
+    );
+    expect(savedTask?.scheduled_date).toBe("2026-04-17");
+    expect(screen.queryByText("Scheduled: Apr 17")).toBeNull();
+  });
+
+  it("AC-6: inherits Calendar initialScheduledDate, transfers Task -> Gate into Unlock Date + Passive turn with Check-In available, and hides cleanly on Deliverable/Contact", async () => {
+    const user = userEvent.setup();
+    const { getApp } = await renderWithProvider({
+      initialContext: {
+        initialEntityType: "task",
+        initialScheduledDate: "2026-05-15",
+        sourceView: "focus_calendar",
+      },
+      isDesktop: false,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+
+    // Inherited Scheduled chip pre-attached and removable
+    expect(screen.getByText("Scheduled: May 15")).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Title/i), "Roof inspection window");
+
+    // Switching to Deliverable hides date chip without losing title
+    await user.click(screen.getByRole("tab", { name: "Deliverable" }));
+    expect(screen.getByLabelText(/^Title/i)).toHaveValue("Roof inspection window");
+    expect(screen.queryByText("Scheduled: May 15")).toBeNull();
+
+    // Switching to Contact hides date chip without losing title
+    await user.click(screen.getByRole("tab", { name: "Contact" }));
+    expect(screen.getByLabelText(/^Name/i)).toHaveValue("Roof inspection window");
+    expect(screen.queryByText("Scheduled: May 15")).toBeNull();
+
+    // Switch back to Task -> Scheduled chip restored, then Task -> Gate transfers date!
+    await user.click(screen.getByRole("tab", { name: "Task" }));
+    expect(screen.getByText("Scheduled: May 15")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Gate" }));
+    expect(screen.getByLabelText(/^Unlock Date$/i)).toHaveValue("2026-05-15");
+    expect(
+      screen.getByText(
+        "Date when an external hold or availability window opens — blocks dependent work until unlocked",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Passive \/ Date-Driven/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Check-In Date is available right inside Gate capture (even on mobile!)
+    const checkInInput = screen.getByLabelText(/Check-In Date/i);
+    fireEvent.change(checkInInput, { target: { value: "2026-05-10" } });
+
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    const createdGate = Object.values(getApp().graph.gates).find(
+      (g) => g.title === "Roof inspection window",
+    );
+    expect(createdGate).toBeDefined();
+    expect(createdGate?.unlock_date).toBe("2026-05-15");
+    expect(createdGate?.ball_in_court).toBe("none");
+    expect(createdGate?.follow_up_date).toBe("2026-05-10");
+  });
 });
