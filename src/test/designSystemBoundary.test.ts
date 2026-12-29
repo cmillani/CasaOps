@@ -119,6 +119,10 @@ function auditTokensSource(rawTokensCss: string): TokensAuditResult {
       if (lightTokens.has(inkName)) {
         contrastPairs.push([tokenName, inkName]);
       }
+      const fgName = tokenName.replace(/-bg$/, "-fg");
+      if (lightTokens.has(fgName)) {
+        contrastPairs.push([tokenName, fgName]);
+      }
     }
   }
 
