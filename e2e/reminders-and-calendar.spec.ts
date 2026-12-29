@@ -63,7 +63,7 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
     const blockerSearch = page.getByPlaceholder(/Search items/i);
     await blockerSearch.fill("City Rough-In Inspection Window");
     await page.getByRole("button", { name: /City Rough-In Inspection Window/i }).click();
-    await page.getByRole("button", { name: /Done selecting/i }).click();
+    await page.getByRole("button", { name: /^Link 1 item$/i }).click();
 
     await captureDialog.getByRole("button", { name: /^Save$/i }).click();
     await expect(captureDialog).toBeHidden();

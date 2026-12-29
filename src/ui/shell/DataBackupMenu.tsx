@@ -1058,40 +1058,45 @@ export function DataBackupMenu({
           </div>
         ) : null}
 
-        {!isEmpty || isUnsaved ? (
+        <div className={!isEmpty && !isUnsaved ? styles.actionGroupRow : styles.actionGroup}>
+          {!isEmpty || isUnsaved ? (
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.primaryButton}`}
+              disabled={
+                !isUnsaved &&
+                hasFloorPlans &&
+                includeFloorPlans &&
+                mediaPlan?.status === "too_large"
+              }
+              onClick={() => {
+                if (isUnsaved) {
+                  downloadUnsavedBackup();
+                } else if (hasFloorPlans) {
+                  void exportBackupJson({ includeFloorPlans });
+                } else {
+                  void exportBackupJson();
+                }
+              }}
+            >
+              <Download size={16} aria-hidden="true" />
+              <span>{saveBackupLabel}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
-            className={`${styles.actionButton} ${styles.primaryButton}`}
-            disabled={
-              !isUnsaved && hasFloorPlans && includeFloorPlans && mediaPlan?.status === "too_large"
-            }
+            className={styles.actionButton}
+            disabled={databaseVersionChanged}
             onClick={() => {
-              if (isUnsaved) {
-                downloadUnsavedBackup();
-              } else if (hasFloorPlans) {
-                void exportBackupJson({ includeFloorPlans });
-              } else {
-                void exportBackupJson();
-              }
+              setOpen(false);
+              openImportModal();
             }}
           >
-            <Download size={16} aria-hidden="true" />
-            <span>{saveBackupLabel}</span>
+            <Upload size={16} aria-hidden="true" />
+            <span>Import Backup File</span>
           </button>
-        ) : null}
-
-        <button
-          type="button"
-          className={styles.actionButton}
-          disabled={databaseVersionChanged}
-          onClick={() => {
-            setOpen(false);
-            openImportModal();
-          }}
-        >
-          <Upload size={16} aria-hidden="true" />
-          <span>Import Backup File</span>
-        </button>
+        </div>
       </div>
 
       {preImportBackup !== null ? (
