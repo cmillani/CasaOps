@@ -215,10 +215,10 @@ describe("CalendarReschedulePopover", () => {
     });
   });
 
-  it("shows blocker note and 1-tap Move after blocker button when card has a conflict and submits primary target", async () => {
+  it("shows Held by + Move to unlock date + clash hint for Gate conflicts and Blocked by + Move after blocker for Task conflicts", async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
     const onDismiss = vi.fn();
-    const card = makeCard({
+    const gateConflictCard = makeCard({
       is_blocked: true,
       conflict: {
         kind: "scheduled_before_gate_unlock",
@@ -231,21 +231,65 @@ describe("CalendarReschedulePopover", () => {
         additional_blocker_count: 0,
       },
     });
-    render(
-      <PopoverHarness card={card} today="2026-05-12" onSubmit={onSubmit} onDismiss={onDismiss} />,
+    const { rerender } = render(
+      <PopoverHarness
+        card={gateConflictCard}
+        today="2026-05-12"
+        onSubmit={onSubmit}
+        onDismiss={onDismiss}
+      />,
     );
 
-    expect(screen.getByText("Blocked by: Utility inspection (May 18)")).toBeInTheDocument();
-    const moveBtn = screen.getByRole("button", { name: "Move after blocker (May 18)" });
-    fireEvent.click(moveBtn);
+    expect(screen.getByText("Held by: Utility inspection (opens May 18)")).toBeInTheDocument();
+    expect(screen.getByText("Dates before May 18 still clash with this hold.")).toBeInTheDocument();
+    const moveGateBtn = screen.getByRole("button", { name: "Move to unlock date (May 18)" });
+    fireEvent.click(moveGateBtn);
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
-        card,
+        card: gateConflictCard,
         target: "primary",
         nextDate: "2026-05-18",
       });
       expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    // Task blocker renders Blocked by + Move after blocker
+    onSubmit.mockClear();
+    const taskConflictCard = makeCard({
+      is_blocked: true,
+      conflict: {
+        kind: "scheduled_before_task",
+        blocker_id: "task-prep",
+        blocker_type: "task",
+        blocker_title: "Drywall patch",
+        blocker_date: "2026-05-16",
+        recommended_clear_date: "2026-05-17",
+        additional_dated_conflict_count: 0,
+        additional_blocker_count: 0,
+      },
+    });
+    rerender(
+      <PopoverHarness
+        card={taskConflictCard}
+        today="2026-05-12"
+        onSubmit={onSubmit}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getByText("Blocked by: Drywall patch (scheduled May 16)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Dates before May 17 still clash with this blocker."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Move after blocker (May 17)" }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        card: taskConflictCard,
+        target: "primary",
+        nextDate: "2026-05-17",
+      });
     });
   });
 

@@ -72,16 +72,16 @@ function getIsoDayNumber(date: IsoDate): number {
   return Number(date.slice(8, 10));
 }
 
-function formatDateRange(start: IsoDate, end: IsoDate, today: IsoDate): string {
+function formatCompactDayDate(date: IsoDate, today: IsoDate): string {
   const todayYear = Number(today.slice(0, 4));
-  const startYear = Number(start.slice(0, 4));
-  const endYear = Number(end.slice(0, 4));
-  const isNearCurrentYear =
-    Math.abs(startYear - todayYear) <= 1 && Math.abs(endYear - todayYear) <= 1;
-  if (isNearCurrentYear) {
-    return `${formatShortDate(start, start)} – ${formatShortDate(end, end)}`;
-  }
-  return `${formatShortDate(start, today)} – ${formatShortDate(end, today)}`;
+  const dateYear = Number(date.slice(0, 4));
+  return Math.abs(dateYear - todayYear) <= 1
+    ? formatShortDate(date, date)
+    : formatShortDate(date, today);
+}
+
+function formatDateRange(start: IsoDate, end: IsoDate, today: IsoDate): string {
+  return `${formatCompactDayDate(start, today)} – ${formatCompactDayDate(end, today)}`;
 }
 
 function resolveEntityLabels(
@@ -213,7 +213,9 @@ export function CalendarView({
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const filterPortalRef = useRef<HTMLDivElement | null>(null);
   const overdueSectionRef = useRef<HTMLElement | null>(null);
+  const gridScrollWrapperRef = useRef<HTMLDivElement | null>(null);
   const dayColumnRefs = useRef<Record<string, HTMLElement | null>>({});
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
   useEffect(() => {
     setIsOverdueExpanded(isDesktop);
@@ -222,6 +224,24 @@ export function CalendarView({
   useEffect(() => {
     setActiveRibbonDate(windowStart);
   }, [windowStart]);
+
+  useEffect(() => {
+    if (!isDesktop || typeof window === "undefined") {
+      setCanScrollRight(false);
+      return;
+    }
+    const updateScrollCue = () => {
+      const el = gridScrollWrapperRef.current;
+      if (el === null) {
+        setCanScrollRight(false);
+        return;
+      }
+      setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    };
+    updateScrollCue();
+    window.addEventListener("resize", updateScrollCue);
+    return () => window.removeEventListener("resize", updateScrollCue);
+  }, [isDesktop, windowStart]);
 
   useDismissiblePopover({
     isOpen: dateJumpOpen,
@@ -1012,10 +1032,37 @@ export function CalendarView({
             </nav>
           )}
 
-          <div className={styles.gridScrollWrapper}>
+          {isDesktop && canScrollRight && vm.days.length >= 7 && (
+            <div className={styles.scrollCueRow}>
+              <button
+                type="button"
+                className={styles.scrollCueButton}
+                onClick={() => {
+                  const el = gridScrollWrapperRef.current;
+                  if (el !== null && typeof el.scrollBy === "function") {
+                    el.scrollBy({ left: Math.max(240, el.clientWidth * 0.6), behavior: "smooth" });
+                  }
+                }}
+              >
+                Scroll → for {formatWeekdayShort(vm.days[4]?.date ?? windowStart)}–
+                {formatWeekdayShort(vm.days[6]?.date ?? windowStart)}
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={gridScrollWrapperRef}
+            className={styles.gridScrollWrapper}
+            onScroll={() => {
+              const el = gridScrollWrapperRef.current;
+              if (el !== null) {
+                setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+              }
+            }}
+          >
             <div className={isDesktop ? styles.desktopGrid : styles.mobileRail}>
               {vm.days.map((col) => {
-                const dayTitle = `${formatWeekdayShort(col.date)} · ${formatShortDate(col.date, today)}`;
+                const dayTitle = `${formatWeekdayShort(col.date)} · ${formatCompactDayDate(col.date, today)}`;
                 const columnClassName = [
                   styles.dayColumn,
                   !isDesktop ? styles.dayColumnMobile : "",
@@ -1040,6 +1087,7 @@ export function CalendarView({
                       <div className={styles.dayTitleGroup}>
                         <h3
                           className={`${styles.dayTitle} ${col.is_past ? styles.dayTitlePast : ""}`}
+                          title={dayTitle}
                         >
                           {dayTitle}
                         </h3>

@@ -5274,7 +5274,7 @@ export function CasaOpsAppProvider({
         () => ({
           undoLabel: `Clear check-in for ${title}`,
           refinement: {
-            summary: `Cleared check-in for "${title}"`,
+            summary: `Cleared check-in date for "${title}" — item stays open`,
             targetEntityId: card.entity_id,
             targetEntityType: card.entity_type,
             showDatePresets: false,

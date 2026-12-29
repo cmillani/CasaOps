@@ -395,6 +395,12 @@ export function DataBackupMenu({
     };
   }, [isSyncActive, isSigningIn, slowSyncHintMs]);
 
+  useEffect(() => {
+    if (reminderSettingsOpen) {
+      setOpen(false);
+    }
+  }, [reminderSettingsOpen]);
+
   useDismissiblePopover({
     isOpen: open,
     containerRef,

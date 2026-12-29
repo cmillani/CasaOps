@@ -150,7 +150,7 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
     expect(screen.getByRole("switch", { name: "Browser alerts" })).toBeDisabled();
     expect(
       screen.getByText(
-        "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.",
+        "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active. Click the site-settings icon in your browser's address bar to allow notifications.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

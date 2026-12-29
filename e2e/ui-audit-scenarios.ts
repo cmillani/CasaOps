@@ -573,7 +573,10 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       const calendarTab = page.getByRole("tab", { name: /^Calendar/i });
       await calendarTab.click();
       await expect(calendarTab).toHaveAttribute("aria-selected", "true");
-      await page.getByRole("button", { name: /Reminder settings/i }).click();
+      await page
+        .getByRole("region", { name: /^Calendar$/i })
+        .getByRole("button", { name: /Reminder settings/i })
+        .click();
       await expect(page.getByRole("dialog", { name: /Reminder settings/i })).toBeVisible();
     },
   },
@@ -594,7 +597,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       const rescheduleDialog = page.getByRole("dialog", { name: /^Reschedule$/i });
       await expect(rescheduleDialog).toBeVisible();
       await expect(
-        rescheduleDialog.getByRole("button", { name: /Move after blocker/i }),
+        rescheduleDialog.getByRole("button", { name: /Move to unlock date/i }),
       ).toBeVisible();
     },
   },

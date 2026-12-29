@@ -57,14 +57,15 @@ function renderCard(overrides: Partial<CalendarDayCardProps> = {}) {
 }
 
 describe("CalendarDayCard", () => {
-  it("renders kind pill, priority, blast radius, space context, and safe Done action for unblocked leaf task", () => {
-    const { props } = renderCard();
+  it("renders kind pill, priority, blast radius, space and contact context, and safe Done action for unblocked leaf task", () => {
+    const { props } = renderCard({ contactLabel: "Northside Electrical" });
 
     expect(screen.getByText("Scheduled")).toBeInTheDocument();
     expect(screen.getByText("P1")).toBeInTheDocument();
     expect(screen.getByText("Unlocks 3")).toBeInTheDocument();
     expect(screen.getByText("Install hallway sconce")).toBeInTheDocument();
     expect(screen.getByText("Hallway")).toBeInTheDocument();
+    expect(screen.getByText("Northside Electrical")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Install hallway sconce" }));
     expect(props.onInspect).toHaveBeenCalledWith("task-1");
@@ -175,9 +176,11 @@ describe("CalendarDayCard", () => {
     expect(screen.queryByRole("button", { name: /Mark .* done/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Unlock/ })).not.toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Clear check-in for Install hallway sconce" }),
-    );
+    const clearBtn = screen.getByRole("button", {
+      name: "Clear check-in for Install hallway sconce",
+    });
+    expect(clearBtn).toHaveAttribute("title", "Clears this check-in date only — item stays open");
+    fireEvent.click(clearBtn);
     expect(props.onClearCheckIn).toHaveBeenCalledWith(props.card);
   });
 

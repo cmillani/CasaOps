@@ -249,8 +249,9 @@ export function CalendarReschedulePopover({
       {card.conflict !== null && (
         <div className={styles.conflictBlock}>
           <p className={styles.conflictNote}>
-            Blocked by: {card.conflict.blocker_title} (
-            {formatShortDate(card.conflict.blocker_date, today)})
+            {card.conflict.kind === "scheduled_before_gate_unlock"
+              ? `Held by: ${card.conflict.blocker_title} (opens ${formatShortDate(card.conflict.blocker_date, today)})`
+              : `Blocked by: ${card.conflict.blocker_title} (scheduled ${formatShortDate(card.conflict.blocker_date, today)})`}
           </p>
           <button
             type="button"
@@ -262,7 +263,9 @@ export function CalendarReschedulePopover({
               }
             }}
           >
-            Move after blocker ({formatShortDate(card.conflict.recommended_clear_date, today)})
+            {card.conflict.kind === "scheduled_before_gate_unlock"
+              ? `Move to unlock date (${formatShortDate(card.conflict.recommended_clear_date, today)})`
+              : `Move after blocker (${formatShortDate(card.conflict.recommended_clear_date, today)})`}
           </button>
         </div>
       )}
@@ -288,6 +291,20 @@ export function CalendarReschedulePopover({
           );
         })}
       </div>
+
+      {card.conflict !== null &&
+        (() => {
+          const conflict = card.conflict;
+          if (!presets.some((preset) => preset.date < conflict.recommended_clear_date)) {
+            return null;
+          }
+          return (
+            <p className={styles.presetClashHint}>
+              Dates before {formatShortDate(conflict.recommended_clear_date, today)} still clash
+              with this {conflict.kind === "scheduled_before_gate_unlock" ? "hold" : "blocker"}.
+            </p>
+          );
+        })()}
 
       <form className={styles.customForm} onSubmit={handleCustomSubmit}>
         <input

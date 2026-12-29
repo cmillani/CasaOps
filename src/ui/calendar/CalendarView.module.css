@@ -582,6 +582,28 @@
   height: 6px;
 }
 
+.scrollCueRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.scrollCueButton {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scrollCueButton:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
 .gridScrollWrapper {
   width: 100%;
   min-width: 0;
@@ -603,7 +625,7 @@
 
 .desktopGrid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(224px, 1fr));
+  grid-template-columns: repeat(7, minmax(240px, 1fr));
   gap: var(--space-2);
   align-items: start;
   padding-bottom: var(--space-2);
@@ -646,9 +668,9 @@
 .dayTitleGroup {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .dayTitle {
@@ -656,6 +678,9 @@
   font-size: 0.8125rem;
   font-weight: 700;
   color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dayTitlePast {
@@ -663,22 +688,26 @@
 }
 
 .todayBadge {
-  padding: 1px var(--space-1);
+  padding: 1px 5px;
   border-radius: var(--radius-sm);
   background: var(--color-accent);
   color: var(--color-accent-ink);
   font-size: 0.6875rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dayCountPill {
-  padding: 1px var(--space-1);
+  padding: 1px 5px;
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-ink);
   border: 1px solid var(--color-border);
   font-size: 0.6875rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .addDayButton {

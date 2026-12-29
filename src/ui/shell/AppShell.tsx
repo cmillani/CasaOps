@@ -1,4 +1,4 @@
-import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
+import { Bell, CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getEntity, type SyncError } from "../../domain";
@@ -131,6 +131,9 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     specsPreviewTarget,
     pendingDialog,
     reminderSettingsOpen,
+    openReminderSettings,
+    reminderPermission,
+    reminderPrefs,
     refinement,
     isRefinementNoteFocused,
     persistenceMode,
@@ -310,6 +313,9 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     (sync.status === "error" ||
       (sync.status === "offline_pending" && sync.last_error?.code === "TIMEOUT"));
 
+  const headerBellRef = useRef<HTMLButtonElement | null>(null);
+  const hasActiveBrowserAlerts =
+    reminderPermission === "granted" && reminderPrefs.browser_notifications_enabled;
   const isModalActive =
     quickSearchOpen ||
     importModalOpen ||
@@ -715,6 +721,20 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
               </span>
             </button>
             <div className={styles.headerActions}>
+              <button
+                ref={headerBellRef}
+                type="button"
+                className={styles.desktopIconButton}
+                aria-label="Reminder settings"
+                title="Reminder settings"
+                aria-expanded={reminderSettingsOpen}
+                onClick={() => openReminderSettings(headerBellRef)}
+              >
+                <Bell size={18} aria-hidden="true" />
+                {hasActiveBrowserAlerts ? (
+                  <span className={styles.bellDot} aria-hidden="true" />
+                ) : null}
+              </button>
               <DataBackupMenu suppressActiveSpinner={isShowingInitialSyncCard} />
             </div>
             {showHeaderHairline ? (
@@ -736,6 +756,20 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                 onClick={() => openQuickSearch()}
               >
                 <Search size={18} aria-hidden="true" />
+              </button>
+              <button
+                ref={headerBellRef}
+                type="button"
+                className={styles.mobileIconButton}
+                aria-label="Reminder settings"
+                title="Reminder settings"
+                aria-expanded={reminderSettingsOpen}
+                onClick={() => openReminderSettings(headerBellRef)}
+              >
+                <Bell size={18} aria-hidden="true" />
+                {hasActiveBrowserAlerts ? (
+                  <span className={styles.bellDot} aria-hidden="true" />
+                ) : null}
               </button>
               <DataBackupMenu suppressActiveSpinner={isShowingInitialSyncCard} />
             </div>

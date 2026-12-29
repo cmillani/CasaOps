@@ -1496,4 +1496,21 @@ describe("AppShell", () => {
     renderShell({ bootStatus: "loading", openCapture });
     expect(screen.queryByRole("button", { name: "Capture new item" })).toBeNull();
   });
+
+  it("renders top-bar Reminder settings bell button on desktop and mobile and calls openReminderSettings", async () => {
+    const user = userEvent.setup();
+    const openReminderSettings = vi.fn();
+
+    restoreViewport = mockViewport("desktop");
+    const { unmount } = renderShell({ openReminderSettings });
+    await user.click(screen.getByRole("button", { name: "Reminder settings" }));
+    expect(openReminderSettings).toHaveBeenCalledTimes(1);
+    unmount();
+
+    restoreViewport();
+    restoreViewport = mockViewport("mobile");
+    renderShell({ openReminderSettings });
+    await user.click(screen.getByRole("button", { name: "Reminder settings" }));
+    expect(openReminderSettings).toHaveBeenCalledTimes(2);
+  });
 });

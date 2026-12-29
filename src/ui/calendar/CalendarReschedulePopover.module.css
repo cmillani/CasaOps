@@ -233,6 +233,13 @@
   border-color: var(--color-border-strong);
 }
 
+.presetClashHint {
+  margin: -4px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
 .customForm {
   display: flex;
   align-items: center;

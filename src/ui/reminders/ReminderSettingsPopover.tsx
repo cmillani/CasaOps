@@ -27,7 +27,7 @@ interface DesktopPopoverGeometry {
 }
 
 const DENIED_PERMISSION_NOTE =
-  "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.";
+  "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active. Click the site-settings icon in your browser's address bar to allow notifications.";
 
 const UNSUPPORTED_PERMISSION_NOTE =
   "Browser alerts aren't available in this browser. In-app reminders remain active.";

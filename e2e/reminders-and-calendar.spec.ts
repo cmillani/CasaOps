@@ -36,7 +36,7 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
     await page.getByRole("button", { name: /Reschedule Install kitchen backsplash tile/i }).click();
     const rescheduleDialog = page.getByRole("dialog", { name: /^Reschedule$/i });
     await expect(rescheduleDialog).toBeVisible();
-    await rescheduleDialog.getByRole("button", { name: /Move after blocker/i }).click();
+    await rescheduleDialog.getByRole("button", { name: /Move to unlock date/i }).click();
     await expect(rescheduleDialog).toBeHidden();
 
     // Off-week confirmation toast includes 1-tap View <Date> jump alongside Undo
@@ -83,7 +83,7 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
       .click();
     const newRescheduleDialog = page.getByRole("dialog", { name: /^Reschedule$/i });
     await expect(newRescheduleDialog).toBeVisible();
-    await newRescheduleDialog.getByRole("button", { name: /Move after blocker/i }).click();
+    await newRescheduleDialog.getByRole("button", { name: /Move to unlock date/i }).click();
     await expect(newRescheduleDialog).toBeHidden();
 
     await expect(page.getByText(/Blocked by City Rough-In Inspection Window/i)).toHaveCount(0);
@@ -303,7 +303,11 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
     });
     expect(cardFooterOverlaps).toEqual([]);
 
-    await page.getByRole("button", { name: /Reminder settings/i }).click();
+    // Open Reminder settings directly from the top-bar Bell button
+    await page
+      .locator("header")
+      .getByRole("button", { name: /Reminder settings/i })
+      .click();
 
     const reminderDialog = page.getByRole("dialog", { name: /Reminder settings/i });
     await expect(reminderDialog).toBeVisible();

@@ -157,10 +157,13 @@ export function CalendarDayCard({
     if (spaceLabel !== null) {
       contextItems.push({ key: "space", label: spaceLabel });
     }
-  } else if (spaceLabel !== null) {
-    contextItems.push({ key: "space", label: spaceLabel });
-  } else if (contactLabel !== null) {
-    contextItems.push({ key: "contact", label: contactLabel });
+  } else {
+    if (spaceLabel !== null) {
+      contextItems.push({ key: "space", label: spaceLabel });
+    }
+    if (contactLabel !== null) {
+      contextItems.push({ key: "contact", label: contactLabel });
+    }
   }
   if (card.open_child_count > 0) {
     contextItems.push({
@@ -361,6 +364,7 @@ export function CalendarDayCard({
             <button
               type="button"
               className={styles.actionButton}
+              title="Clears this check-in date only — item stays open"
               aria-label={`Clear check-in for ${card.title}`}
               disabled={isActionBusy}
               onClick={() => {
