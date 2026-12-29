@@ -1,8 +1,10 @@
 import { CheckSquare, Compass, GitBranch, Plus, Search, X } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect } from "react";
-import { getEntity } from "../../domain";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getEntity, type SyncError } from "../../domain";
+import type { SyncActivityPhase } from "../../storage/syncAdapter";
 import type { CaptureContext } from "../capture/types";
+import { IndeterminateProgressBar, StageStatusPanel } from "../components/ProgressIndicator";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import type { ExplorePerspective, PrimaryPillar } from "../routing/hashRouter";
 import { getUnsavedStateCopy, useCasaOpsApp, useIsDesktop } from "../state/context";
@@ -13,8 +15,13 @@ import { DataBackupMenu } from "./DataBackupMenu";
 export interface AppShellProps {
   readonly exploreSlot?: React.ReactNode;
   readonly graphSlot?: React.ReactNode;
+  readonly bootSlowHintMs?: number;
+  readonly initialSyncStallMs?: number;
   readonly children: React.ReactNode;
 }
+
+const DEFAULT_BOOT_SLOW_HINT_MS = 3_000;
+const DEFAULT_INITIAL_SYNC_STALL_MS = 5_000;
 
 const NAV_ITEMS: readonly {
   readonly pillar: PrimaryPillar;
@@ -60,7 +67,50 @@ function hasOpenModalInDom(): boolean {
   return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
 }
 
+function getInitialSyncStageMessage(phase: SyncActivityPhase): string {
+  switch (phase) {
+    case "checking_access":
+      return "Checking household access…";
+    case "pulling_household":
+      return "Downloading your household…";
+    case "applying_local":
+      return "Opening your household…";
+    default:
+      return "Loading your household from Cloud Sync…";
+  }
+}
+
+function getHeaderProgressLabel(status: string, phase: SyncActivityPhase): string {
+  switch (phase) {
+    case "signing_in":
+      return "Waiting for Google sign-in";
+    case "checking_access":
+      return "Checking household access";
+    case "pulling_household":
+      return "Downloading household changes";
+    case "applying_local":
+      return "Updating household on this device";
+    case "uploading_household":
+      return "Uploading household changes";
+    default:
+      return status === "connecting" ? "Connecting to Cloud Sync" : "Syncing household";
+  }
+}
+
+function getInitialSyncPausedReason(lastError: SyncError | null, isOnline: boolean): string | null {
+  if (lastError?.code === "TIMEOUT") {
+    return "The connection timed out.";
+  }
+  if (lastError?.code === "OFFLINE" || !isOnline) {
+    return "You appear to be offline.";
+  }
+  return lastError?.message ?? null;
+}
+
 export function AppShell(props: AppShellProps): React.JSX.Element {
+  const bootSlowHintMs = props.bootSlowHintMs ?? DEFAULT_BOOT_SLOW_HINT_MS;
+  const initialSyncStallMs = props.initialSyncStallMs ?? DEFAULT_INITIAL_SYNC_STALL_MS;
+
   const {
     bootStatus,
     graph,
@@ -84,6 +134,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     isRefinementNoteFocused,
     persistenceMode,
     isEmpty,
+    isDemoActive,
     unsavedState,
     databaseVersionChanged,
     errorNotice,
@@ -94,8 +145,153 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     requestDiscardUnsaved,
   } = useCasaOpsApp();
 
-  const { isSyncModalOpen } = useCasaOpsSync();
+  const {
+    sync,
+    isSyncModalOpen,
+    openSyncModal,
+    retryInitialSync,
+    checkSyncAccessAgain,
+    syncNow,
+    backgroundImportUploadNotice,
+    dismissBackgroundImportUploadNotice,
+    markBackgroundImportUpload,
+    setPostImportConflictContext,
+    requestOpenDataBackupMenu,
+  } = useCasaOpsSync();
+
   const isDesktop = useIsDesktop();
+  const isEmptyState = bootStatus === "empty" || bootStatus === "volatile_empty" || isEmpty;
+
+  const [bootSlow, setBootSlow] = useState(false);
+  const [initialSyncDismissedForAttempt, setInitialSyncDismissedForAttempt] = useState(false);
+  const [initialSyncStalled, setInitialSyncStalled] = useState(false);
+  const [stallTimerNonce, setStallTimerNonce] = useState(0);
+  const [initialSyncPaused, setInitialSyncPaused] = useState(false);
+  const [hasSettledInitialReconnect, setHasSettledInitialReconnect] = useState(false);
+  const [reconnectBannerDismissed, setReconnectBannerDismissed] = useState(false);
+
+  const prevIsInitialPullLoadingRef = useRef(sync.is_initial_pull_loading);
+  const prevUserUidRef = useRef<string | null>(sync.user?.uid ?? null);
+  const prevPullForDismissRef = useRef(sync.is_initial_pull_loading);
+
+  const isShowingInitialSyncCard =
+    bootStatus !== "loading" &&
+    sync.is_initial_pull_loading &&
+    (isEmptyState || isDemoActive) &&
+    !initialSyncDismissedForAttempt;
+
+  const showHeaderHairline =
+    sync.status !== "unconfigured" &&
+    (sync.status === "connecting" || sync.status === "syncing") &&
+    !isShowingInitialSyncCard;
+
+  const headerProgressLabel = getHeaderProgressLabel(sync.status, sync.activity_phase);
+
+  // Local startup 3s slow-wait hint timer (AC-7)
+  useEffect(() => {
+    if (bootStatus !== "loading") {
+      setBootSlow(false);
+      return;
+    }
+    setBootSlow(false);
+    const timer = window.setTimeout(() => {
+      setBootSlow(true);
+    }, bootSlowHintMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [bootStatus, bootSlowHintMs]);
+
+  // Initial sync 5s slow-connection stall timer (AC-5)
+  useEffect(() => {
+    if (!isShowingInitialSyncCard) {
+      setInitialSyncStalled(false);
+      return;
+    }
+    setInitialSyncStalled(false);
+    const timer = window.setTimeout(() => {
+      setInitialSyncStalled(true);
+    }, initialSyncStallMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isShowingInitialSyncCard, initialSyncStallMs, stallTimerNonce]);
+
+  // Reset initialSyncDismissedForAttempt on user change, fresh initial pull start, or settled household (AC-5)
+  useEffect(() => {
+    const nextUid = sync.user?.uid ?? null;
+    const userChanged = prevUserUidRef.current !== nextUid;
+    prevUserUidRef.current = nextUid;
+
+    const startedNewInitialPull = !prevPullForDismissRef.current && sync.is_initial_pull_loading;
+    prevPullForDismissRef.current = sync.is_initial_pull_loading;
+
+    if (
+      userChanged ||
+      startedNewInitialPull ||
+      sync.status === "synced" ||
+      sync.status === "local_only" ||
+      sync.status === "unconfigured" ||
+      (!isEmptyState && !isDemoActive)
+    ) {
+      setInitialSyncDismissedForAttempt(false);
+    }
+  }, [sync.user?.uid, sync.is_initial_pull_loading, sync.status, isEmptyState, isDemoActive]);
+
+  // Latch Initial Sync Paused on undismissed true -> false timeout/failure transition (AC-5)
+  useEffect(() => {
+    const wasInitialPullLoading = prevIsInitialPullLoadingRef.current;
+    prevIsInitialPullLoadingRef.current = sync.is_initial_pull_loading;
+
+    if (
+      sync.status === "synced" ||
+      sync.status === "local_only" ||
+      sync.status === "unconfigured" ||
+      sync.is_initial_pull_loading ||
+      (!isEmptyState && !isDemoActive) ||
+      sync.user === null
+    ) {
+      setInitialSyncPaused(false);
+      return;
+    }
+
+    if (
+      wasInitialPullLoading &&
+      !sync.is_initial_pull_loading &&
+      (sync.status === "error" || sync.status === "offline_pending") &&
+      (isEmptyState || isDemoActive) &&
+      sync.user !== null &&
+      !initialSyncDismissedForAttempt
+    ) {
+      setInitialSyncPaused(true);
+    }
+  }, [
+    sync.is_initial_pull_loading,
+    sync.status,
+    sync.user,
+    isEmptyState,
+    isDemoActive,
+    initialSyncDismissedForAttempt,
+  ]);
+
+  // Track initial reconnect settlement for returning non-empty devices (AC-5)
+  useEffect(() => {
+    if (sync.status === "synced" || sync.status === "conflict" || sync.status === "local_only") {
+      setHasSettledInitialReconnect(true);
+    }
+  }, [sync.status]);
+
+  const showReturningReconnectBanner =
+    bootStatus !== "loading" &&
+    !isEmptyState &&
+    !isDemoActive &&
+    !hasSettledInitialReconnect &&
+    sync.is_online === true &&
+    !reconnectBannerDismissed &&
+    backgroundImportUploadNotice === null &&
+    (sync.status === "error" ||
+      (sync.status === "offline_pending" && sync.last_error?.code === "TIMEOUT"));
+
   const isModalActive =
     quickSearchOpen ||
     importModalOpen ||
@@ -210,23 +406,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
   const activePillarLabel =
     route.pillar === "focus" ? "Focus" : route.pillar === "explore" ? "Explore" : "Graph";
 
-  const renderMainContent = (): React.JSX.Element => {
-    if (bootStatus === "loading") {
-      return (
-        <div
-          role="status"
-          className={styles.skeletonWrap}
-          aria-busy="true"
-          aria-label="Loading household data"
-        >
-          <div className={styles.skeletonHeader} />
-          <div className={styles.skeletonRow} />
-          <div className={styles.skeletonRow} />
-          <div className={styles.skeletonRow} />
-        </div>
-      );
-    }
-
+  const renderPillarContent = (): React.JSX.Element => {
     if (route.pillar === "explore") {
       if (props.exploreSlot !== undefined) {
         return <>{props.exploreSlot}</>;
@@ -290,6 +470,141 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     }
 
     return <>{props.children}</>;
+  };
+
+  const renderMainContent = (): React.JSX.Element => {
+    if (bootStatus === "loading") {
+      return (
+        <section
+          className={styles.skeletonWrap}
+          aria-busy="true"
+          aria-label="Loading household data"
+        >
+          <StageStatusPanel
+            message="Opening your household…"
+            detail={
+              bootSlow
+                ? "Still opening your household — if CasaOps is open in another window, this may take a moment…"
+                : null
+            }
+          />
+          <div className={styles.skeletonHeader} aria-hidden="true" />
+          <div className={styles.skeletonRow} aria-hidden="true" />
+          <div className={styles.skeletonRow} aria-hidden="true" />
+          <div className={styles.skeletonRow} aria-hidden="true" />
+        </section>
+      );
+    }
+
+    if (isShowingInitialSyncCard) {
+      return (
+        <section className={styles.initialSyncCard} aria-label="Loading your household">
+          <h1 className={styles.initialSyncHeadline}>Loading your household</h1>
+          <StageStatusPanel
+            message={getInitialSyncStageMessage(sync.activity_phase)}
+            detail={
+              initialSyncStalled
+                ? "Still connecting — waiting for a response on this connection…"
+                : "This usually takes a few seconds."
+            }
+          />
+          {initialSyncStalled ? (
+            <div className={styles.initialSyncStallSection}>
+              <p className={styles.initialSyncReassurance}>
+                Work here for now — your Cloud household won&apos;t be overwritten.
+              </p>
+              <div className={styles.initialSyncActions}>
+                <button
+                  type="button"
+                  className={`${styles.placeholderButton} ${styles.placeholderButtonPrimary}`}
+                  onClick={() => {
+                    setInitialSyncStalled(false);
+                    setStallTimerNonce((n) => n + 1);
+                    setInitialSyncDismissedForAttempt(false);
+                    void retryInitialSync();
+                  }}
+                >
+                  Try Again
+                </button>
+                <button
+                  type="button"
+                  className={styles.placeholderButton}
+                  onClick={() => {
+                    setInitialSyncDismissedForAttempt(true);
+                    setInitialSyncPaused(false);
+                  }}
+                >
+                  Use Offline for Now
+                </button>
+                <button
+                  type="button"
+                  className={styles.initialSyncMutedButton}
+                  onClick={() => openSyncModal("sign_out")}
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      );
+    }
+
+    const pausedReason = initialSyncPaused
+      ? getInitialSyncPausedReason(sync.last_error, sync.is_online)
+      : null;
+
+    return (
+      <>
+        {initialSyncPaused ? (
+          <section className={styles.initialSyncPausedCard} role="alert">
+            <h2 className={styles.initialSyncPausedTitle}>Initial Sync Paused</h2>
+            <p className={styles.initialSyncPausedCopy}>
+              Couldn&apos;t finish loading your household from Cloud Sync.
+              {pausedReason !== null ? ` ${pausedReason}` : ""}
+            </p>
+            <p className={styles.initialSyncPausedReassurance}>
+              Work here for now — your Cloud household won&apos;t be overwritten, and Cloud Sync
+              will check again automatically when you&apos;re back online.
+            </p>
+            <div className={styles.initialSyncActions}>
+              <button
+                type="button"
+                className={`${styles.placeholderButton} ${styles.placeholderButtonPrimary}`}
+                onClick={() => {
+                  setInitialSyncPaused(false);
+                  setInitialSyncDismissedForAttempt(false);
+                  if (sync.active_household === null) {
+                    void checkSyncAccessAgain();
+                  } else {
+                    void syncNow();
+                  }
+                }}
+              >
+                Try Again
+              </button>
+              <button
+                type="button"
+                className={styles.placeholderButton}
+                onClick={() => {
+                  setInitialSyncPaused(false);
+                }}
+              >
+                Use Offline for Now
+              </button>
+              <button
+                type="button"
+                className={styles.initialSyncPausedMutedButton}
+                onClick={() => openSyncModal("sign_out")}
+              >
+                Sign Out
+              </button>
+            </div>
+          </section>
+        ) : null}
+        {renderPillarContent()}
+      </>
+    );
   };
 
   return (
@@ -380,8 +695,15 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
               </span>
             </button>
             <div className={styles.headerActions}>
-              <DataBackupMenu />
+              <DataBackupMenu suppressActiveSpinner={isShowingInitialSyncCard} />
             </div>
+            {showHeaderHairline ? (
+              <IndeterminateProgressBar
+                variant="hairline"
+                label={headerProgressLabel}
+                className={styles.headerProgressBar}
+              />
+            ) : null}
           </header>
         ) : (
           <header className={styles.headerMobile}>
@@ -395,8 +717,15 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
               >
                 <Search size={18} aria-hidden="true" />
               </button>
-              <DataBackupMenu />
+              <DataBackupMenu suppressActiveSpinner={isShowingInitialSyncCard} />
             </div>
+            {showHeaderHairline ? (
+              <IndeterminateProgressBar
+                variant="hairline"
+                label={headerProgressLabel}
+                className={styles.headerProgressBar}
+              />
+            ) : null}
           </header>
         )}
 
@@ -452,6 +781,85 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                   onClick={requestDiscardUnsaved}
                 >
                   Discard &amp; Reload
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {backgroundImportUploadNotice !== null ? (
+            <div
+              className={`${styles.banner} ${
+                backgroundImportUploadNotice.kind === "retryable"
+                  ? styles.bannerWarning
+                  : styles.bannerDanger
+              }`}
+              role="alert"
+            >
+              <p className={styles.bannerMessage}>
+                {backgroundImportUploadNotice.kind === "retryable"
+                  ? "Household backup saved on this device — Cloud Sync is paused."
+                  : backgroundImportUploadNotice.kind === "payload_too_large"
+                    ? "Household backup saved on this device, but exceeds Cloud Sync's 900 KB limit. Shorten long notes or remove old items to resume Cloud Sync."
+                    : backgroundImportUploadNotice.errorMessage
+                      ? `Household backup saved on this device — Cloud Sync couldn't upload yet. ${backgroundImportUploadNotice.errorMessage}`
+                      : "Household backup saved on this device — Cloud Sync couldn't upload yet."}
+              </p>
+              <div className={styles.bannerActions}>
+                {backgroundImportUploadNotice.kind === "retryable" ? (
+                  <button
+                    type="button"
+                    className={styles.bannerButton}
+                    onClick={() => {
+                      markBackgroundImportUpload();
+                      setPostImportConflictContext(true);
+                      void syncNow();
+                    }}
+                  >
+                    Retry Upload
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.bannerButton}
+                    onClick={requestOpenDataBackupMenu}
+                  >
+                    Open Data &amp; Sync
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={dismissBackgroundImportUploadNotice}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {showReturningReconnectBanner ? (
+            <div className={`${styles.banner} ${styles.bannerWarning}`} role="alert">
+              <p className={styles.bannerMessage}>
+                Showing saved household — couldn&apos;t reach Cloud Sync.
+              </p>
+              <div className={styles.bannerActions}>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={() => {
+                    void syncNow();
+                  }}
+                >
+                  Retry Sync
+                </button>
+                <button
+                  type="button"
+                  className={styles.bannerButton}
+                  onClick={() => {
+                    setReconnectBannerDismissed(true);
+                  }}
+                >
+                  Dismiss
                 </button>
               </div>
             </div>

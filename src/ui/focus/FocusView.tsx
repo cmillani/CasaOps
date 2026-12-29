@@ -1,5 +1,6 @@
 import type React from "react";
 import { useRef, useState } from "react";
+import { ProgressSpinner } from "../components/ProgressIndicator";
 import type { FocusSegment } from "../routing/hashRouter";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
@@ -25,28 +26,19 @@ export function FocusView(): React.JSX.Element {
     dismissDemoBanner,
     clearSampleData,
   } = useCasaOpsApp();
-  const { sync, isConfigured, isConnected, isSignedIn, signInSync } = useCasaOpsSync();
+  const { sync, isConfigured, isConnected, isSignedIn, signInSync, cancelSignIn } =
+    useCasaOpsSync();
   const [quickContactTarget, setQuickContactTarget] = useState<QuickContactTarget | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const showSignInCta = isConfigured && !isSignedIn;
-  const isSigningIn = sync.status === "connecting";
+  const isSigningIn = sync.status === "connecting" && sync.activity_phase === "signing_in";
+  const canCancelSignIn = isSigningIn && sync.user === null;
   const isSampleBlocked = isConnected || isSignedIn;
   const signInErrorMessage =
     showSignInCta && sync.last_error !== null ? sync.last_error.message : null;
 
   const isEmptyState = bootStatus === "empty" || bootStatus === "volatile_empty" || isEmpty;
-
-  if (sync.is_initial_pull_loading && (isEmptyState || isDemoActive)) {
-    return (
-      <section className={styles.onboardingCard} aria-label="Loading household">
-        <h1 className={styles.onboardingHeadline}>Loading your household</h1>
-        <div className={styles.syncLoadingPanel} role="status" aria-live="polite" aria-busy="true">
-          Loading your household from Cloud Sync…
-        </div>
-      </section>
-    );
-  }
 
   if (isEmptyState) {
     const isVolatile = bootStatus === "volatile_empty" || persistenceMode === "volatile";
@@ -74,8 +66,29 @@ export function FocusView(): React.JSX.Element {
                   void signInSync();
                 }}
               >
-                {isSigningIn ? "Signing in…" : "Sign in with Google to load your household"}
+                {isSigningIn ? (
+                  <>
+                    <ProgressSpinner size="sm" />
+                    <span>Signing in…</span>
+                  </>
+                ) : (
+                  "Sign in with Google to load your household"
+                )}
               </button>
+              {isSigningIn ? (
+                <div className={styles.signInStatusRow} role="status" aria-live="polite">
+                  <span className={styles.signInStatusText}>Waiting for Google sign-in…</span>
+                  {canCancelSignIn ? (
+                    <button
+                      type="button"
+                      className={styles.cancelSignInButton}
+                      onClick={cancelSignIn}
+                    >
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {signInErrorMessage !== null ? (
                 <p className={styles.syncErrorAlert} role="alert">
                   {signInErrorMessage}
@@ -136,7 +149,14 @@ export function FocusView(): React.JSX.Element {
                     void signInSync();
                   }}
                 >
-                  {isSigningIn ? "Signing in…" : "Sign in with Google to load your household"}
+                  {isSigningIn ? (
+                    <>
+                      <ProgressSpinner size="sm" />
+                      <span>Signing in…</span>
+                    </>
+                  ) : (
+                    "Sign in with Google to load your household"
+                  )}
                 </button>
               ) : null}
               <button
@@ -158,6 +178,16 @@ export function FocusView(): React.JSX.Element {
               </button>
             </div>
           </div>
+          {showSignInCta && isSigningIn ? (
+            <div className={styles.signInStatusRow} role="status" aria-live="polite">
+              <span className={styles.signInStatusText}>Waiting for Google sign-in…</span>
+              {canCancelSignIn ? (
+                <button type="button" className={styles.cancelSignInButton} onClick={cancelSignIn}>
+                  Cancel
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {signInErrorMessage !== null ? (
             <p className={styles.syncErrorAlert} role="alert">
               {signInErrorMessage}

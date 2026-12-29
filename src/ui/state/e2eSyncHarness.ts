@@ -7,10 +7,14 @@ import {
   err,
   type IsoDate,
   type IsoTimestamp,
+  type Result,
+  type SyncError,
   updateTask,
 } from "../../domain";
 import {
   FakeSyncAdapter,
+  type PushRemoteInput,
+  type PushRemoteResult,
   type RemoteHouseholdDocument,
   type SyncAdapter,
   type SyncCoordinatorOptions,
@@ -19,7 +23,15 @@ import {
 } from "../../storage";
 import { buildSampleHouseholdGraph } from "./sampleHousehold";
 
-export type E2eSyncScenarioPreset = "offline_pending_warning" | "conflict_modal";
+export type E2eSyncScenarioPreset =
+  "offline_pending_warning" | "conflict_modal" | "initial_pull_loading" | "active_sync_uploading";
+
+export type E2eSyncPushOutcome = "synced" | "offline" | "payload_too_large" | "conflict";
+
+export interface E2eSyncHarnessControl {
+  readonly getPendingPushCount: () => number;
+  readonly settleNextPush: (outcome: E2eSyncPushOutcome) => boolean;
+}
 
 const E2E_TODAY: IsoDate = "2026-04-09";
 const E2E_NOW: IsoTimestamp = "2026-04-09T10:00:00.000Z";
@@ -34,6 +46,11 @@ const E2E_USER_ALEX: SyncUser = {
 const E2E_HOUSEHOLD_ID = "home";
 const E2E_HOUSEHOLD_NAME = "North House";
 const E2E_MEMBERS = ["e2e-user-1", "e2e-user-2"] as const;
+
+type E2eSyncWindow = Window & {
+  __CASAOPS_E2E_SYNC_SCENARIO__?: unknown;
+  __CASAOPS_E2E_SYNC_CONTROL__?: E2eSyncHarnessControl;
+};
 
 function buildRemoteDocument(
   graph: CasaOpsGraph,
@@ -108,7 +125,10 @@ function buildRemoteConflictGraph(): CasaOpsGraph {
 
 export function resolveLocalhostE2eSyncHarness(): {
   readonly syncAdapter: SyncAdapter<CasaOpsGraph>;
-  readonly coordinatorOptions?: Pick<SyncCoordinatorOptions, "cloudSizeThresholds">;
+  readonly coordinatorOptions?: Pick<
+    SyncCoordinatorOptions,
+    "cloudSizeThresholds" | "requestTimeoutMs"
+  >;
 } | null {
   if (typeof window === "undefined") {
     return null;
@@ -118,9 +138,14 @@ export function resolveLocalhostE2eSyncHarness(): {
     return null;
   }
 
-  const preset = (window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: unknown })
-    .__CASAOPS_E2E_SYNC_SCENARIO__;
-  if (preset !== "offline_pending_warning" && preset !== "conflict_modal") {
+  const win = window as E2eSyncWindow;
+  const preset = win.__CASAOPS_E2E_SYNC_SCENARIO__;
+  if (
+    preset !== "offline_pending_warning" &&
+    preset !== "conflict_modal" &&
+    preset !== "initial_pull_loading" &&
+    preset !== "active_sync_uploading"
+  ) {
     return null;
   }
 
@@ -150,6 +175,117 @@ export function resolveLocalhostE2eSyncHarness(): {
       syncAdapter: adapter,
       coordinatorOptions: {
         cloudSizeThresholds: { warnBytes: 100, maxBytes: 900_000 },
+      },
+    };
+  }
+
+  if (preset === "initial_pull_loading") {
+    const sampleGraph = buildSampleHouseholdGraph(E2E_TODAY, E2E_NOW);
+    const adapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: E2E_USER_ALEX,
+      households: [
+        {
+          household_id: E2E_HOUSEHOLD_ID,
+          name: E2E_HOUSEHOLD_NAME,
+          member_uids: E2E_MEMBERS,
+          document: buildRemoteDocument(sampleGraph, 2, E2E_NOW, "Sam"),
+        },
+      ],
+      clock: () => E2E_REMOTE_NOW,
+    });
+    // Hold pullRemoteState pending so empty devices stay stably in InitialSyncLoadingCard.
+    adapter.pullRemoteState = () => new Promise(() => {});
+
+    return {
+      syncAdapter: adapter,
+      coordinatorOptions: {
+        requestTimeoutMs: 60_000,
+      },
+    };
+  }
+
+  if (preset === "active_sync_uploading") {
+    const sampleGraph = buildSampleHouseholdGraph(E2E_TODAY, E2E_NOW);
+    const adapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: E2E_USER_ALEX,
+      households: [
+        {
+          household_id: E2E_HOUSEHOLD_ID,
+          name: E2E_HOUSEHOLD_NAME,
+          member_uids: E2E_MEMBERS,
+          document: buildRemoteDocument(sampleGraph, 2, E2E_NOW, "Sam"),
+        },
+      ],
+      clock: () => E2E_REMOTE_NOW,
+    });
+
+    const originalPush = adapter.pushRemoteState.bind(adapter);
+    const pendingPushes: {
+      readonly input: PushRemoteInput<CasaOpsGraph>;
+      readonly resolve: (result: Result<PushRemoteResult, SyncError>) => void;
+    }[] = [];
+
+    adapter.pushRemoteState = (input) =>
+      new Promise((resolve) => {
+        pendingPushes.push({ input, resolve });
+      });
+
+    win.__CASAOPS_E2E_SYNC_CONTROL__ = {
+      getPendingPushCount: () => pendingPushes.length,
+      settleNextPush: (outcome) => {
+        const next = pendingPushes.shift();
+        if (next === undefined) {
+          return false;
+        }
+        if (outcome === "synced") {
+          void originalPush(next.input).then(next.resolve);
+          return true;
+        }
+        if (outcome === "offline") {
+          next.resolve(
+            err({
+              code: "OFFLINE",
+              message: "Offline in E2E scenario.",
+            }),
+          );
+          return true;
+        }
+        if (outcome === "payload_too_large") {
+          next.resolve(
+            err({
+              code: "PAYLOAD_TOO_LARGE_FOR_SYNC",
+              message: "Household exceeds Cloud Sync's 900 KB limit.",
+            }),
+          );
+          return true;
+        }
+        // outcome === "conflict"
+        const nextRemoteRevision = Math.max(3, (next.input.expected_remote_revision ?? 2) + 1);
+        const conflictDoc = buildRemoteDocument(
+          buildRemoteConflictGraph(),
+          nextRemoteRevision,
+          E2E_REMOTE_NOW,
+          "Sam",
+        );
+        adapter.setRemoteDocument(E2E_HOUSEHOLD_ID, conflictDoc);
+        next.resolve(
+          err({
+            code: "REMOTE_CONFLICT",
+            message: "Remote household was updated by another device.",
+            remote_revision: nextRemoteRevision,
+            expected_remote_revision: next.input.expected_remote_revision,
+          }),
+        );
+        return true;
+      },
+    };
+
+    return {
+      syncAdapter: adapter,
+      coordinatorOptions: {
+        requestTimeoutMs: 60_000,
       },
     };
   }

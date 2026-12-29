@@ -236,4 +236,167 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       await expect(pickerDialog.getByRole("button", { name: /^Link 2 items$/i })).toBeVisible();
     },
   },
+  {
+    id: "sync-initial-loading",
+    label: "Cloud Sync — Initial Household Loading Card (Suppressed Header Motion)",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        (
+          window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: string }
+        ).__CASAOPS_E2E_SYNC_SCENARIO__ = "initial_pull_loading";
+      });
+    },
+    navigate: async (page) => {
+      await expect(page.getByRole("heading", { name: /^Loading your household$/i })).toBeVisible({
+        timeout: 5_000,
+      });
+      await expect(page.getByText(/Downloading your household…/i)).toBeVisible();
+      await expect(page.locator('header [data-variant="hairline"]')).toHaveCount(0);
+    },
+  },
+  {
+    id: "sync-active-header",
+    label: "Cloud Sync — Active Upload Header Hairline & Data & Sync Popover",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        (
+          window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: string }
+        ).__CASAOPS_E2E_SYNC_SCENARIO__ = "active_sync_uploading";
+      });
+    },
+    navigate: async (page) => {
+      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
+        timeout: 5_000,
+      });
+
+      // Trigger one local edit via Quick Capture so SyncCoordinator enters uploading_household
+      await page.getByRole("button", { name: /^Capture( new item)?$/i }).click();
+      const captureDialog = page.getByRole("dialog", { name: /Quick Capture/i });
+      await expect(captureDialog).toBeVisible();
+      await captureDialog.getByLabel(/^Title/i).fill("Inspect Sump Pump Valve");
+      await captureDialog.getByRole("button", { name: /^Save$/i }).click();
+      await expect(captureDialog).toBeHidden();
+
+      // Dismiss transient RefinementBar so it does not overlap the dropdown menu
+      const refinementToast = page
+        .locator('[role="status"]')
+        .filter({ hasText: /Added "Inspect Sump Pump Valve"/i });
+      if (await refinementToast.isVisible()) {
+        await refinementToast.getByRole("button", { name: /^Dismiss$/i }).click();
+        await expect(refinementToast).toBeHidden();
+      }
+
+      const hairline = page.locator('header [data-variant="hairline"]');
+      await expect(hairline).toBeVisible({ timeout: 5_000 });
+
+      const activeTrigger = page.getByRole("button", {
+        name: /Uploading household changes|Syncing household/i,
+      });
+      await expect(activeTrigger).toBeVisible({ timeout: 5_000 });
+      await activeTrigger.click();
+
+      const popover = page.getByRole("dialog", { name: /Data and Sync/i });
+      await expect(popover).toBeVisible();
+      await expect(popover.getByText(/Uploading household changes…/i)).toBeVisible();
+    },
+  },
+  {
+    id: "import-backup-progress",
+    label: "Import Backup — Active Cloud Upload Progress State",
+    loadSampleHousehold: false,
+    beforeGoto: async (page) => {
+      await page.addInitScript(() => {
+        (
+          window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: string }
+        ).__CASAOPS_E2E_SYNC_SCENARIO__ = "active_sync_uploading";
+      });
+    },
+    navigate: async (page) => {
+      await page.getByRole("tablist").waitFor({ state: "visible" });
+      const syncTrigger = page.getByRole("button", { name: /Cloud sync up to date/i });
+      await expect(syncTrigger).toBeVisible({ timeout: 5_000 });
+      await syncTrigger.click();
+
+      const popover = page.getByRole("dialog", { name: /Data and Sync/i });
+      await expect(popover).toBeVisible();
+      await popover.getByRole("button", { name: /Import Backup File/i }).click();
+
+      const importDialog = page.getByRole("dialog", { name: /Import Backup File/i });
+      await expect(importDialog).toBeVisible();
+
+      const syntheticBackup = JSON.stringify({
+        schema_version: 1,
+        exported_at: "2026-04-09T12:00:00.000Z",
+        payload: {
+          spaces: {
+            sp_audit_1: {
+              id: "sp_audit_1",
+              title: "Utility Closet",
+              description: "Synthetic backup room",
+              parent_id: null,
+              created_at: "2026-04-09T12:00:00.000Z",
+              updated_at: "2026-04-09T12:00:00.000Z",
+            },
+          },
+          gates: {},
+          deliverables: {},
+          tasks: {
+            tk_audit_1: {
+              id: "tk_audit_1",
+              title: "Replace Air Handler Filter",
+              status: "todo",
+              priority: "P1",
+              execution_type: "diy",
+              ball_in_court: "me",
+              parent_id: null,
+              follow_up_date: null,
+              description: "Synthetic imported task",
+              created_at: "2026-04-09T12:00:00.000Z",
+              updated_at: "2026-04-09T12:00:00.000Z",
+            },
+          },
+          bundles: {},
+          contacts: {},
+          edges: {
+            depends_on: [],
+            fulfills: [],
+            advances: [],
+            in_space: [{ entity_id: "tk_audit_1", space_id: "sp_audit_1" }],
+            in_bundle: [],
+            has_contact: [],
+          },
+          timeline: [],
+          reference_specs: [],
+          cancellation_reviews: [],
+        },
+      });
+
+      await importDialog.getByLabel(/Paste backup JSON/i).fill(syntheticBackup);
+      await importDialog.getByRole("button", { name: /Validate Backup/i }).click();
+
+      const importSyncButton = importDialog.getByRole("button", {
+        name: /Import & Sync to All Devices/i,
+      });
+      await expect(importSyncButton).toBeVisible({ timeout: 5_000 });
+
+      const safetyCopyCheckbox = importDialog.getByRole("checkbox", {
+        name: /Download current device backup before replacing/i,
+      });
+      if (await safetyCopyCheckbox.isChecked()) {
+        await safetyCopyCheckbox.uncheck();
+      }
+
+      await importSyncButton.click();
+
+      await expect(
+        importDialog.getByText(/Saved on this device — uploading household to Cloud Sync…/i),
+      ).toBeVisible({ timeout: 5_000 });
+      await expect(
+        importDialog.getByRole("button", { name: /Continue in Background/i }),
+      ).toBeVisible();
+    },
+  },
 ];
