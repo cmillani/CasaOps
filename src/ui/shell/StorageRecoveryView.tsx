@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useId, useState } from "react";
+import { ProgressSpinner } from "../components/ProgressIndicator";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./StorageRecoveryView.module.css";
 
@@ -56,7 +57,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
   if (bootStatus === "recovery_corrupt") {
     return (
       <main className={styles.wrapper} aria-label="Storage recovery">
-        <section className={styles.card}>
+        <section className={styles.card} aria-busy={isRetrying}>
           <div className={styles.header}>
             <span className={styles.iconBadge} aria-hidden="true">
               <AlertTriangle size={22} />
@@ -71,6 +72,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
             <button
               type="button"
               className={`${styles.button} ${styles.primaryButton}`}
+              disabled={isRetrying}
               onClick={() => {
                 void exportRawRecoveryJson();
               }}
@@ -78,7 +80,12 @@ export function StorageRecoveryView(): React.JSX.Element | null {
               <Download size={16} aria-hidden="true" />
               <span>Download Raw Recovery File</span>
             </button>
-            <button type="button" className={styles.button} onClick={openImportModal}>
+            <button
+              type="button"
+              className={styles.button}
+              disabled={isRetrying}
+              onClick={openImportModal}
+            >
               <Upload size={16} aria-hidden="true" />
               <span>Import Valid JSON Backup</span>
             </button>
@@ -86,6 +93,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
               <button
                 type="button"
                 className={`${styles.button} ${styles.dangerButton}`}
+                disabled={isRetrying}
                 onClick={() => setConfirmFreshOpen(true)}
               >
                 <Trash2 size={16} aria-hidden="true" />
@@ -101,6 +109,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
                   <button
                     type="button"
                     className={styles.button}
+                    disabled={isRetrying}
                     onClick={() => setConfirmFreshOpen(false)}
                   >
                     Cancel
@@ -108,6 +117,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
                   <button
                     type="button"
                     className={`${styles.button} ${styles.dangerButton}`}
+                    disabled={isRetrying}
                     onClick={() => {
                       void confirmClearLocalData();
                     }}
@@ -131,7 +141,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
 
     return (
       <main className={styles.wrapper} aria-label="Storage recovery">
-        <section className={styles.card}>
+        <section className={styles.card} aria-busy={isRetrying}>
           <div className={styles.header}>
             <span className={styles.iconBadge} aria-hidden="true">
               <AlertTriangle size={22} />
@@ -147,6 +157,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
             <button
               type="button"
               className={`${styles.button} ${styles.primaryButton}`}
+              disabled={isRetrying}
               onClick={handleReload}
             >
               <RefreshCw size={16} aria-hidden="true" />
@@ -155,6 +166,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
             <button
               type="button"
               className={styles.button}
+              disabled={isRetrying}
               onClick={() => {
                 void exportRawRecoveryJson();
               }}
@@ -171,7 +183,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
   if (bootStatus === "recovery_migration_failed") {
     return (
       <main className={styles.wrapper} aria-label="Storage recovery">
-        <section className={styles.card}>
+        <section className={styles.card} aria-busy={isRetrying}>
           <div className={styles.header}>
             <span className={styles.iconBadge} aria-hidden="true">
               <AlertTriangle size={22} />
@@ -205,6 +217,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
             <button
               type="button"
               className={`${styles.button} ${styles.primaryButton}`}
+              disabled={isRetrying}
               onClick={() => {
                 void exportRawRecoveryJson();
               }}
@@ -212,7 +225,12 @@ export function StorageRecoveryView(): React.JSX.Element | null {
               <Download size={16} aria-hidden="true" />
               <span>Download Raw Recovery File</span>
             </button>
-            <button type="button" className={styles.button} onClick={openImportModal}>
+            <button
+              type="button"
+              className={styles.button}
+              disabled={isRetrying}
+              onClick={openImportModal}
+            >
               <Upload size={16} aria-hidden="true" />
               <span>Import Valid JSON Backup</span>
             </button>
@@ -225,7 +243,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
   if (bootStatus === "recovery_timeout") {
     return (
       <main className={styles.wrapper} aria-label="Storage recovery">
-        <section className={styles.card}>
+        <section className={styles.card} aria-busy={isRetrying}>
           <div className={styles.header}>
             <span className={styles.iconBadge} aria-hidden="true">
               <AlertTriangle size={22} />
@@ -265,10 +283,19 @@ export function StorageRecoveryView(): React.JSX.Element | null {
                 void handleRetry();
               }}
             >
-              <RefreshCw size={16} aria-hidden="true" />
+              {isRetrying ? (
+                <ProgressSpinner size="sm" />
+              ) : (
+                <RefreshCw size={16} aria-hidden="true" />
+              )}
               <span>{isRetrying ? "Retrying…" : "Retry"}</span>
             </button>
-            <button type="button" className={styles.button} onClick={handleReload}>
+            <button
+              type="button"
+              className={styles.button}
+              disabled={isRetrying}
+              onClick={handleReload}
+            >
               <RefreshCw size={16} aria-hidden="true" />
               <span>Reload Page</span>
             </button>
@@ -280,7 +307,7 @@ export function StorageRecoveryView(): React.JSX.Element | null {
 
   return (
     <main className={styles.wrapper} aria-label="Storage recovery">
-      <section className={styles.card}>
+      <section className={styles.card} aria-busy={isRetrying}>
         <div className={styles.header}>
           <span className={styles.iconBadge} aria-hidden="true">
             <AlertTriangle size={22} />
@@ -300,10 +327,19 @@ export function StorageRecoveryView(): React.JSX.Element | null {
               void handleRetry();
             }}
           >
-            <RefreshCw size={16} aria-hidden="true" />
+            {isRetrying ? (
+              <ProgressSpinner size="sm" />
+            ) : (
+              <RefreshCw size={16} aria-hidden="true" />
+            )}
             <span>{isRetrying ? "Retrying…" : "Retry"}</span>
           </button>
-          <button type="button" className={styles.button} onClick={handleReload}>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={isRetrying}
+            onClick={handleReload}
+          >
             <RefreshCw size={16} aria-hidden="true" />
             <span>Reload Page</span>
           </button>

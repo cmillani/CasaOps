@@ -112,26 +112,7 @@ describe("StorageRecoveryView", () => {
     expect(openImportModal).toHaveBeenCalledTimes(1);
   });
 
-  it("handles recovery_upgrade_blocked with Retry and Reload Page actions", async () => {
-    const user = userEvent.setup();
-    const reloadFromStorage = vi.fn(async () => undefined);
-
-    renderRecovery({
-      bootStatus: "recovery_upgrade_blocked",
-      bootError: {
-        code: "UPGRADE_BLOCKED",
-        message: "Another tab holds open DB connection",
-      },
-      reloadFromStorage,
-    });
-
-    expect(screen.getByRole("heading", { name: /Another Tab Needs Reload/i })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /^Retry$/i }));
-    expect(reloadFromStorage).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: /Reload Page/i })).toBeTruthy();
-  });
-
-  it("handles recovery_timeout with diagnostic details, disabled in-flight Retry, and Reload Page", async () => {
+  it("handles recovery_upgrade_blocked with Retry spinner, aria-busy, and disabled Reload Page while retrying", async () => {
     const user = userEvent.setup();
     const retryGate: { resolve: (() => void) | null } = { resolve: null };
     const reloadFromStorage = vi.fn(
@@ -141,7 +122,49 @@ describe("StorageRecoveryView", () => {
         }),
     );
 
-    renderRecovery({
+    const { container } = renderRecovery({
+      bootStatus: "recovery_upgrade_blocked",
+      bootError: {
+        code: "UPGRADE_BLOCKED",
+        message: "Another tab holds open DB connection",
+      },
+      reloadFromStorage,
+    });
+
+    expect(screen.getByRole("heading", { name: /Another Tab Needs Reload/i })).toBeTruthy();
+    const card = container.querySelector("section");
+    expect(card?.getAttribute("aria-busy")).toBe("false");
+
+    await user.click(screen.getByRole("button", { name: /^Retry$/i }));
+    expect(reloadFromStorage).toHaveBeenCalledTimes(1);
+
+    expect(card?.getAttribute("aria-busy")).toBe("true");
+    const retryingBtn = screen.getByRole("button", { name: /Retrying…/i }) as HTMLButtonElement;
+    expect(retryingBtn.disabled).toBe(true);
+    expect(retryingBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Reload Page/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    retryGate.resolve?.();
+    await screen.findByRole("button", { name: /^Retry$/i });
+    expect(card?.getAttribute("aria-busy")).toBe("false");
+    expect(
+      (screen.getByRole("button", { name: /Reload Page/i }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("handles recovery_timeout with diagnostic details, aria-busy, spinner in Retrying, and disabled Reload Page while retrying", async () => {
+    const user = userEvent.setup();
+    const retryGate: { resolve: (() => void) | null } = { resolve: null };
+    const reloadFromStorage = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          retryGate.resolve = resolve;
+        }),
+    );
+
+    const { container } = renderRecovery({
       bootStatus: "recovery_timeout",
       bootError: {
         code: "STORAGE_TIMEOUT",
@@ -161,13 +184,26 @@ describe("StorageRecoveryView", () => {
       screen.getByText(/STORAGE_TIMEOUT: Opening IndexedDB "casaops" v1 timed out/i),
     ).toBeTruthy();
 
+    const card = container.querySelector("section");
+    expect(card?.getAttribute("aria-busy")).toBe("false");
+
     const retryBtn = screen.getByRole("button", { name: /^Retry$/i });
     await user.click(retryBtn);
     expect(reloadFromStorage).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: /Retrying/i })).toBeDisabled();
+
+    expect(card?.getAttribute("aria-busy")).toBe("true");
+    const retryingBtn = screen.getByRole("button", { name: /Retrying…/i }) as HTMLButtonElement;
+    expect(retryingBtn.disabled).toBe(true);
+    expect(retryingBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Reload Page/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     retryGate.resolve?.();
     await screen.findByRole("button", { name: /^Retry$/i });
-    expect(screen.getByRole("button", { name: /Reload Page/i })).toBeTruthy();
+    expect(card?.getAttribute("aria-busy")).toBe("false");
+    expect(
+      (screen.getByRole("button", { name: /Reload Page/i }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 });

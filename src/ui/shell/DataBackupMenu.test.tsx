@@ -315,6 +315,7 @@ function renderMenuWithSync(
   syncOverrides: Partial<CasaOpsSyncContextValue> = {},
   syncStateOverrides: Partial<SyncStateSnapshot> = {},
   appOverrides: Partial<CasaOpsAppContextValue> = {},
+  menuProps: { readonly suppressActiveSpinner?: boolean; readonly slowSyncHintMs?: number } = {},
 ) {
   const ctx = createMockAppContext(appOverrides);
   const syncCtx: CasaOpsSyncContextValue = {
@@ -331,7 +332,7 @@ function renderMenuWithSync(
   const utils = render(
     <CasaOpsAppContext.Provider value={ctx}>
       <CasaOpsSyncContext.Provider value={syncCtx}>
-        <DataBackupMenu />
+        <DataBackupMenu {...menuProps} />
       </CasaOpsSyncContext.Provider>
     </CasaOpsAppContext.Provider>,
   );
@@ -416,13 +417,21 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     unmount6();
 
     // Priority 7: syncing / connecting
-    for (const status of ["syncing", "connecting"] as const) {
-      const { unmount } = renderMenuWithSync({}, { status }, { graph });
-      expect(screen.getByRole("button", { name: "Syncing household" }).textContent).toContain(
-        "Syncing…",
-      );
-      unmount();
-    }
+    const { unmount: unmountSyncing } = renderMenuWithSync({}, { status: "syncing" }, { graph });
+    expect(screen.getByRole("button", { name: "Syncing household" }).textContent).toContain(
+      "Syncing…",
+    );
+    unmountSyncing();
+
+    const { unmount: unmountConnecting } = renderMenuWithSync(
+      {},
+      { status: "connecting" },
+      { graph },
+    );
+    expect(screen.getByRole("button", { name: "Connecting to Cloud Sync" }).textContent).toContain(
+      "Connecting…",
+    );
+    unmountConnecting();
 
     // Priority 8: synced (no dot on mobile)
     restoreViewport();
@@ -561,11 +570,12 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     );
     await user.click(screen.getByRole("button", { name: "Syncing household" }));
     expect(screen.getByText(/North House · 1 member\b/i)).toBeTruthy();
-    expect(screen.getByText(/Syncing changes…/i)).toBeTruthy();
+    expect(screen.getByText(/Syncing household…/i)).toBeTruthy();
     const syncingBtn = screen
       .getByRole("dialog", { name: "Data and Sync" })
       .querySelector("button:disabled");
     expect(syncingBtn?.textContent).toContain("Syncing…");
+    expect(syncingBtn?.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
   });
 
   it("passes forceConfirm: true to requestRestorePreImportBackup when connected or signed in", async () => {
@@ -750,5 +760,217 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     );
     await user.click(screen.getByRole("button", { name: "Saved offline — will sync when online" }));
     expect(screen.getByRole("button", { name: /Remind me later/i })).toBeTruthy();
+  });
+
+  it("renders mobile active spinner + reduced-motion fallback, respects suppressActiveSpinner, and keeps unconfigured untouched", () => {
+    restoreViewport = mockViewport("mobile");
+    const graph = buildNonEmptyGraph();
+
+    // Active syncing without suppression: aria-busy="true", spinner + reduced-motion fallback markup
+    const { unmount: unmountActive } = renderMenuWithSync(
+      {},
+      { status: "syncing", activity_phase: "uploading_household" },
+      { graph },
+    );
+    const activeBtn = screen.getByRole("button", { name: "Uploading household changes" });
+    expect(activeBtn.getAttribute("aria-busy")).toBe("true");
+    expect(activeBtn.querySelector('[data-mobile-sync-spinner="true"]')).toBeTruthy();
+    expect(activeBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+    expect(activeBtn.querySelector('[data-mobile-sync-reduced="true"]')).toBeTruthy();
+    expect(activeBtn.querySelector('[data-sync-dot="info"]')).toBeTruthy();
+    unmountActive();
+
+    // Active connecting with suppressActiveSpinner=true: calm Cloud icon without spinner or aria-busy
+    const { unmount: unmountSuppressed } = renderMenuWithSync(
+      {},
+      { status: "connecting", activity_phase: "checking_access" },
+      { graph },
+      { suppressActiveSpinner: true },
+    );
+    const suppressedBtn = screen.getByRole("button", { name: "Checking household access" });
+    expect(suppressedBtn.getAttribute("aria-busy")).toBeNull();
+    expect(suppressedBtn.querySelector('[data-mobile-sync-spinner="true"]')).toBeNull();
+    expect(suppressedBtn.querySelector('[data-spinner-variant="arc"]')).toBeNull();
+    unmountSuppressed();
+
+    // Unconfigured stays completely unchanged (no spinner, no aria-busy)
+    renderMenu({ graph });
+    const unconfiguredBtn = screen.getByRole("button", { name: /Backup —/i });
+    expect(unconfiguredBtn.getAttribute("aria-busy")).toBeNull();
+    expect(unconfiguredBtn.querySelector('[data-spinner-variant="arc"]')).toBeNull();
+  });
+
+  it("maps desktop pill labels and popover StageStatusPanel messages across all activity phases and updates slow-sync hints after slowSyncHintMs", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+
+    const phaseCases = [
+      {
+        status: "connecting" as const,
+        phase: "signing_in" as const,
+        pill: "Signing in…",
+        ariaLabel: "Waiting for Google sign-in",
+        stageMessage: "Waiting for Google sign-in…",
+      },
+      {
+        status: "connecting" as const,
+        phase: "checking_access" as const,
+        pill: "Connecting…",
+        ariaLabel: "Checking household access",
+        stageMessage: "Checking household access…",
+      },
+      {
+        status: "syncing" as const,
+        phase: "pulling_household" as const,
+        pill: "Syncing…",
+        ariaLabel: "Downloading household changes",
+        stageMessage: "Downloading household changes…",
+      },
+      {
+        status: "syncing" as const,
+        phase: "applying_local" as const,
+        pill: "Syncing…",
+        ariaLabel: "Updating household on this device",
+        stageMessage: "Updating household on this device…",
+      },
+      {
+        status: "syncing" as const,
+        phase: "uploading_household" as const,
+        pill: "Syncing…",
+        ariaLabel: "Uploading household changes",
+        stageMessage: "Uploading household changes…",
+      },
+    ];
+
+    for (const tc of phaseCases) {
+      const { unmount } = renderMenuWithSync(
+        { isSignedIn: tc.phase !== "signing_in" },
+        {
+          status: tc.status,
+          activity_phase: tc.phase,
+          active_household:
+            tc.status === "syncing"
+              ? { household_id: "home", name: "North House", member_count: 2 }
+              : null,
+        },
+        { graph },
+      );
+
+      const trigger = screen.getByRole("button", { name: tc.ariaLabel });
+      expect(trigger.textContent).toContain(tc.pill);
+      expect(trigger.getAttribute("aria-busy")).toBe("true");
+
+      await user.click(trigger);
+      expect(screen.getByText(tc.stageMessage)).toBeTruthy();
+      unmount();
+    }
+
+    // Slow-sync hint updates trigger aria-label and popover StageStatusPanel detail
+    renderMenuWithSync(
+      { isConnected: true, isSignedIn: true },
+      {
+        status: "syncing",
+        activity_phase: "uploading_household",
+        active_household: { household_id: "home", name: "North House", member_count: 2 },
+      },
+      { graph },
+      { slowSyncHintMs: 25 },
+    );
+
+    const slowTrigger = await screen.findByRole("button", {
+      name: "Still syncing household — slow connection",
+    });
+    await user.click(slowTrigger);
+    expect(screen.getByText("Still working — waiting for Cloud Sync…")).toBeTruthy();
+  });
+
+  it("shows disabled Signing in… button with spinner and cancelable waiting row in popover (calling cancelSignIn)", async () => {
+    const user = userEvent.setup();
+    restoreViewport = mockViewport("desktop");
+    const graph = buildNonEmptyGraph();
+    const cancelSignIn = vi.fn();
+
+    // Case 1: status === "local_only" with activity_phase === "signing_in"
+    const { unmount } = renderMenuWithSync(
+      { cancelSignIn },
+      { status: "local_only", activity_phase: "signing_in" },
+      { graph },
+    );
+
+    await user.click(screen.getByRole("button", { name: /Backup/i }));
+    const signingInBtn = screen.getByRole("button", { name: /Signing in…/i }) as HTMLButtonElement;
+    expect(signingInBtn.disabled).toBe(true);
+    expect(signingInBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+    expect(screen.getByText("Waiting for Google sign-in…")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(cancelSignIn).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Case 2: status === "connecting" with activity_phase === "signing_in" and user === null
+    const { unmount: unmountConnectingNoUser } = renderMenuWithSync(
+      { cancelSignIn },
+      { status: "connecting", activity_phase: "signing_in", user: null },
+      { graph },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Waiting for Google sign-in" }));
+    expect(screen.getByText("Waiting for Google sign-in…")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(cancelSignIn).toHaveBeenCalledTimes(2);
+    unmountConnectingNoUser();
+
+    // Case 3: when user !== null (already signed in), Cancel is omitted because cancelSignIn() is a no-op
+    renderMenuWithSync(
+      { cancelSignIn, isSignedIn: true },
+      {
+        status: "connecting",
+        activity_phase: "signing_in",
+        user: { uid: "u1", display_name: "Jordan Lee", email: "jordan@example.test" },
+      },
+      { graph },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Waiting for Google sign-in" }));
+    expect(screen.queryByRole("button", { name: /^Cancel$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /Sign Out/i })).toBeTruthy();
+  });
+
+  it("opens popover programmatically when dataBackupMenuOpenRequestSeq increments past initial mount value", () => {
+    restoreViewport = mockViewport("desktop");
+    const appCtx = createMockAppContext({ graph: buildNonEmptyGraph() });
+    const baseSyncCtx: CasaOpsSyncContextValue = {
+      ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+      isConfigured: true,
+      dataBackupMenuOpenRequestSeq: 2,
+      sync: {
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "synced",
+        active_household: { household_id: "home", name: "North House", member_count: 1 },
+      },
+    };
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={appCtx}>
+        <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+          <DataBackupMenu />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // Does NOT auto-open on initial mount
+    expect(screen.queryByRole("dialog", { name: "Data and Sync" })).toBeNull();
+
+    // Opens when sequence increments
+    rerender(
+      <CasaOpsAppContext.Provider value={appCtx}>
+        <CasaOpsSyncContext.Provider value={{ ...baseSyncCtx, dataBackupMenuOpenRequestSeq: 3 }}>
+          <DataBackupMenu />
+        </CasaOpsSyncContext.Provider>
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByRole("dialog", { name: "Data and Sync" })).toBeTruthy();
   });
 });

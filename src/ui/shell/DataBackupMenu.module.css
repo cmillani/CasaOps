@@ -114,6 +114,38 @@
   background: var(--color-status-nudge-ink);
 }
 
+.syncDotInfo {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-status-calendar-ink);
+}
+
+.mobileActiveSpinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobileActiveReduced {
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobileActiveSpinner {
+    display: none;
+  }
+
+  .mobileActiveReduced {
+    display: inline-flex;
+  }
+}
+
 .popover {
   position: fixed;
   top: calc(var(--header-height-mobile) + var(--space-2));
