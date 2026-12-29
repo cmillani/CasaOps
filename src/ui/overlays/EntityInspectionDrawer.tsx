@@ -729,7 +729,7 @@ export function EntityInspectionDrawer({
     previousEntityId !== null ? (getEntityTitle(graph, previousEntityId) ?? previousEntityId) : "";
 
   const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isDesktop || event.key !== "Tab") {
+    if (isDesktop || activePicker !== null || event.key !== "Tab") {
       return;
     }
     const drawerEl = drawerRef.current;

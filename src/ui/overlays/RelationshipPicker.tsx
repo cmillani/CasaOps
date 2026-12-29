@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Search, X } from "lucide-react";
 import type React from "react";
 import { useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   type CandidateEdgeCheck,
   type CasaOpsGraph,
@@ -861,9 +862,9 @@ export function RelationshipPicker({
 
   const actionBadgeLabel =
     mode === "parent_of" ? "+ Select" : mode === "bundle_members" ? "+ Add" : "+ Link";
-  const displayedError = localError ?? errorNotice;
+  const displayedError = errorNotice ?? localError;
 
-  return (
+  const dialogTree = (
     <div className={styles.backdrop}>
       <button
         type="button"
@@ -1117,4 +1118,6 @@ export function RelationshipPicker({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(dialogTree, document.body) : dialogTree;
 }

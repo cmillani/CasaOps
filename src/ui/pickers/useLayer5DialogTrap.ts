@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -21,6 +21,9 @@ export function useLayer5DialogTrap({
   initialFocusRef,
   onEscape,
 }: UseLayer5DialogTrapOptions): void {
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
+
   useEffect(() => {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,7 +46,7 @@ export function useLayer5DialogTrap({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        onEscape();
+        onEscapeRef.current();
         return;
       }
 
@@ -85,5 +88,5 @@ export function useLayer5DialogTrap({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [dialogRef, onEscape]);
+  }, [dialogRef]);
 }

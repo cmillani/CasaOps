@@ -685,4 +685,26 @@ describe("RelationshipPicker", () => {
       blockedByOverrides: [],
     });
   });
+
+  it("prioritizes specific provider errorNotice over generic localError when commit returns false", async () => {
+    const user = userEvent.setup();
+    renderPicker(
+      {
+        entityId: "d_2",
+        mode: "blocked_by",
+        onConfirmCandidates: vi.fn(async () => false),
+      },
+      {
+        errorNotice: "Cannot create dependency cycle: City Permit waits on Install Countertop.",
+      },
+    );
+
+    const dialog = screen.getByRole("dialog", { name: /link prerequisite/i });
+    await user.click(within(dialog).getByRole("button", { name: /city permit/i }));
+    await user.click(within(dialog).getByRole("button", { name: /^Link 1 item$/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Cannot create dependency cycle: City Permit waits on Install Countertop\./i,
+    );
+  });
 });

@@ -21,8 +21,14 @@ export interface StagedOptionPickerSheetProps {
   readonly emptyText: string;
   readonly options: readonly StagedPickerOption[];
   readonly initialSelectedIds: readonly EntityId[];
+  readonly initialStagedIds?: readonly EntityId[];
   readonly confirmVerb?: string;
-  readonly leadingAction?: React.ReactNode;
+  readonly leadingAction?:
+    | React.ReactNode
+    | ((ctx: {
+        readonly stagedIds: readonly EntityId[];
+        readonly isDirty: boolean;
+      }) => React.ReactNode);
   readonly onConfirm: (selectedIds: readonly EntityId[]) => void;
   readonly onClose: () => void;
 }
@@ -39,6 +45,7 @@ export function StagedOptionPickerSheet({
   emptyText,
   options,
   initialSelectedIds,
+  initialStagedIds,
   confirmVerb = "Link",
   leadingAction,
   onConfirm,
@@ -51,6 +58,7 @@ export function StagedOptionPickerSheet({
 
   const staged = useStagedMultiSelect({
     initialSelectedIds,
+    initialStagedIds,
     confirmVerb,
     onClose,
   });
@@ -193,7 +201,11 @@ export function StagedOptionPickerSheet({
         <MultiSelectPickerFooter
           confirmLabel={staged.confirmLabel}
           isDirty={staged.isDirty}
-          leadingAction={leadingAction}
+          leadingAction={
+            typeof leadingAction === "function"
+              ? leadingAction({ stagedIds: staged.stagedIds, isDirty: staged.isDirty })
+              : leadingAction
+          }
           onConfirm={handleConfirm}
           onCancel={staged.requestClose}
         />

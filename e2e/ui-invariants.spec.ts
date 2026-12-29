@@ -985,8 +985,41 @@ test.describe("UI Invariants: Multi-Select Relationship Pickers (Staged Selectio
         await expect(blockedBySection.getByText("Permit Review Window Open")).toBeVisible();
         await expect(blockedBySection.getByText("City Rough-In Inspection Window")).toBeVisible();
 
-        // Single Undo notice announces the atomic batch and reverts BOTH edges together
+        // Single Undo notice announces the atomic batch; verify opening a picker while RefinementBar
+        // (--z-toast: 80) is visibly mounted still paints the Layer 5 picker (--z-picker: 100) cleanly above it!
         await expect(page.getByText(/Linked 2 prerequisites/i)).toBeVisible();
+        await blockedBySection.getByRole("button", { name: /\+ Link/i }).click();
+        await expect(pickerDialog).toBeVisible();
+
+        const overlayStackCheck = await page.evaluate(() => {
+          const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+          const picker =
+            dialogs.find((d) => /Link prerequisite/i.test(d.textContent ?? "")) ?? null;
+          if (!picker) return { ok: false, reason: "Picker dialog not found" };
+          const footer = picker.querySelector<HTMLElement>(
+            '[data-testid="multi-select-picker-footer"]',
+          );
+          if (!footer) return { ok: false, reason: "Picker footer not found" };
+          const buttons = Array.from(footer.querySelectorAll<HTMLButtonElement>("button"));
+          for (const btn of buttons) {
+            const rect = btn.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            if (!hit || (hit !== btn && !btn.contains(hit))) {
+              return {
+                ok: false,
+                reason: `Footer button "${btn.textContent?.trim()}" occluded by ${hit?.tagName ?? "null"}.${hit?.className ?? ""} while RefinementBar is mounted`,
+              };
+            }
+          }
+          return { ok: true, reason: "" };
+        });
+        expect(overlayStackCheck.ok, overlayStackCheck.reason).toBe(true);
+
+        // Close picker cleanly (0 staged) -> RefinementBar Undo still reverts BOTH edges atomically
+        await page.keyboard.press("Escape");
+        await expect(pickerDialog).toBeHidden();
         const undoButton = page.getByRole("button", { name: /^Undo\b/i });
         await expect(undoButton).toBeVisible();
         await undoButton.click();

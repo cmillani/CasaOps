@@ -253,6 +253,9 @@ function QuickCaptureDrawerContent({
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [inlinePopover, setInlinePopover] = useState<ActiveInlinePopover>(null);
   const [activePicker, setActivePicker] = useState<ActiveLayer5Picker>(null);
+  const [preservedContactStagedIds, setPreservedContactStagedIds] = useState<
+    readonly EntityId[] | null
+  >(null);
   const [showInlineNewContact, setShowInlineNewContact] = useState(false);
   const [editingPendingContact, setEditingPendingContact] = useState<PendingContactDraft | null>(
     null,
@@ -281,7 +284,6 @@ function QuickCaptureDrawerContent({
   const emailInputId = `${drawerId}-email`;
   const unlockDateId = `${drawerId}-unlock-date`;
   const checkInDateId = `${drawerId}-checkin-date`;
-  const layer5TitleId = `${drawerId}-layer5-title`;
 
   const isDirty = useMemo(() => isCaptureDraftDirty(draft, baseline), [draft, baseline]);
   const isDirtyRef = useRef(isDirty);
@@ -988,11 +990,14 @@ function QuickCaptureDrawerContent({
       const exists = prev.pendingContacts.some((c) => c.tempId === staged.tempId);
       return {
         ...prev,
+        contactIds:
+          preservedContactStagedIds !== null ? [...preservedContactStagedIds] : prev.contactIds,
         pendingContacts: exists
           ? prev.pendingContacts.map((c) => (c.tempId === staged.tempId ? staged : c))
           : [...prev.pendingContacts, staged],
       };
     });
+    setPreservedContactStagedIds(null);
     setShowInlineNewContact(false);
     setEditingPendingContact(null);
     setInlineContactDirty(false);
@@ -1006,6 +1011,7 @@ function QuickCaptureDrawerContent({
       return;
     }
     setActivePicker(null);
+    setPreservedContactStagedIds(null);
     setShowInlineNewContact(false);
     setEditingPendingContact(null);
     setInlineContactDirty(false);
@@ -1947,7 +1953,7 @@ function QuickCaptureDrawerContent({
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby={layer5TitleId}
+            aria-label={editingPendingContact !== null ? "Edit Contact" : "New Contact"}
             className={styles.layer5Sheet}
           >
             <div className={styles.layer5Body}>
@@ -1970,7 +1976,9 @@ function QuickCaptureDrawerContent({
                         setShowInlineNewContact(false);
                         setEditingPendingContact(null);
                         setInlineContactDirty(false);
-                        setActivePicker(null);
+                        if (preservedContactStagedIds === null) {
+                          setActivePicker(null);
+                        }
                       }}
                     >
                       Discard Contact
@@ -1989,12 +1997,17 @@ function QuickCaptureDrawerContent({
                 }}
                 onSaveDraft={handleSaveStagedContact}
                 onSelectExisting={(contactId) => {
-                  setDraft((prev) => ({
-                    ...prev,
-                    contactIds: prev.contactIds.includes(contactId)
-                      ? prev.contactIds
-                      : [...prev.contactIds, contactId],
-                  }));
+                  setDraft((prev) => {
+                    const baseIds =
+                      preservedContactStagedIds !== null
+                        ? [...preservedContactStagedIds]
+                        : [...prev.contactIds];
+                    return {
+                      ...prev,
+                      contactIds: baseIds.includes(contactId) ? baseIds : [...baseIds, contactId],
+                    };
+                  });
+                  setPreservedContactStagedIds(null);
                   setShowInlineNewContact(false);
                   setEditingPendingContact(null);
                   setInlineContactDirty(false);
@@ -2007,6 +2020,7 @@ function QuickCaptureDrawerContent({
                   setInlineContactDirty(false);
                   setLayer5BackdropGuard(false);
                   if (wasEditing) {
+                    setPreservedContactStagedIds(null);
                     setActivePicker(null);
                   }
                 }}
@@ -2029,26 +2043,32 @@ function QuickCaptureDrawerContent({
             subtitle: contact.role_or_trade || undefined,
           }))}
           initialSelectedIds={draft.contactIds}
-          leadingAction={
+          initialStagedIds={preservedContactStagedIds ?? undefined}
+          leadingAction={({ stagedIds }) => (
             <button
               type="button"
               className={styles.secondaryButton}
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => {
+                setPreservedContactStagedIds(stagedIds);
                 setEditingPendingContact(null);
                 setShowInlineNewContact(true);
               }}
             >
               <Plus size={15} aria-hidden="true" /> + New Contact
             </button>
-          }
+          )}
           onConfirm={(nextIds) => {
+            setPreservedContactStagedIds(null);
             setDraft((prev) => ({
               ...prev,
               contactIds: [...nextIds],
             }));
           }}
-          onClose={() => setActivePicker(null)}
+          onClose={() => {
+            setPreservedContactStagedIds(null);
+            setActivePicker(null);
+          }}
         />
       ) : null}
 

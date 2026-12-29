@@ -176,6 +176,9 @@ export function DiscoveryExpansionDrawer(
   const [expandedCycleKeys, setExpandedCycleKeys] = useState<ReadonlySet<string>>(new Set());
 
   const [activePicker, setActivePicker] = useState<ActivePickerState | null>(null);
+  const [preservedContactStagedIds, setPreservedContactStagedIds] = useState<
+    readonly EntityId[] | null
+  >(null);
   const [drawerUndoBanner, setDrawerUndoBanner] = useState<DrawerUndoBannerState | null>(null);
   const [externalSyncNotices, setExternalSyncNotices] = useState<readonly string[]>([]);
   const [warningRowTempKeys, setWarningRowTempKeys] = useState<ReadonlySet<string>>(new Set());
@@ -2286,29 +2289,35 @@ export function DiscoveryExpansionDrawer(
           initialSelectedIds={
             rows.find((r) => r.tempKey === activePicker.rowTempKey)?.contactIds ?? []
           }
-          leadingAction={
+          initialStagedIds={preservedContactStagedIds ?? undefined}
+          leadingAction={({ stagedIds }) => (
             <button
               type="button"
               className={styles.secondaryButton}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() =>
+              onClick={() => {
+                setPreservedContactStagedIds(stagedIds);
                 setActivePicker({
                   kind: "contact",
                   rowTempKey: activePicker.rowTempKey,
                   mode: "new",
-                })
-              }
+                });
+              }}
             >
               + New Contact
             </button>
-          }
+          )}
           onConfirm={(nextIds) => {
+            setPreservedContactStagedIds(null);
             updateRow(activePicker.rowTempKey, (r) => ({
               ...r,
               contactIds: [...nextIds],
             }));
           }}
-          onClose={() => setActivePicker(null)}
+          onClose={() => {
+            setPreservedContactStagedIds(null);
+            setActivePicker(null);
+          }}
         />
       ) : null}
 
@@ -2355,28 +2364,43 @@ export function DiscoveryExpansionDrawer(
                 });
                 updateRow(activePicker.rowTempKey, (r) => ({
                   ...r,
+                  contactIds:
+                    preservedContactStagedIds !== null
+                      ? [...preservedContactStagedIds]
+                      : r.contactIds,
                   pendingContactTempIds: r.pendingContactTempIds.includes(draft.tempId)
                     ? r.pendingContactTempIds
                     : [...r.pendingContactTempIds, draft.tempId],
                 }));
+                setPreservedContactStagedIds(null);
                 setActivePicker(null);
               }}
               onSelectExisting={(contactId) => {
-                updateRow(activePicker.rowTempKey, (r) => ({
-                  ...r,
-                  contactIds: r.contactIds.includes(contactId)
-                    ? r.contactIds
-                    : [...r.contactIds, contactId],
-                }));
+                updateRow(activePicker.rowTempKey, (r) => {
+                  const baseIds =
+                    preservedContactStagedIds !== null
+                      ? [...preservedContactStagedIds]
+                      : [...r.contactIds];
+                  return {
+                    ...r,
+                    contactIds: baseIds.includes(contactId) ? baseIds : [...baseIds, contactId],
+                  };
+                });
+                setPreservedContactStagedIds(null);
                 setActivePicker(null);
               }}
-              onCancel={() =>
-                setActivePicker(
-                  activePicker.mode === "edit"
-                    ? null
-                    : { kind: "contact", rowTempKey: activePicker.rowTempKey, mode: "list" },
-                )
-              }
+              onCancel={() => {
+                if (activePicker.mode === "edit") {
+                  setPreservedContactStagedIds(null);
+                  setActivePicker(null);
+                } else {
+                  setActivePicker({
+                    kind: "contact",
+                    rowTempKey: activePicker.rowTempKey,
+                    mode: "list",
+                  });
+                }
+              }}
             />
           </div>
         </div>

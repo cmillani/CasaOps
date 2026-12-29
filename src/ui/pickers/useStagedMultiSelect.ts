@@ -44,6 +44,7 @@ export function formatStagedMultiSelectLabels(
 
 export interface UseStagedMultiSelectOptions {
   readonly initialSelectedIds: readonly EntityId[];
+  readonly initialStagedIds?: readonly EntityId[];
   readonly confirmVerb?: string;
   readonly onClose: () => void;
 }
@@ -68,12 +69,15 @@ export interface StagedMultiSelectState {
 
 export function useStagedMultiSelect({
   initialSelectedIds,
+  initialStagedIds,
   confirmVerb = "Link",
   onClose,
 }: UseStagedMultiSelectOptions): StagedMultiSelectState {
   // Capture baseline selection when picker mounts
   const [baselineIds] = useState<readonly EntityId[]>(() => [...initialSelectedIds]);
-  const [stagedIds, setStagedIds] = useState<readonly EntityId[]>(() => [...initialSelectedIds]);
+  const [stagedIds, setStagedIds] = useState<readonly EntityId[]>(() => [
+    ...(initialStagedIds ?? initialSelectedIds),
+  ]);
   const [showDirtyPrompt, setShowDirtyPrompt] = useState(false);
 
   const baselineSet = useMemo(() => new Set(baselineIds), [baselineIds]);
