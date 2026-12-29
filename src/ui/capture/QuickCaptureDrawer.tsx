@@ -1466,10 +1466,23 @@ function QuickCaptureDrawerContent({
               value={draft.scheduledDate ?? ""}
               onChange={(event) => {
                 const val = event.target.value !== "" ? event.target.value : null;
-                setDraft((prev) => ({ ...prev, scheduledDate: val }));
-                if (val !== null) {
-                  setInlinePopover(null);
-                }
+                setDraft((prev) => {
+                  const inheritedKey =
+                    val === null &&
+                    captureContext.initialScheduledDate !== undefined &&
+                    captureContext.initialScheduledDate !== null &&
+                    prev.scheduledDate === captureContext.initialScheduledDate
+                      ? makeInheritedKey("scheduledDate", captureContext.initialScheduledDate)
+                      : null;
+                  return {
+                    ...prev,
+                    scheduledDate: val,
+                    removedInheritedKeys:
+                      inheritedKey !== null && !prev.removedInheritedKeys.includes(inheritedKey)
+                        ? [...prev.removedInheritedKeys, inheritedKey]
+                        : prev.removedInheritedKeys,
+                  };
+                });
               }}
             />
           </div>
@@ -1479,25 +1492,35 @@ function QuickCaptureDrawerContent({
               className={styles.compactActionButton}
               aria-label="Clear scheduled date"
               onClick={() => {
-                setDraft((prev) => ({
-                  ...prev,
-                  scheduledDate: null,
-                  removedInheritedKeys:
+                setDraft((prev) => {
+                  const inheritedKey =
                     captureContext.initialScheduledDate !== undefined &&
                     captureContext.initialScheduledDate !== null &&
                     prev.scheduledDate === captureContext.initialScheduledDate
-                      ? [
-                          ...prev.removedInheritedKeys,
-                          makeInheritedKey("scheduledDate", captureContext.initialScheduledDate),
-                        ]
-                      : prev.removedInheritedKeys,
-                }));
+                      ? makeInheritedKey("scheduledDate", captureContext.initialScheduledDate)
+                      : null;
+                  return {
+                    ...prev,
+                    scheduledDate: null,
+                    removedInheritedKeys:
+                      inheritedKey !== null && !prev.removedInheritedKeys.includes(inheritedKey)
+                        ? [...prev.removedInheritedKeys, inheritedKey]
+                        : prev.removedInheritedKeys,
+                  };
+                });
                 setInlinePopover(null);
               }}
             >
               Clear
             </button>
           ) : null}
+          <button
+            type="button"
+            className={styles.compactActionButton}
+            onClick={() => setInlinePopover(null)}
+          >
+            Done
+          </button>
         </div>
       </fieldset>
     );

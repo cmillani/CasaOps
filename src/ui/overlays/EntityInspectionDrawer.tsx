@@ -2575,6 +2575,13 @@ export function EntityInspectionDrawer({
                     .map((id) => getEntityTitle(graph, id) ?? id)
                     .join(", ")}
                 </h3>
+                {lookup.type === "task" &&
+                  (lookup.entity.scheduled_date !== null ||
+                    lookup.entity.follow_up_date !== null) && (
+                    <p className={styles.bannerText}>
+                      Deferred — hidden from Calendar and reminders until resumed.
+                    </p>
+                  )}
                 <div className={styles.chipList}>
                   {derivedNode.deferred_via_ids.map((id) =>
                     renderEntityChip(id, "Paused cause", "paused-via"),

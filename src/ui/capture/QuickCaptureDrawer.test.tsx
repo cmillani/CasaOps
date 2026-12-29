@@ -941,4 +941,44 @@ describe("QuickCaptureDrawer", () => {
     expect(createdGate?.ball_in_court).toBe("none");
     expect(createdGate?.follow_up_date).toBe("2026-05-10");
   });
+
+  it("AC-6: keeps Scheduled date input mounted during native edits, closes via Done, and tracks cleared inherited date via native input", async () => {
+    const user = userEvent.setup();
+    await renderWithProvider({
+      initialContext: {
+        initialEntityType: "task",
+        initialScheduledDate: "2026-05-15",
+        sourceView: "focus_calendar",
+      },
+      isDesktop: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+    expect(screen.getByText("Scheduled: May 15")).toBeInTheDocument();
+
+    // Open Scheduled inline popover and clear via native date input -> popover stays open & records removedInheritedKeys
+    await user.click(screen.getByRole("button", { name: /^Scheduled$/i }));
+    const dateInput = screen.getByLabelText(/Pick scheduled date/i);
+    fireEvent.change(dateInput, { target: { value: "" } });
+    expect(screen.getByLabelText(/Pick scheduled date/i)).toBeInTheDocument();
+    expect(screen.queryByText("Scheduled: May 15")).toBeNull();
+
+    // Typing/changing date via native input keeps popover open until Done is clicked
+    fireEvent.change(dateInput, { target: { value: "2026-05-20" } });
+    expect(screen.getByLabelText(/Pick scheduled date/i)).toBeInTheDocument();
+    expect(screen.getByText("Scheduled: May 20")).toBeInTheDocument();
+
+    // Close popover with Done button
+    await user.click(screen.getByRole("button", { name: /^Done$/i }));
+    expect(screen.queryByLabelText(/Pick scheduled date/i)).toBeNull();
+
+    // Save & Add Another does NOT re-attach the previously cleared inherited initialScheduledDate
+    await user.type(screen.getByLabelText(/^Title/i), "Inspect roof flashing");
+    await user.click(screen.getByRole("button", { name: /Save & Add Another/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Saved "Inspect roof flashing"')).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Scheduled: May 15")).toBeNull();
+    expect(screen.queryByText("Scheduled: May 20")).toBeNull();
+  });
 });

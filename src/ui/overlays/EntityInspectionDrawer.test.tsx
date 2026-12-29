@@ -2379,6 +2379,26 @@ describe("EntityInspectionDrawer", () => {
     if (!undated.ok) throw new Error(undated.error.message);
     graph = undated.value.graph;
 
+    const effDatedChild = createTask(
+      graph,
+      {
+        title: "Confirm paint delivery",
+        parent_id: "tk_undated_def",
+        follow_up_date: "2026-05-16",
+      },
+      { now: NOW, nextId: () => "tk_eff_dated" },
+    );
+    if (!effDatedChild.ok) throw new Error(effDatedChild.error.message);
+    graph = effDatedChild.value.graph;
+
+    const effUndatedChild = createTask(
+      graph,
+      { title: "Label storage shelves", parent_id: "tk_undated_def" },
+      { now: NOW, nextId: () => "tk_eff_undated" },
+    );
+    if (!effUndatedChild.ok) throw new Error(effUndatedChild.error.message);
+    graph = effUndatedChild.value.graph;
+
     const defDated = transitionStatus(
       graph,
       "tk_dated_def",
@@ -2405,7 +2425,22 @@ describe("EntityInspectionDrawer", () => {
     ).toBeInTheDocument();
     unmount();
 
-    renderDrawer({ graph, drawerStack: ["tk_undated_def"] });
+    const { unmount: unmountUndated } = renderDrawer({ graph, drawerStack: ["tk_undated_def"] });
+    expect(
+      screen.queryByText("Deferred — hidden from Calendar and reminders until resumed."),
+    ).not.toBeInTheDocument();
+    unmountUndated();
+
+    // Effectively deferred dated child shows the notice inside Effectively paused status banner
+    const { unmount: unmountEffDated } = renderDrawer({ graph, drawerStack: ["tk_eff_dated"] });
+    const effBanner = screen.getByRole("region", { name: /effectively paused status/i });
+    expect(
+      within(effBanner).getByText("Deferred — hidden from Calendar and reminders until resumed."),
+    ).toBeInTheDocument();
+    unmountEffDated();
+
+    // Effectively deferred undated child omits the notice
+    renderDrawer({ graph, drawerStack: ["tk_eff_undated"] });
     expect(
       screen.queryByText("Deferred — hidden from Calendar and reminders until resumed."),
     ).not.toBeInTheDocument();
