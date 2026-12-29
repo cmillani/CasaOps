@@ -11,7 +11,12 @@ import {
 import type { SnapshotMigrationRegistry } from "../domain/snapshotMigration";
 import type { SyncWatermark } from "../domain/syncState";
 import { sha256Hex } from "./checksum";
-import { IndexedDbStorageAdapter } from "./indexedDbStorageAdapter";
+import {
+  CASAOPS_DB_NAME,
+  CASAOPS_DB_VERSION,
+  IndexedDbStorageAdapter,
+  STORE_MEDIA,
+} from "./indexedDbStorageAdapter";
 import type { StorageChangeEvent, StorageError } from "./storageAdapter";
 
 interface SyntheticPayload {
@@ -227,7 +232,7 @@ async function rawPut(
   storeName: "snapshots" | "meta",
   key: string,
   value: unknown,
-  dbVersion = 1,
+  dbVersion = CASAOPS_DB_VERSION,
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const openReq = idb.open(dbName, dbVersion);
@@ -236,6 +241,9 @@ async function rawPut(
       if (!db.objectStoreNames.contains("snapshots")) db.createObjectStore("snapshots");
       if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
       if (!db.objectStoreNames.contains("attachments")) db.createObjectStore("attachments");
+      if (dbVersion >= 2 && !db.objectStoreNames.contains(STORE_MEDIA)) {
+        db.createObjectStore(STORE_MEDIA);
+      }
     };
     openReq.onerror = () => reject(openReq.error);
     openReq.onsuccess = () => {
@@ -259,7 +267,7 @@ async function rawGet(
   dbName: string,
   storeName: "snapshots" | "meta",
   key: string,
-  dbVersion = 1,
+  dbVersion = CASAOPS_DB_VERSION,
 ): Promise<unknown> {
   return new Promise<unknown>((resolve, reject) => {
     const openReq = idb.open(dbName, dbVersion);
@@ -284,7 +292,11 @@ async function rawGet(
   });
 }
 
-async function listObjectStores(idb: IDBFactory, dbName: string, dbVersion = 1): Promise<string[]> {
+async function listObjectStores(
+  idb: IDBFactory,
+  dbName: string,
+  dbVersion = CASAOPS_DB_VERSION,
+): Promise<string[]> {
   return new Promise<string[]>((resolve, reject) => {
     const openReq = idb.open(dbName, dbVersion);
     openReq.onerror = () => reject(openReq.error);
@@ -2192,8 +2204,12 @@ describe("IndexedDbStorageAdapter", () => {
     });
   });
 
-  describe("AC-9: 3-store v1 upgrade, complete error mapping & invalid inputs", () => {
-    it("idempotently creates snapshots, meta, and empty attachments stores on v1 upgrade", async () => {
+  describe("AC-9 & AC-14: v1 -> v2 upgrade with media store, complete error mapping & invalid inputs", () => {
+    it("idempotently creates snapshots, meta, attachments on v1 and adds media store on v2 while preserving existing data", async () => {
+      expect(CASAOPS_DB_NAME).toBe("casaops");
+      expect(CASAOPS_DB_VERSION).toBe(2);
+      expect(STORE_MEDIA).toBe("media");
+
       const idb = new IDBFactory();
       const dbName = "casaops-test-ac9-stores";
 
@@ -2202,25 +2218,45 @@ describe("IndexedDbStorageAdapter", () => {
         dbName,
         dbVersion: 1,
         validatePayload: validateSyntheticPayload,
+        clock: () => "2026-04-10T10:00:00.000Z",
       });
-      expect((await v1.load()).ok).toBe(true);
+      const savedV1 = await v1.save(makeSnapshot({ label: "Preserved Across V2 Upgrade" }));
+      expect(savedV1.ok).toBe(true);
       v1.close();
 
       const storesV1 = (await listObjectStores(idb, dbName, 1)).sort();
       expect(storesV1).toEqual(["attachments", "meta", "snapshots"]);
 
-      // Re-upgrading to v2 is idempotent
+      // Upgrading v1 -> v2 creates "media" store while keeping existing snapshots, meta, and attachments untouched
       const v2 = new IndexedDbStorageAdapter<SyntheticPayload>({
         indexedDB: idb,
         dbName,
-        dbVersion: 2,
+        dbVersion: CASAOPS_DB_VERSION,
         validatePayload: validateSyntheticPayload,
       });
-      expect((await v2.load()).ok).toBe(true);
+      const loadedV2 = await v2.load();
+      expect(loadedV2.ok).toBe(true);
+      if (loadedV2.ok) {
+        expect(loadedV2.value.snapshot?.payload.label).toBe("Preserved Across V2 Upgrade");
+        expect(loadedV2.value.meta.revision).toBe(1);
+      }
       v2.close();
 
-      const storesV2 = (await listObjectStores(idb, dbName, 2)).sort();
-      expect(storesV2).toEqual(["attachments", "meta", "snapshots"]);
+      const storesV2 = (await listObjectStores(idb, dbName, CASAOPS_DB_VERSION)).sort();
+      expect(storesV2).toEqual(["attachments", "media", "meta", "snapshots"]);
+
+      // Re-upgrading to v3 is idempotent
+      const v3 = new IndexedDbStorageAdapter<SyntheticPayload>({
+        indexedDB: idb,
+        dbName,
+        dbVersion: 3,
+        validatePayload: validateSyntheticPayload,
+      });
+      expect((await v3.load()).ok).toBe(true);
+      v3.close();
+
+      const storesV3 = (await listObjectStores(idb, dbName, 3)).sort();
+      expect(storesV3).toEqual(["attachments", "media", "meta", "snapshots"]);
     });
 
     it("maps QuotaExceededError on openRequest, request.error, and tx.error to QUOTA_EXCEEDED", async () => {
@@ -2470,7 +2506,7 @@ describe("IndexedDbStorageAdapter", () => {
       value: unknown,
     ): Promise<void> {
       await new Promise<void>((resolve, reject) => {
-        const openReq = idb.open(dbName, 1);
+        const openReq = idb.open(dbName, CASAOPS_DB_VERSION);
         openReq.onerror = () => reject(openReq.error ?? new Error("Failed to open IDB"));
         openReq.onsuccess = () => {
           const db = openReq.result;
@@ -2501,7 +2537,7 @@ describe("IndexedDbStorageAdapter", () => {
       });
     }
 
-    it("AC-3: keeps IndexedDB schema version at 1 and self-heals corrupt sync_watermark to null without harming local data", async () => {
+    it("AC-3: uses CASAOPS_DB_VERSION and self-heals corrupt sync_watermark to null without harming local data", async () => {
       const idb = new IDBFactory();
       const dbName = "casaops-test-sync-selfheal";
       const adapter = new IndexedDbStorageAdapter<SyntheticPayload>({
@@ -2518,7 +2554,7 @@ describe("IndexedDbStorageAdapter", () => {
       expect(saved.ok).toBe(true);
       adapter.close();
 
-      expect(await getDbVersion(idb, dbName)).toBe(1);
+      expect(await getDbVersion(idb, dbName)).toBe(CASAOPS_DB_VERSION);
 
       const corruptValues: unknown[] = [
         "corrupt-string",

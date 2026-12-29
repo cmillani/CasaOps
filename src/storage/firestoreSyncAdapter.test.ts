@@ -16,6 +16,7 @@ import {
   type FirestoreQueryDocSnapshot,
   type FirestoreTransaction,
 } from "./firestoreSyncAdapter";
+import firestoreSyncAdapterSource from "./firestoreSyncAdapter.ts?raw";
 import type { PushRemoteInput, RemoteChangeNotification, SyncUser } from "./syncAdapter";
 
 const VALID_CHECKSUM = "a".repeat(64);
@@ -650,5 +651,81 @@ describe("FirestoreSyncAdapter", () => {
     // Privacy hygiene: zero email addresses or hardcoded personal UIDs
     expect(firestoreRulesText).not.toMatch(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
     expect(firestoreRulesText).not.toMatch(/uid_member|firebaseapp\.com/);
+  });
+
+  it("AC-18: strips top-level media before byte-budget calculation and Firestore push and contains zero Firebase Storage/Functions code", async () => {
+    const harness = createMockSdkHarness();
+    const adapter = createFirestoreSyncAdapter({
+      runtimeOptions: CONFIGURED_OPTIONS,
+      sdkLoader: harness.loadSdk,
+    });
+
+    const graph = createEmptyGraph();
+    const hugeBase64 = "B".repeat(MAX_CLOUD_SYNC_BYTES + 100_000);
+    const snapshotWithMedia: SnapshotEnvelope<CasaOpsGraph> = createSnapshotEnvelope(
+      graph,
+      TIMESTAMP_1,
+      {
+        "media-floor-1": {
+          mime: "image/png",
+          sha256: "f".repeat(64),
+          data_base64: hugeBase64,
+        },
+      },
+    );
+
+    // Case 1: snapshot carries top-level media while payload_json is graph JSON -> succeeds and never writes media
+    const pushRes1 = await adapter.pushRemoteState(
+      createPushInput({
+        snapshot: snapshotWithMedia,
+        payload_json: JSON.stringify(graph),
+        expected_remote_revision: 0,
+      }),
+    );
+    expect(pushRes1.ok).toBe(true);
+    const written1 = harness.lastWrittenData();
+    expect(written1).toBeDefined();
+    expect("media" in (written1 ?? {})).toBe(false);
+    expect(String(written1?.payload_json ?? "")).not.toContain(hugeBase64);
+
+    // Case 2: even if a caller accidentally passes a top-level `media` key inside payload_json,
+    // it is stripped before byte-budget enforcement and Firestore write
+    const payloadWithEmbeddedMedia = JSON.stringify({
+      ...graph,
+      media: {
+        "media-floor-1": {
+          mime: "image/png",
+          sha256: "f".repeat(64),
+          data_base64: hugeBase64,
+        },
+      },
+    });
+    const pushRes2 = await adapter.pushRemoteState(
+      createPushInput({
+        snapshot: snapshotWithMedia,
+        payload_json: payloadWithEmbeddedMedia,
+        expected_remote_revision: 1,
+      }),
+    );
+    expect(pushRes2.ok).toBe(true);
+    const written2 = harness.lastWrittenData();
+    expect(written2).toBeDefined();
+    expect("media" in (written2 ?? {})).toBe(false);
+    expect(String(written2?.payload_json ?? "")).not.toContain(hugeBase64);
+    expect(Object.keys(written2 ?? {}).sort()).toEqual([
+      "exported_at",
+      "payload_checksum",
+      "payload_json",
+      "revision",
+      "schema_version",
+      "updated_at",
+      "updated_by_label",
+      "updated_by_uid",
+    ]);
+
+    // Phase 2 gate: zero Firebase Storage or Cloud Functions code
+    expect(firestoreSyncAdapterSource).not.toMatch(/firebase\/storage|firebase\/functions/);
+
+    adapter.dispose();
   });
 });

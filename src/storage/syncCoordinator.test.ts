@@ -2303,6 +2303,76 @@ describe("SyncCoordinator", () => {
 
       coordinator.dispose();
     });
+
+    it("AC-18: strips top-level media before Cloud Sync byte-budget calculation and pushRemoteState", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const graph = makeGraphWithTasks([makeTask("t_1", "Plan floor map")]);
+      const baseSnapshot = makeEnvelope(graph);
+      await storage.save(baseSnapshot);
+
+      // Simulate a storage load returning an envelope that includes a huge (>1 MB) top-level media map
+      const hugeMediaBase64 = "A".repeat(1_200_000);
+      const origLoad = storage.load.bind(storage);
+      vi.spyOn(storage, "load").mockImplementation(async () => {
+        const res = await origLoad();
+        if (!res.ok || res.value.snapshot === null) {
+          return res;
+        }
+        return ok({
+          ...res.value,
+          snapshot: {
+            ...res.value.snapshot,
+            media: {
+              "media-floor-1": {
+                mime: "image/png",
+                sha256: "a".repeat(64),
+                data_base64: hugeMediaBase64,
+              },
+            },
+          },
+        });
+      });
+
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          { household_id: "hh_1", name: "Media Exclusion Home", member_uids: [MEMBER_A.uid] },
+        ],
+      });
+      const pushSpy = vi.spyOn(adapter, "pushRemoteState");
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+
+      // Even though top-level media was >1 MB, byte-budget uses graph payload only ("ok", not "too_large")
+      expect(coordinator.getSnapshot().payload_size_status).toBe("ok");
+      expect(coordinator.getSnapshot().payload_byte_size).toBeLessThan(10_000);
+
+      // Push via resolveWithLocal (initial link upload) must strip top-level media
+      const resolveRes = await coordinator.resolveWithLocal();
+      expect(resolveRes.ok).toBe(true);
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+      const pushedArg = pushSpy.mock.calls[0]?.[0];
+      expect(pushedArg).toBeDefined();
+      expect("media" in (pushedArg?.snapshot ?? {})).toBe(false);
+      expect(pushedArg?.payload_json).not.toContain(hugeMediaBase64);
+
+      // Subsequent normal push_local edit must also strip top-level media
+      await storage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_1", "Plan floor map v2")])));
+      const syncRes = await coordinator.syncNow();
+      expect(syncRes.ok).toBe(true);
+      expect(pushSpy).toHaveBeenCalledTimes(2);
+      const secondPushedArg = pushSpy.mock.calls[1]?.[0];
+      expect("media" in (secondPushedArg?.snapshot ?? {})).toBe(false);
+      expect(secondPushedArg?.payload_json).not.toContain(hugeMediaBase64);
+
+      coordinator.dispose();
+    });
   });
 
   describe("Progress Indicators AC-2: Activity phases, cancelSignIn, bounded 15s initial sync & retryInitialSync", () => {

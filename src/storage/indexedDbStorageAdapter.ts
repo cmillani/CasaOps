@@ -69,8 +69,12 @@ import {
   validateStoredRecordSync,
 } from "./storedRecordValidator";
 
-const DEFAULT_DB_NAME = "casaops";
-const DEFAULT_DB_VERSION = 1;
+export const CASAOPS_DB_NAME = "casaops";
+export const CASAOPS_DB_VERSION = 2;
+export const STORE_MEDIA = "media";
+
+const DEFAULT_DB_NAME = CASAOPS_DB_NAME;
+const DEFAULT_DB_VERSION = CASAOPS_DB_VERSION;
 const DEFAULT_OPEN_BLOCKED_TIMEOUT_MS = 3000;
 const DEFAULT_OPEN_TIMEOUT_MS = 5000;
 const DEFAULT_TRANSACTION_TIMEOUT_MS = 10000;
@@ -1106,6 +1110,9 @@ export class IndexedDbStorageAdapter<TPayload, TSummary = unknown>
           }
           if (!upgradeDb.objectStoreNames.contains(STORE_ATTACHMENTS)) {
             upgradeDb.createObjectStore(STORE_ATTACHMENTS);
+          }
+          if (this.dbVersion >= 2 && !upgradeDb.objectStoreNames.contains(STORE_MEDIA)) {
+            upgradeDb.createObjectStore(STORE_MEDIA);
           }
         } catch (error) {
           upgradeError = error;

@@ -1,6 +1,7 @@
 import type { FirebaseApp } from "firebase/app";
 import type { Auth } from "firebase/auth";
 import type { DocumentReference, Firestore } from "firebase/firestore";
+import { canonicalStringify } from "../domain/backupFreshness";
 import { err, ok, type Result } from "../domain/result";
 import {
   classifyCloudSyncPayloadSize,
@@ -240,6 +241,33 @@ function createMissingRemoteDocument(householdId: string): RemoteHouseholdDocume
 
 function readPositiveSafeInt(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
+/**
+ * Defense-in-depth guard ensuring no top-level `media` property can ever enter
+ * Firestore payload byte-budget checks or `households/{id}/state/current`.
+ */
+function stripTopLevelMediaFromPayloadJson(payloadJson: string): string {
+  try {
+    const parsed: unknown = JSON.parse(payloadJson);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.hasOwn(parsed, "media")
+    ) {
+      const rest: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(parsed)) {
+        if (key !== "media") {
+          rest[key] = value;
+        }
+      }
+      return canonicalStringify(rest);
+    }
+  } catch {
+    // Non-JSON payload_json strings pass through unchanged for downstream size/error checks.
+  }
+  return payloadJson;
 }
 
 async function defaultSdkLoader(): Promise<FirebaseSdkModules> {
@@ -577,7 +605,14 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
       return err(NOT_CONFIGURED_ERROR);
     }
 
-    const sizeCheck = classifyCloudSyncPayloadSize(input.payload_json);
+    const sanitizedSnapshot = {
+      schema_version: input.snapshot.schema_version,
+      exported_at: input.snapshot.exported_at,
+      payload: input.snapshot.payload,
+    };
+    const sanitizedPayloadJson = stripTopLevelMediaFromPayloadJson(input.payload_json);
+
+    const sizeCheck = classifyCloudSyncPayloadSize(sanitizedPayloadJson);
     if (sizeCheck.status === "too_large") {
       return err({
         code: "PAYLOAD_TOO_LARGE_FOR_SYNC",
@@ -647,23 +682,23 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
         if (
           exists &&
           existingSchemaVersion !== null &&
-          input.snapshot.schema_version < existingSchemaVersion
+          sanitizedSnapshot.schema_version < existingSchemaVersion
         ) {
           throw new InternalSyncError({
             code: "SCHEMA_DOWNGRADE_BLOCKED",
             message: "Cannot overwrite newer remote schema version with an older client schema.",
             found_version: existingSchemaVersion,
-            supported_version: input.snapshot.schema_version,
+            supported_version: sanitizedSnapshot.schema_version,
           });
         }
 
         const nextRevision = input.expected_remote_revision + 1;
         tx.set(ref, {
-          schema_version: input.snapshot.schema_version,
+          schema_version: sanitizedSnapshot.schema_version,
           revision: nextRevision,
-          exported_at: input.snapshot.exported_at,
+          exported_at: sanitizedSnapshot.exported_at,
           payload_checksum: input.payload_checksum,
-          payload_json: input.payload_json,
+          payload_json: sanitizedPayloadJson,
           updated_at: input.updated_at,
           updated_by_uid: input.updated_by_uid,
           updated_by_label: sanitizedLabel,
