@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { deriveGraphState, validateGraph } from "../../domain";
+import {
+  deriveGraphState,
+  getFloorUnroomedFixtures,
+  getUnmappedOpenItems,
+  validateGraph,
+} from "../../domain";
+import { InMemoryBlueprintMediaStore } from "../../storage";
+import { seedSampleBlueprintMedia } from "./sampleBlueprintImages";
 import {
   buildSampleHouseholdGraph,
   DEMO_FLAG_STORAGE_KEY,
@@ -103,6 +110,38 @@ describe("buildSampleHouseholdGraph", () => {
 
     // Actionable Now tasks present for immediate interaction
     expect(derived.queues.actionable_now.length).toBeGreaterThanOrEqual(1);
+
+    // Synthetic Blueprint floor plans, regions, fixtures, and TARGETS
+    expect(graph.floor_plans).toHaveLength(2);
+    expect(graph.regions.some((r) => r.kind === "room" && r.status === "confirmed")).toBe(true);
+    expect(graph.regions.some((r) => r.kind === "room" && r.status === "suggested")).toBe(true);
+    expect(graph.regions.some((r) => r.needs_review === true)).toBe(true);
+    expect(graph.regions.some((r) => r.kind === "component" && r.status === "confirmed")).toBe(
+      true,
+    );
+    expect(graph.regions.some((r) => r.kind === "component" && r.status === "suggested")).toBe(
+      true,
+    );
+    expect(Object.keys(graph.fixtures).length).toBeGreaterThanOrEqual(4);
+    expect(graph.edges.targets.length).toBeGreaterThanOrEqual(2);
+    expect(getFloorUnroomedFixtures(graph, "sample_floor_ground").length).toBeGreaterThanOrEqual(1);
+    expect(getUnmappedOpenItems(graph, derived).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("seeds valid deterministic synthetic PNG media matching Sample Household FloorPlan sha256 hashes", async () => {
+    const graph = buildSampleHouseholdGraph(today, now);
+    const mediaStore = new InMemoryBlueprintMediaStore();
+    await seedSampleBlueprintMedia(mediaStore);
+
+    for (const floor of graph.floor_plans) {
+      const record = await mediaStore.get(floor.media.id);
+      expect(record.ok).toBe(true);
+      if (record.ok) {
+        expect(record.value).not.toBeNull();
+        expect(record.value?.sha256).toBe(floor.media.sha256);
+        expect(record.value?.mime).toBe("image/png");
+      }
+    }
   });
 
   it("computes valid date-relative unlock and follow-up dates across year boundaries", () => {

@@ -12,6 +12,7 @@ export type CaptureSourceView =
   | "task_detail"
   | "bundle_detail"
   | "contact_detail"
+  | "blueprint_map"
   | "other";
 
 export interface CaptureContext {
@@ -23,6 +24,7 @@ export interface CaptureContext {
   readonly sourceTaskId?: EntityId;
   readonly parentGateId?: EntityId;
   readonly spaceId?: EntityId;
+  readonly fixtureId?: EntityId;
   readonly bundleId?: EntityId;
   readonly contactId?: EntityId;
   readonly sourceView?: CaptureSourceView;

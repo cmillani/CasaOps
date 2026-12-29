@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -97,7 +97,7 @@ describe("ExploreHub (AC-1)", () => {
     const tablist = screen.getByRole("tablist", { name: /Explore entity types/i });
     expect(tablist).toBeInTheDocument();
 
-    const tabs = screen.getAllByRole("tab");
+    const tabs = within(tablist).getAllByRole("tab");
     expect(tabs).toHaveLength(6);
     expect(tabs.map((t) => t.textContent?.replace(/\d+/g, "").trim())).toEqual([
       "Spaces",

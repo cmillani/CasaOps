@@ -4,11 +4,16 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type CasaOpsGraph,
   type CoreEntity,
+  compareIds,
+  compareStringsDeterministic,
   type DeleteChildrenPolicy,
+  type DeleteEntityOptions,
+  type DeleteFixturesPolicy,
   type DeleteImpact,
   type EntityId,
   getEntity,
   getEntityTitle,
+  type Space,
   simulateDeleteImpact,
 } from "../../domain";
 import { ENTITY_TYPE_LABELS } from "../format/labels";
@@ -66,6 +71,10 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
   const [selectedPolicy, setSelectedPolicy] = useState<"reparent_to_parent" | "cascade" | null>(
     null,
   );
+  const [fixturesPolicy, setFixturesPolicy] = useState<DeleteFixturesPolicy>("reject");
+  const [moveFixturesTo, setMoveFixturesTo] = useState<EntityId | "">("");
+  const [moveItemsTo, setMoveItemsTo] = useState<EntityId | "">("");
+  const [itemsTargetTouched, setItemsTargetTouched] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -74,6 +83,9 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
   const titleId = useId();
   const descId = useId();
   const radioName = useId();
+  const fixturePolicySelectId = useId();
+  const moveFixturesSelectId = useId();
+  const moveItemsSelectId = useId();
 
   const lookup = deleteEntityModalId !== null ? getEntity(graph, deleteEntityModalId) : null;
   const entity = lookup?.entity ?? null;
@@ -128,12 +140,20 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
   useEffect(() => {
     if (deleteEntityModalId === null) {
       setSelectedPolicy(null);
+      setFixturesPolicy("reject");
+      setMoveFixturesTo("");
+      setMoveItemsTo("");
+      setItemsTargetTouched(false);
       setErrorMessage(null);
       setIsSubmitting(false);
       return;
     }
     setErrorMessage(null);
     setIsSubmitting(false);
+    setFixturesPolicy("reject");
+    setMoveFixturesTo("");
+    setMoveItemsTo("");
+    setItemsTargetTouched(false);
     if (hasChildren) {
       setSelectedPolicy(canReparent ? "reparent_to_parent" : null);
     } else {
@@ -245,6 +265,43 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     }
   };
 
+  const activeImpact = !hasChildren
+    ? rejectImpact
+    : selectedPolicy === "cascade"
+      ? cascadeImpact
+      : selectedPolicy === "reparent_to_parent"
+        ? reparentImpact
+        : rejectImpact;
+
+  const deletedSpaceIds = new Set<EntityId>([
+    deleteEntityModalId,
+    ...(activeImpact !== null ? activeImpact.deleted_ids : []),
+  ]);
+  const availableTargetSpaces: readonly Space[] =
+    entityType === "space"
+      ? Object.values(graph.spaces)
+          .filter((s) => !deletedSpaceIds.has(s.id))
+          .sort((a, b) => {
+            const cmp = compareStringsDeterministic(a.title, b.title);
+            return cmp !== 0 ? cmp : compareIds(a.id, b.id);
+          })
+      : [];
+
+  const affectedFixtureCount = activeImpact?.affected_fixture_ids.length ?? 0;
+  const unboundRegionCount = activeImpact?.unbound_region_ids.length ?? 0;
+  const clearedFloorCount = activeImpact?.cleared_floor_ids.length ?? 0;
+  const effectiveMoveFixturesTo =
+    fixturesPolicy === "move" && moveFixturesTo !== "" && !deletedSpaceIds.has(moveFixturesTo)
+      ? moveFixturesTo
+      : "";
+  const effectiveMoveItemsTo =
+    moveItemsTo !== "" && !deletedSpaceIds.has(moveItemsTo) ? moveItemsTo : "";
+
+  const isSpaceBlockedByFixtures =
+    entityType === "space" &&
+    affectedFixtureCount > 0 &&
+    (fixturesPolicy === "reject" || (fixturesPolicy === "move" && effectiveMoveFixturesTo === ""));
+
   const handleConfirmDelete = async () => {
     const policy: DeleteChildrenPolicy | null = hasChildren ? selectedPolicy : "reject";
     if (policy === null) {
@@ -253,7 +310,22 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     setErrorMessage(null);
     setIsSubmitting(true);
     try {
-      const result = await deleteEntityWithPolicy(deleteEntityModalId, policy);
+      const hasSpaceOptions =
+        entityType === "space" && (affectedFixtureCount > 0 || effectiveMoveItemsTo !== "");
+      const spaceOptions: Omit<DeleteEntityOptions, "children_policy"> | undefined = hasSpaceOptions
+        ? {
+            ...(affectedFixtureCount > 0 ? { fixtures_policy: fixturesPolicy } : {}),
+            ...(fixturesPolicy === "move" && effectiveMoveFixturesTo !== ""
+              ? { move_fixtures_to: effectiveMoveFixturesTo }
+              : {}),
+            ...(effectiveMoveItemsTo !== "" ? { move_items_to: effectiveMoveItemsTo } : {}),
+          }
+        : undefined;
+
+      const result =
+        spaceOptions !== undefined
+          ? await deleteEntityWithPolicy(deleteEntityModalId, policy, spaceOptions)
+          : await deleteEntityWithPolicy(deleteEntityModalId, policy);
       if (result.ok) {
         closeDeleteEntityModal();
       } else {
@@ -284,7 +356,10 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
       : directChildCount;
 
   const canSubmit =
-    !isSubmitting && simulation?.error === null && (!hasChildren || selectedPolicy !== null);
+    !isSubmitting &&
+    simulation?.error === null &&
+    (!hasChildren || selectedPolicy !== null) &&
+    !isSpaceBlockedByFixtures;
 
   return (
     <div className={styles.backdrop}>
@@ -503,6 +578,136 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
               )}
             </div>
           </fieldset>
+        )}
+
+        {entityType === "space" &&
+          (affectedFixtureCount > 0 ||
+            leafUnassignedItemIds.length > 0 ||
+            unboundRegionCount > 0 ||
+            clearedFloorCount > 0) && (
+            <div className={styles.spaceOptionsSection} data-testid="space-delete-options">
+              <p className={styles.spaceSummaryLine}>
+                {[
+                  leafUnassignedItemIds.length > 0
+                    ? effectiveMoveItemsTo !== ""
+                      ? `${pluralize(leafUnassignedItemIds.length, "item", "items")} will move to ${labelFor(effectiveMoveItemsTo)}`
+                      : `${pluralize(leafUnassignedItemIds.length, "item", "items")} will lose this room`
+                    : null,
+                  affectedFixtureCount > 0
+                    ? fixturesPolicy === "move" && effectiveMoveFixturesTo !== ""
+                      ? `${pluralize(affectedFixtureCount, "fixture", "fixtures")} will move to ${labelFor(effectiveMoveFixturesTo)}`
+                      : fixturesPolicy === "delete"
+                        ? `${pluralize(affectedFixtureCount, "fixture", "fixtures")} will be deleted`
+                        : `${pluralize(affectedFixtureCount, "fixture", "fixtures")} require an action`
+                    : null,
+                  unboundRegionCount > 0
+                    ? `${pluralize(unboundRegionCount, "map region", "map regions")} will be unbound`
+                    : null,
+                  clearedFloorCount > 0
+                    ? `${pluralize(clearedFloorCount, "floor plan", "floor plans")} will clear umbrella space`
+                    : null,
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ")}
+              </p>
+
+              {affectedFixtureCount > 0 && (
+                <>
+                  <div className={styles.fieldRow}>
+                    <label htmlFor={fixturePolicySelectId} className={styles.fieldLabel}>
+                      Fixtures in this space ({affectedFixtureCount})
+                    </label>
+                    <select
+                      id={fixturePolicySelectId}
+                      className={styles.selectInput}
+                      value={fixturesPolicy}
+                      onChange={(event) => {
+                        const next = event.target.value as DeleteFixturesPolicy;
+                        setFixturesPolicy(next);
+                        if (
+                          next === "move" &&
+                          moveFixturesTo === "" &&
+                          availableTargetSpaces[0] !== undefined
+                        ) {
+                          const defaultTarget = availableTargetSpaces[0].id;
+                          setMoveFixturesTo(defaultTarget);
+                          if (!itemsTargetTouched) {
+                            setMoveItemsTo(defaultTarget);
+                          }
+                        }
+                      }}
+                    >
+                      <option value="reject">Choose an action for fixtures…</option>
+                      {availableTargetSpaces.length > 0 && (
+                        <option value="move">Move fixtures to another room</option>
+                      )}
+                      <option value="delete">Delete fixtures (removes their TARGETS links)</option>
+                    </select>
+                  </div>
+
+                  {fixturesPolicy === "move" && availableTargetSpaces.length > 0 && (
+                    <div className={styles.fieldRow}>
+                      <label htmlFor={moveFixturesSelectId} className={styles.fieldLabel}>
+                        Move fixtures to
+                      </label>
+                      <select
+                        id={moveFixturesSelectId}
+                        className={styles.selectInput}
+                        value={effectiveMoveFixturesTo}
+                        onChange={(event) => {
+                          const target = event.target.value;
+                          setMoveFixturesTo(target);
+                          // Spec §2.1: default item target to fixture target when selected
+                          if (!itemsTargetTouched) {
+                            setMoveItemsTo(target);
+                          }
+                        }}
+                      >
+                        <option value="">Select destination space…</option>
+                        {availableTargetSpaces.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {availableTargetSpaces.length > 0 && (
+                <div className={styles.fieldRow}>
+                  <label htmlFor={moveItemsSelectId} className={styles.fieldLabel}>
+                    Linked items in this space
+                  </label>
+                  <select
+                    id={moveItemsSelectId}
+                    className={styles.selectInput}
+                    value={effectiveMoveItemsTo}
+                    onChange={(event) => {
+                      setItemsTargetTouched(true);
+                      setMoveItemsTo(event.target.value);
+                    }}
+                  >
+                    <option value="">Remove room link (keep items unassigned)</option>
+                    {availableTargetSpaces.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        Move items to {sp.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+        {entityType === "fixture" && unboundRegionCount > 0 && (
+          <div className={styles.spaceOptionsSection}>
+            <p className={styles.spaceSummaryLine}>
+              Unbinds {pluralize(unboundRegionCount, "component region", "component regions")} on
+              the floor plan (shape kept as unbound).
+            </p>
+          </div>
         )}
 
         {errorMessage !== null && (

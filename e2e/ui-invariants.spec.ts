@@ -1031,3 +1031,52 @@ test.describe("UI Invariants: Multi-Select Relationship Pickers (Staged Selectio
     }
   }
 });
+
+test.describe("UI Invariants: Blueprint Map Mobile Non-Occlusion & Pan/Zoom", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("[mobile:light] auto-collapses legend on focus, keeps bottom sheet above mobile chrome, and supports smooth pan/zoom", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /Load Sample Household/i }).click();
+    await expect(page.getByRole("tablist")).toBeVisible();
+
+    await page.getByRole("button", { name: /^Explore$/i }).click();
+    const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+    await modeTabs.getByRole("tab", { name: "Map" }).click();
+    await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+
+    // Legend is open on first visit, then auto-collapses on mobile when focusing a room
+    const legend = page.getByRole("region", { name: /Map legend/i });
+    await expect(legend).toBeVisible();
+
+    const kitchenRegion = page.getByRole("button", { name: /Kitchen,/i });
+    await kitchenRegion.click();
+    await expect(legend).toBeHidden();
+
+    const sheet = page.getByRole("complementary", { name: "Blueprint region panel" });
+    await expect(sheet).toBeVisible();
+
+    // Verify bottom sheet clears AppShell bottom nav and FAB (zero overlap)
+    const sheetBox = await sheet.boundingBox();
+    const navBox = await page.getByRole("navigation", { name: "Primary navigation" }).boundingBox();
+    const fabBox = await page.getByRole("button", { name: /Capture new item/i }).boundingBox();
+    expect(sheetBox).not.toBeNull();
+    expect(navBox).not.toBeNull();
+    expect(fabBox).not.toBeNull();
+    if (sheetBox && navBox && fabBox) {
+      expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(navBox.y + 1);
+      expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(fabBox.y + 1);
+    }
+
+    // Verify zero horizontal overflow
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+});

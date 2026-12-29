@@ -3,10 +3,12 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CasaOpsGraph, IsoDate, IsoTimestamp } from "../domain";
 import {
+  type BlueprintMediaStore,
   type CasaOpsPayloadSummary,
   createCasaOpsIndexedDbStorage,
   createCasaOpsMemoryStorage,
   createFirestoreSyncAdapter,
+  IndexedDbBlueprintMediaStore,
   type StorageAdapter,
 } from "../storage";
 import styles from "./App.module.css";
@@ -50,6 +52,7 @@ interface StorageClockOptions {
 interface OwnedStorageBinding {
   readonly id: number;
   readonly storage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
+  readonly mediaStore: BlueprintMediaStore;
 }
 
 function buildStorageClockOptions(
@@ -168,11 +171,15 @@ export function App(props?: AppProps): React.JSX.Element {
       options === undefined
         ? createCasaOpsIndexedDbStorage()
         : createCasaOpsIndexedDbStorage(options);
+    const mediaStore = new IndexedDbBlueprintMediaStore(
+      clockRef.current !== undefined ? { clock: clockRef.current } : undefined,
+    );
     const id = ++bindingSeqRef.current;
-    setOwnedBinding({ id, storage: adapter });
+    setOwnedBinding({ id, storage: adapter, mediaStore });
 
     return () => {
       adapter.close();
+      mediaStore.close();
       if (ownedFallbackRef.current !== null) {
         ownedFallbackRef.current.close();
         ownedFallbackRef.current = null;
@@ -181,6 +188,7 @@ export function App(props?: AppProps): React.JSX.Element {
   }, [hasCallerStorage]);
 
   const activeStorage = callerStorage ?? ownedBinding?.storage ?? null;
+  const activeMediaStore = callerDeps?.mediaStore ?? ownedBinding?.mediaStore;
 
   const resolvedDependencies = useMemo<CasaOpsRuntimeDependencies | null>(() => {
     if (activeStorage === null) {
@@ -205,9 +213,10 @@ export function App(props?: AppProps): React.JSX.Element {
     return {
       ...callerDeps,
       storage: activeStorage,
+      ...(activeMediaStore !== undefined ? { mediaStore: activeMediaStore } : {}),
       ...(fallbackStorageFactory !== undefined ? { fallbackStorageFactory } : {}),
     };
-  }, [activeStorage, callerDeps, hasCallerStorage]);
+  }, [activeMediaStore, activeStorage, callerDeps, hasCallerStorage]);
 
   const e2eHarness = useMemo(
     () => (callerDeps?.syncAdapter === undefined ? resolveLocalhostE2eSyncHarness() : null),

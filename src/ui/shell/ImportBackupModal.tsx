@@ -171,10 +171,13 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX.Element | null {
   const { slowUploadHintMs = DEFAULT_SLOW_UPLOAD_HINT_MS } = props;
   const {
+    graph,
     importModalOpen,
+    importModalMode,
     closeImportModal,
     previewImportJson,
     commitImportJson,
+    importMediaOnlyJson,
     exportRawRecoveryJson,
     reloadFromStorage,
   } = useCasaOpsApp();
@@ -195,6 +198,13 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
   const [preview, setPreview] = useState<ImportPreview<CasaOpsPayloadSummary> | null>(null);
   const [validationError, setValidationError] = useState<StorageError | null>(null);
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
+  const [mediaOnlyMode, setMediaOnlyMode] = useState<boolean>(false);
+  const [mediaOnlyResult, setMediaOnlyResult] = useState<{
+    readonly importedCount: number;
+    readonly skippedUnmatchedCount: number;
+    readonly skippedInvalidHashCount: number;
+  } | null>(null);
+  const [mediaOnlyError, setMediaOnlyError] = useState<string | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [exportCurrentFirst, setExportCurrentFirst] = useState(true);
   const [stage, setStage] = useState<ImportProgressStage | null>(null);
@@ -224,6 +234,9 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
     setPreview(null);
     setValidationError(null);
     setCommitNotice(null);
+    setMediaOnlyMode(importModalMode === "media_only");
+    setMediaOnlyResult(null);
+    setMediaOnlyError(null);
     setShowTechDetails(false);
     setExportCurrentFirst(true);
     setStage(null);
@@ -251,7 +264,7 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
         prev.focus();
       }
     };
-  }, [importModalOpen]);
+  }, [importModalMode, importModalOpen]);
 
   useEffect(() => {
     if (stage !== "uploading_cloud") {
@@ -539,6 +552,26 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
     }
   };
 
+  const handleImportMediaOnly = async (jsonSource: string) => {
+    setIsBusy(true);
+    setMediaOnlyError(null);
+    setMediaOnlyResult(null);
+    try {
+      const res = await importMediaOnlyJson(jsonSource);
+      if (!res.ok) {
+        setMediaOnlyError(res.message);
+      } else {
+        setMediaOnlyResult({
+          importedCount: res.importedCount,
+          skippedUnmatchedCount: res.skippedUnmatchedCount,
+          skippedInvalidHashCount: res.skippedInvalidHashCount,
+        });
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleReloadPage = () => {
     window.location.reload();
   };
@@ -565,6 +598,7 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
 
   const isPhaseBCommitStage =
     stage === "disconnecting_sync" || stage === "exporting_safety_copy" || stage === "saving_local";
+  const hasFloorPlans = graph.floor_plans.length > 0;
 
   return (
     <div className={styles.backdrop}>
@@ -586,7 +620,7 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
       >
         <div className={styles.header}>
           <h2 id={titleId} className={styles.title}>
-            Import Backup File
+            {mediaOnlyMode ? "Import Images from Backup" : "Import Backup File"}
           </h2>
           <button
             type="button"
@@ -604,7 +638,77 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
             <StageStatusPanel message={STAGE_PANEL_MESSAGE[stage]} detail={stagePanelDetail} />
           ) : null}
 
-          {cloudPending !== null ? (
+          {mediaOnlyMode ? (
+            <>
+              <p className={styles.stepLabel}>
+                Storage-only import — writes matching floor plan images without modifying household
+                data or triggering a cloud sync write.
+              </p>
+
+              <div className={styles.uploadArea}>
+                <label htmlFor={fileInputId} className={styles.fileLabel}>
+                  Choose a CasaOps JSON backup file (.json)
+                </label>
+                <input
+                  id={fileInputId}
+                  type="file"
+                  accept=".json,application/json"
+                  className={styles.fileInput}
+                  disabled={isBusy}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setSelectedFileName(file.name);
+                    void readFileText(file)
+                      .then((text) => {
+                        setRawJson(text);
+                        setMediaOnlyError(null);
+                        setMediaOnlyResult(null);
+                      })
+                      .catch(() => {
+                        setMediaOnlyError("Could not read the selected file.");
+                      });
+                  }}
+                />
+                {selectedFileName !== null ? (
+                  <span className={styles.compareMeta}>Selected: {selectedFileName}</span>
+                ) : null}
+              </div>
+
+              <div className={styles.pasteField}>
+                <label htmlFor={pasteInputId} className={styles.fileLabel}>
+                  Paste backup JSON
+                </label>
+                <textarea
+                  id={pasteInputId}
+                  className={styles.textarea}
+                  placeholder='{"schema_version": 2, "media": { ... }}'
+                  value={rawJson}
+                  disabled={isBusy}
+                  onChange={(event) => setRawJson(event.target.value)}
+                />
+              </div>
+
+              {mediaOnlyError !== null ? (
+                <div className={styles.alertBox} role="alert">
+                  <p className={styles.errorLead}>
+                    <AlertCircle size={15} aria-hidden="true" /> {mediaOnlyError}
+                  </p>
+                </div>
+              ) : null}
+
+              {mediaOnlyResult !== null ? (
+                <div className={styles.infoBox} role="status">
+                  <p className={styles.errorLead}>
+                    Imported {mediaOnlyResult.importedCount} floor{" "}
+                    {mediaOnlyResult.importedCount === 1 ? "image" : "images"} ·{" "}
+                    {mediaOnlyResult.skippedUnmatchedCount} unmatched ·{" "}
+                    {mediaOnlyResult.skippedInvalidHashCount} invalid hash skipped.
+                  </p>
+                </div>
+              ) : null}
+            </>
+          ) : cloudPending !== null ? (
             <>
               <div className={styles.successBox} role="status">
                 <p className={styles.errorLead}>
@@ -655,6 +759,24 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
           ) : preview === null ? (
             <>
               <p className={styles.stepLabel}>Step 1 of 4 — Select &amp; Validate Backup</p>
+
+              {hasFloorPlans ? (
+                <div className={styles.infoBox}>
+                  <p className={styles.errorReason}>
+                    Only restoring missing floor plan images?{" "}
+                    <button
+                      type="button"
+                      className={styles.detailsToggle}
+                      onClick={() => {
+                        setMediaOnlyMode(true);
+                        setValidationError(null);
+                      }}
+                    >
+                      Import images only
+                    </button>
+                  </p>
+                </div>
+              ) : null}
 
               <div className={styles.uploadArea}>
                 <label htmlFor={fileInputId} className={styles.fileLabel}>
@@ -893,7 +1015,29 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
         </div>
 
         <div className={styles.footer}>
-          {cloudPending !== null ? (
+          {mediaOnlyMode ? (
+            <>
+              <button
+                type="button"
+                className={styles.button}
+                disabled={isBusy}
+                onClick={closeImportModal}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className={`${styles.button} ${styles.primaryButton}`}
+                disabled={isBusy || rawJson.trim() === ""}
+                onClick={() => {
+                  void handleImportMediaOnly(rawJson);
+                }}
+              >
+                <Upload size={16} aria-hidden="true" />
+                <span>Import Images Only</span>
+              </button>
+            </>
+          ) : cloudPending !== null ? (
             <>
               {cloudPending.retryable ? (
                 <button
@@ -972,6 +1116,19 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
               </button>
               {isSyncActive ? (
                 <>
+                  {hasFloorPlans ? (
+                    <button
+                      type="button"
+                      className={styles.button}
+                      disabled={isBusy}
+                      onClick={() => {
+                        setMediaOnlyMode(true);
+                        void handleImportMediaOnly(rawJson);
+                      }}
+                    >
+                      <span>Import Images Only</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className={styles.button}

@@ -399,4 +399,155 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       ).toBeVisible();
     },
   },
+  {
+    id: "blueprint-map-overview",
+    label: "Blueprint Map — Overview (Populated Ground Floor)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await expect(page.getByRole("button", { name: /Kitchen,/i })).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-room-focus",
+    label: "Blueprint Map — Room Focus (Kitchen + Panel/Sheet)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await page.getByRole("button", { name: /Kitchen,/i }).click();
+      await expect(
+        page.getByRole("complementary", { name: "Blueprint region panel" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-component-focus",
+    label: "Blueprint Map — Component Focus (Fridge + Targeting Work)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.evaluate(() => {
+        window.location.hash =
+          "#/explore/space/map?floor=sample_floor_ground&focus=sample_region_fridge";
+      });
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await expect(
+        page.getByRole("complementary", { name: "Blueprint region panel" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-edit-mode",
+    label: "Blueprint Map — Edit Mode (Polygon Handles & Draw Tools)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      const mapModes = page.getByRole("tablist", { name: "Map mode" });
+      await mapModes.getByRole("tab", { name: "Edit" }).click();
+      await expect(page.getByRole("button", { name: /Draw room/i })).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-review-queue",
+    label: "Blueprint Map — Review Queue Open",
+    loadSampleHousehold: true,
+    navigate: async (page, viewport) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      if (viewport === "desktop") {
+        await page.getByRole("button", { name: /Review queue/i }).click();
+      } else {
+        await page.getByRole("button", { name: /More map controls/i }).click();
+        await page.getByRole("button", { name: /Review \(/i }).click();
+      }
+      await expect(page.getByRole("region", { name: /Review queue/i })).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-link-pick-mode",
+    label: "Blueprint Map — Link on Map Pick Mode",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.evaluate(() => {
+        window.location.hash = "#/explore/tasks?inspect=sample_task_label_breaker_panel";
+      });
+      const linkBtn = page.getByRole("button", { name: /^Link on map$/i });
+      await expect(linkBtn).toBeVisible();
+      await linkBtn.click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await expect(page.getByRole("region", { name: /Link on map mode/i })).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-add-work-sheet",
+    label: "Blueprint Map — Fixture Add Work Sheet (Quick Capture)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.evaluate(() => {
+        window.location.hash =
+          "#/explore/space/map?floor=sample_floor_ground&focus=sample_region_fridge";
+      });
+      const panel = page.getByRole("complementary", { name: "Blueprint region panel" });
+      await expect(panel).toBeVisible();
+      await panel.getByRole("button", { name: /\+ Add work/i }).click();
+      await expect(page.getByRole("dialog", { name: /Add work on Fridge/i })).toBeVisible();
+      await expect(page.getByText(/Tracked under:/i)).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-import-modal",
+    label: "Blueprint Map — Add Floor Plan Modal",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await page.getByRole("button", { name: /Ground floor/i }).click();
+      await page.getByRole("menuitem", { name: /Add floor/i }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    },
+  },
+  {
+    id: "blueprint-map-image-missing",
+    label: "Blueprint Map — Missing Plan Image Placeholder",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("button", { name: /^Explore$/i }).click();
+      // Delete the ground floor media entry in IndexedDB to exercise the missing-image placeholder
+      await page.evaluate(async () => {
+        await new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open("casaops");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction("media", "readwrite");
+            tx.objectStore("media").delete("sample_media_ground_floor");
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+        });
+      });
+      const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+      await modeTabs.getByRole("tab", { name: "Map" }).click();
+      await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+      await expect(page.getByText(/Plan image missing/i)).toBeVisible();
+    },
+  },
 ];

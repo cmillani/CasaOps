@@ -17,7 +17,7 @@ import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
-import type { CasaOpsPayloadSummary } from "../../storage";
+import type { CasaOpsPayloadSummary, MediaExportPlan } from "../../storage";
 import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import {
@@ -83,6 +83,12 @@ function getActiveAriaLabel(status: SyncStatus, phase: SyncActivityPhase, isSlow
     default:
       return status === "connecting" ? "Connecting to Cloud Sync" : "Syncing household";
   }
+}
+
+function formatApproxBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
@@ -297,6 +303,8 @@ export function DataBackupMenu({
   slowSyncHintMs = DEFAULT_SLOW_SYNC_HINT_MS,
 }: DataBackupMenuProps = {}): React.JSX.Element {
   const {
+    graph,
+    mediaRevision,
     meta,
     freshness,
     persistenceMode,
@@ -305,6 +313,7 @@ export function DataBackupMenu({
     databaseVersionChanged,
     isDemoActive,
     preImportBackup,
+    estimateBackupMediaExport,
     exportBackupJson,
     downloadUnsavedBackup,
     dismissBackupNudge,
@@ -330,12 +339,31 @@ export function DataBackupMenu({
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
   const [showSlowSyncHint, setShowSlowSyncHint] = useState(false);
+  const [includeFloorPlans, setIncludeFloorPlans] = useState(true);
+  const [mediaPlan, setMediaPlan] = useState<MediaExportPlan | null>(null);
   const [popoverGeometry, setPopoverGeometry] = useState<PopoverGeometry | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const lastOpenRequestSeqRef = useRef(dataBackupMenuOpenRequestSeq);
   const popoverId = useId();
+  const hasFloorPlans = graph.floor_plans.length > 0;
+
+  useEffect(() => {
+    if (!open || !hasFloorPlans) {
+      setMediaPlan(null);
+      return;
+    }
+    let cancelled = false;
+    void estimateBackupMediaExport().then((plan) => {
+      if (!cancelled) {
+        setMediaPlan(plan);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [estimateBackupMediaExport, hasFloorPlans, mediaRevision, open]);
 
   const isSigningIn = sync.activity_phase === "signing_in";
   const isSyncActive = sync.status === "connecting" || sync.status === "syncing";
@@ -979,13 +1007,54 @@ export function DataBackupMenu({
       ) : null}
 
       <div className={styles.actionGroup}>
+        {hasFloorPlans && !isUnsaved ? (
+          <div className={styles.mediaOptionBox}>
+            <label className={styles.mediaCheckboxRow}>
+              <input
+                type="checkbox"
+                checked={includeFloorPlans}
+                onChange={(event) => setIncludeFloorPlans(event.target.checked)}
+              />
+              <span>
+                Include floor plans
+                {includeFloorPlans && mediaPlan !== null && mediaPlan.estimated_encoded_bytes > 0
+                  ? ` (~${formatApproxBytes(mediaPlan.estimated_encoded_bytes)}, local images)`
+                  : " (local images)"}
+              </span>
+            </label>
+            {includeFloorPlans && mediaPlan !== null && mediaPlan.missing_floor_count > 0 ? (
+              <p className={styles.mediaWarning} role="status">
+                {mediaPlan.missing_floor_count} floor{" "}
+                {mediaPlan.missing_floor_count === 1 ? "image is" : "images are"} not on this device
+                and will be skipped.
+              </p>
+            ) : null}
+            {includeFloorPlans && mediaPlan?.status === "warn_large" ? (
+              <p className={styles.mediaWarning} role="status">
+                Floor plan images exceed 25 MB — this backup file will be large.
+              </p>
+            ) : null}
+            {includeFloorPlans && mediaPlan?.status === "too_large" ? (
+              <p className={styles.mediaDanger} role="alert">
+                Floor plan images exceed the 100 MB export limit. Uncheck Include floor plans to
+                export without images.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         {!isEmpty || isUnsaved ? (
           <button
             type="button"
             className={`${styles.actionButton} ${styles.primaryButton}`}
+            disabled={
+              !isUnsaved && hasFloorPlans && includeFloorPlans && mediaPlan?.status === "too_large"
+            }
             onClick={() => {
               if (isUnsaved) {
                 downloadUnsavedBackup();
+              } else if (hasFloorPlans) {
+                void exportBackupJson({ includeFloorPlans });
               } else {
                 void exportBackupJson();
               }

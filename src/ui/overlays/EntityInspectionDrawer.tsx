@@ -12,6 +12,7 @@ import {
   GitFork,
   Link2,
   Mail,
+  MapPin,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -31,14 +32,20 @@ import {
   type BundleKind,
   type CasaOpsGraph,
   type Contact,
+  compareIds,
+  compareStringsDeterministic,
   type DerivedBlockableBase,
   type DerivedGraphState,
   type EntityId,
   type ExecutionType,
+  type FixtureKind,
   type GateBallInCourt,
   getContactAggregatedTimeline,
   getEntity,
+  getEntityRegions,
   getEntityTitle,
+  getFixtureRoomMismatchWarnings,
+  getOwnRecordValue,
   getTaskInheritedSpaceSpecs,
   isResolvedNode,
   type Priority,
@@ -386,6 +393,12 @@ export function EntityInspectionDrawer({
     addInBundleEdge,
     removeInBundleEdge,
     addRelationshipEdges,
+    navigateToBlueprintMap,
+    startLinkOnMap,
+    updateFixtureFields,
+    addTargetsEdge,
+    removeTargetsEdge,
+    moveBlueprintFixtureToSpace,
     openCapture,
     openDiscoveryExpansion,
     openBulkWireModal,
@@ -424,6 +437,9 @@ export function EntityInspectionDrawer({
   const [isSpecsCardDirty, setIsSpecsCardDirty] = useState(false);
   const [isTimelineDirty, setIsTimelineDirty] = useState(false);
   const [timelineDraftText, setTimelineDraftText] = useState("");
+  const [isTargetsPickerOpen, setIsTargetsPickerOpen] = useState(false);
+  const [fixtureNotesDraft, setFixtureNotesDraft] = useState("");
+  const [fixtureNotesEntityId, setFixtureNotesEntityId] = useState<EntityId | null>(null);
 
   const [confirmDiscardAction, setConfirmDiscardAction] = useState<"pop" | "close" | null>(null);
   const [isOverflowOpen, setIsOverflowOpen] = useState(false);
@@ -1958,43 +1974,100 @@ export function EntityInspectionDrawer({
             )}
 
             {/* Space-specific header action & progress */}
-            {lookup.type === "space" && (
-              <div className={styles.actionBar}>
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  onClick={() => {
-                    filterFocusToSpace(lookup.entity.id);
-                    if (!isDesktop) {
-                      closeInspectEntity();
-                    }
-                  }}
-                >
-                  <Filter size={16} aria-hidden="true" />
-                  <span>Filter Focus to {lookup.entity.title}</span>
-                </button>
-                {renderOverflowMenu()}
-                {(() => {
-                  const rollup = derived.space_rollups[lookup.entity.id];
-                  if (rollup === undefined || !rollup.has_active_or_done) {
-                    return (
-                      <span className={styles.mutedText}>
-                        No active items
-                        {rollup !== undefined && rollup.deferred > 0
-                          ? ` · ${rollup.deferred} paused`
-                          : ""}
-                      </span>
-                    );
-                  }
-                  return (
-                    <span className={styles.mutedText}>
-                      {rollup.done} / {rollup.done + rollup.active} done
-                      {rollup.deferred > 0 ? ` · ${rollup.deferred} paused` : ""}
-                    </span>
-                  );
-                })()}
-              </div>
-            )}
+            {lookup.type === "space" &&
+              (() => {
+                const boundRoomRegion = graph.regions.find(
+                  (r) =>
+                    r.kind === "room" &&
+                    r.status === "confirmed" &&
+                    r.bound_entity_id === lookup.entity.id,
+                );
+                return (
+                  <div className={styles.actionBar}>
+                    <button
+                      type="button"
+                      className={styles.primaryButton}
+                      onClick={() => {
+                        filterFocusToSpace(lookup.entity.id);
+                        if (!isDesktop) {
+                          closeInspectEntity();
+                        }
+                      }}
+                    >
+                      <Filter size={16} aria-hidden="true" />
+                      <span>Filter Focus to {lookup.entity.title}</span>
+                    </button>
+                    {boundRoomRegion !== undefined && (
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        onClick={() =>
+                          navigateToBlueprintMap({
+                            floorId: boundRoomRegion.floor_id,
+                            focusId: boundRoomRegion.id,
+                            closeInspect: true,
+                          })
+                        }
+                      >
+                        <MapPin size={16} aria-hidden="true" />
+                        <span>Show on map</span>
+                      </button>
+                    )}
+                    {renderOverflowMenu()}
+                    {(() => {
+                      const rollup = derived.space_rollups[lookup.entity.id];
+                      if (rollup === undefined || !rollup.has_active_or_done) {
+                        return (
+                          <span className={styles.mutedText}>
+                            No active items
+                            {rollup !== undefined && rollup.deferred > 0
+                              ? ` · ${rollup.deferred} paused`
+                              : ""}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className={styles.mutedText}>
+                          {rollup.done} / {rollup.done + rollup.active} done
+                          {rollup.deferred > 0 ? ` · ${rollup.deferred} paused` : ""}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                );
+              })()}
+
+            {/* Fixture-specific header actions */}
+            {lookup.type === "fixture" &&
+              (() => {
+                const boundCompRegion = graph.regions.find(
+                  (r) =>
+                    r.kind === "component" &&
+                    r.status === "confirmed" &&
+                    r.bound_entity_id === lookup.entity.id,
+                );
+                return (
+                  <div className={styles.actionBar}>
+                    {boundCompRegion !== undefined && (
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        onClick={() =>
+                          navigateToBlueprintMap({
+                            floorId: boundCompRegion.floor_id,
+                            focusId: boundCompRegion.id,
+                            closeInspect: true,
+                          })
+                        }
+                      >
+                        <MapPin size={16} aria-hidden="true" />
+                        <span>Show on map</span>
+                      </button>
+                    )}
+                    {renderOverflowMenu()}
+                  </div>
+                );
+              })()}
 
             {/* Bundle-specific header actions */}
             {lookup.type === "bundle" && (
@@ -2165,6 +2238,41 @@ export function EntityInspectionDrawer({
                     : "View in Graph"}
                 </span>
               </button>
+              {(lookup.type === "task" || lookup.type === "deliverable") &&
+                (() => {
+                  const mappedRegions = getEntityRegions(graph, entityId);
+                  const firstRegion = mappedRegions[0];
+                  return (
+                    <>
+                      {firstRegion !== undefined && (
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() =>
+                            navigateToBlueprintMap({
+                              floorId: firstRegion.floor_id,
+                              focusId: entityId,
+                              closeInspect: true,
+                            })
+                          }
+                        >
+                          <MapPin size={16} aria-hidden="true" />
+                          <span>Show on map</span>
+                        </button>
+                      )}
+                      {graph.floor_plans.length > 0 && (
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() => startLinkOnMap(entityId)}
+                        >
+                          <Link2 size={16} aria-hidden="true" />
+                          <span>Link on map</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
             </div>
           </div>
 
@@ -2511,6 +2619,183 @@ export function EntityInspectionDrawer({
                       </div>
                     ) : (
                       <p className={styles.mutedText}>No sub-spaces yet.</p>
+                    )}
+                  </section>
+
+                  {(() => {
+                    const spaceFixtures = Object.values(graph.fixtures)
+                      .filter((fixture) => fixture.space_id === entityId)
+                      .sort((a, b) => {
+                        const cmp = compareStringsDeterministic(a.title, b.title);
+                        return cmp !== 0 ? cmp : compareIds(a.id, b.id);
+                      });
+                    return (
+                      <section className={styles.section} aria-label="Fixtures in this Space">
+                        <h3 className={styles.sectionTitle}>Fixtures</h3>
+                        {spaceFixtures.length > 0 ? (
+                          <div className={styles.chipList}>
+                            {spaceFixtures.map((fixture) =>
+                              renderEntityChip(
+                                fixture.id,
+                                fixture.kind.replace(/_/g, " "),
+                                "space-fixture",
+                              ),
+                            )}
+                          </div>
+                        ) : (
+                          <p className={styles.mutedText}>No fixtures in this space yet.</p>
+                        )}
+                      </section>
+                    );
+                  })()}
+                </>
+              );
+            })()}
+
+          {/* Fixture-specific detail & editors (§2.1, §6.4, §13) */}
+          {lookup.type === "fixture" &&
+            (() => {
+              const fixture = lookup.entity;
+              const sortedSpaces = Object.values(graph.spaces).sort((a, b) => {
+                const cmp = compareStringsDeterministic(a.title, b.title);
+                return cmp !== 0 ? cmp : compareIds(a.id, b.id);
+              });
+              const mismatch = getFixtureRoomMismatchWarnings(graph).find(
+                (w) => w.fixture_id === fixture.id,
+              );
+              const expectedRoomTitle =
+                mismatch !== undefined
+                  ? (getOwnRecordValue(graph.spaces, mismatch.expected_space_id)?.title ??
+                    mismatch.expected_space_id)
+                  : null;
+              const targetingDeliverableIds = graph.edges.targets
+                .filter((e) => e.fixture_id === fixture.id)
+                .map((e) => e.deliverable_id);
+              const fixtureKindOptions: readonly {
+                readonly value: FixtureKind;
+                readonly label: string;
+              }[] = [
+                { value: "appliance", label: "Appliance" },
+                { value: "cabinetry", label: "Cabinetry" },
+                { value: "furniture", label: "Furniture" },
+                { value: "plumbing_fixture", label: "Plumbing fixture" },
+                { value: "lighting", label: "Lighting" },
+                { value: "electrical", label: "Electrical" },
+                { value: "opening", label: "Opening" },
+                { value: "other", label: "Other" },
+              ];
+              const notesValue =
+                fixtureNotesEntityId === fixture.id ? fixtureNotesDraft : (fixture.notes ?? "");
+
+              return (
+                <>
+                  <section className={styles.section}>
+                    <h3 className={styles.sectionTitle}>Fixture Details</h3>
+                    <label className={styles.fieldLabel}>
+                      <span>Fixture kind</span>
+                      <select
+                        aria-label="Fixture kind"
+                        className={styles.selectInput}
+                        value={fixture.kind}
+                        disabled={isBusy}
+                        onChange={(event) => {
+                          void updateFixtureFields(fixture.id, {
+                            kind: event.target.value as FixtureKind,
+                          });
+                        }}
+                      >
+                        {fixtureKindOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className={styles.fieldLabel}>
+                      <span>Room / Space</span>
+                      <select
+                        aria-label="Fixture space"
+                        className={styles.selectInput}
+                        value={fixture.space_id}
+                        disabled={isBusy}
+                        onChange={(event) => {
+                          void updateFixtureFields(fixture.id, {
+                            space_id: event.target.value,
+                          });
+                        }}
+                      >
+                        {sortedSpaces.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {mismatch !== undefined && expectedRoomTitle !== null && (
+                      <div className={styles.actionBar}>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() => {
+                            void moveBlueprintFixtureToSpace(
+                              fixture.id,
+                              mismatch.expected_space_id,
+                            );
+                          }}
+                        >
+                          Move to {expectedRoomTitle}
+                        </button>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className={styles.section}>
+                    <h3 className={styles.sectionTitle}>Notes</h3>
+                    <textarea
+                      aria-label="Fixture notes"
+                      className={styles.textareaInput}
+                      rows={3}
+                      value={notesValue}
+                      onChange={(event) => {
+                        setFixtureNotesEntityId(fixture.id);
+                        setFixtureNotesDraft(event.target.value);
+                      }}
+                    />
+                    {fixtureNotesEntityId === fixture.id &&
+                      fixtureNotesDraft !== (fixture.notes ?? "") && (
+                        <div className={styles.actionBar}>
+                          <button
+                            type="button"
+                            className={styles.primaryButton}
+                            disabled={isBusy}
+                            onClick={() => {
+                              void updateFixtureFields(fixture.id, {
+                                notes: fixtureNotesDraft,
+                              }).then((okRes) => {
+                                if (okRes) setFixtureNotesEntityId(null);
+                              });
+                            }}
+                          >
+                            Save Notes
+                          </button>
+                        </div>
+                      )}
+                  </section>
+
+                  <section className={styles.section}>
+                    <h3 className={styles.sectionTitle}>Deliverables targeting this fixture</h3>
+                    {targetingDeliverableIds.length > 0 ? (
+                      <div className={styles.chipList}>
+                        {targetingDeliverableIds.map((delivId) =>
+                          renderEntityChip(delivId, undefined, "fixture-target-deliv", () => {
+                            void removeTargetsEdge(delivId, fixture.id);
+                          }),
+                        )}
+                      </div>
+                    ) : (
+                      <p className={styles.mutedText}>No deliverables target this fixture yet.</p>
                     )}
                   </section>
                 </>
@@ -3092,95 +3377,187 @@ export function EntityInspectionDrawer({
                   );
                 })()}
 
-              {(lookup.type === "deliverable" || lookup.type === "task") && (
-                <>
-                  <section className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                      <h3 className={styles.sectionTitle}>Spaces</h3>
-                      <button
-                        type="button"
-                        className={styles.compactButton}
-                        onClick={() => togglePicker("in_space")}
-                      >
-                        + Add Space
-                      </button>
-                    </div>
-                    {directSpaceIds.length > 0 || inheritedSpaceIds.length > 0 ? (
-                      <div className={styles.chipList}>
-                        {directSpaceIds.map((id) =>
-                          renderEntityChip(id, undefined, "direct-space", () => {
-                            void removeInSpaceEdge(entityId, id);
-                          }),
-                        )}
-                        {inheritedSpaceIds.map((id) =>
-                          renderEntityChip(id, "Inherited", "inherited-space"),
-                        )}
-                      </div>
-                    ) : (
-                      <p className={styles.mutedText}>Not assigned to a space yet.</p>
-                    )}
-                    {activePicker === "in_space" && (
-                      <RelationshipPicker
-                        entityId={entityId}
-                        mode="in_space"
-                        onSelectCandidate={async (candId) => {
-                          if (candId === null) return false;
-                          const ok = await addInSpaceEdge(entityId, candId);
-                          if (ok) setActivePicker(null);
-                          return ok;
-                        }}
-                        onConfirmCandidates={(commit) =>
-                          commitRelationshipPicker("in_space", commit)
-                        }
-                        onClose={() => setActivePicker(null)}
-                      />
-                    )}
-                  </section>
+              {(lookup.type === "deliverable" || lookup.type === "task") &&
+                (() => {
+                  const targetedFixtureIds =
+                    lookup.type === "deliverable"
+                      ? graph.edges.targets
+                          .filter((edge) => edge.deliverable_id === entityId)
+                          .map((edge) => edge.fixture_id)
+                      : [];
+                  const derivedFixtureSpaceIds =
+                    lookup.type === "deliverable"
+                      ? Array.from(
+                          new Set(
+                            targetedFixtureIds
+                              .map((fid) => getOwnRecordValue(graph.fixtures, fid)?.space_id)
+                              .filter(
+                                (sid): sid is EntityId =>
+                                  sid !== undefined &&
+                                  !directSpaceIds.includes(sid) &&
+                                  !inheritedSpaceIds.includes(sid),
+                              ),
+                          ),
+                        )
+                      : [];
+                  const availableFixturesToTarget =
+                    lookup.type === "deliverable"
+                      ? Object.values(graph.fixtures)
+                          .filter((f) => !targetedFixtureIds.includes(f.id))
+                          .sort((a, b) => {
+                            const cmp = compareStringsDeterministic(a.title, b.title);
+                            return cmp !== 0 ? cmp : compareIds(a.id, b.id);
+                          })
+                      : [];
 
-                  <section className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                      <h3 className={styles.sectionTitle}>Bundles</h3>
-                      <button
-                        type="button"
-                        className={styles.compactButton}
-                        onClick={() => togglePicker("in_bundle")}
-                      >
-                        + Add Bundle
-                      </button>
-                    </div>
-                    <p className={styles.helperNote}>
-                      Bundles group related items without blocking them.
-                    </p>
-                    {bundleIds.length > 0 ? (
-                      <div className={styles.chipList}>
-                        {bundleIds.map((id) =>
-                          renderEntityChip(id, undefined, "bundle", () => {
-                            void removeInBundleEdge(entityId, id);
-                          }),
+                  return (
+                    <>
+                      <section className={styles.section}>
+                        <div className={styles.sectionHeader}>
+                          <h3 className={styles.sectionTitle}>Spaces</h3>
+                          <button
+                            type="button"
+                            className={styles.compactButton}
+                            onClick={() => togglePicker("in_space")}
+                          >
+                            + Add Space
+                          </button>
+                        </div>
+                        {directSpaceIds.length > 0 ||
+                        inheritedSpaceIds.length > 0 ||
+                        derivedFixtureSpaceIds.length > 0 ? (
+                          <div className={styles.chipList}>
+                            {directSpaceIds.map((id) =>
+                              renderEntityChip(id, undefined, "direct-space", () => {
+                                void removeInSpaceEdge(entityId, id);
+                              }),
+                            )}
+                            {inheritedSpaceIds.map((id) =>
+                              renderEntityChip(id, "Inherited", "inherited-space"),
+                            )}
+                            {derivedFixtureSpaceIds.map((id) =>
+                              renderEntityChip(id, "Via fixture", "derived-fixture-space"),
+                            )}
+                          </div>
+                        ) : (
+                          <p className={styles.mutedText}>Not assigned to a space yet.</p>
                         )}
-                      </div>
-                    ) : (
-                      <p className={styles.mutedText}>Not in any bundle yet.</p>
-                    )}
-                    {activePicker === "in_bundle" && (
-                      <RelationshipPicker
-                        entityId={entityId}
-                        mode="in_bundle"
-                        onSelectCandidate={async (candId) => {
-                          if (candId === null) return false;
-                          const ok = await addInBundleEdge(entityId, candId);
-                          if (ok) setActivePicker(null);
-                          return ok;
-                        }}
-                        onConfirmCandidates={(commit) =>
-                          commitRelationshipPicker("in_bundle", commit)
-                        }
-                        onClose={() => setActivePicker(null)}
-                      />
-                    )}
-                  </section>
-                </>
-              )}
+                        {activePicker === "in_space" && (
+                          <RelationshipPicker
+                            entityId={entityId}
+                            mode="in_space"
+                            onSelectCandidate={async (candId) => {
+                              if (candId === null) return false;
+                              const ok = await addInSpaceEdge(entityId, candId);
+                              if (ok) setActivePicker(null);
+                              return ok;
+                            }}
+                            onConfirmCandidates={(commit) =>
+                              commitRelationshipPicker("in_space", commit)
+                            }
+                            onClose={() => setActivePicker(null)}
+                          />
+                        )}
+                      </section>
+
+                      {lookup.type === "deliverable" && (
+                        <section className={styles.section}>
+                          <div className={styles.sectionHeader}>
+                            <h3 className={styles.sectionTitle}>Fixtures this delivers</h3>
+                            {availableFixturesToTarget.length > 0 && (
+                              <button
+                                type="button"
+                                className={styles.compactButton}
+                                onClick={() => setIsTargetsPickerOpen((prev) => !prev)}
+                              >
+                                + Add Fixture
+                              </button>
+                            )}
+                          </div>
+                          {targetedFixtureIds.length > 0 ? (
+                            <div className={styles.chipList}>
+                              {targetedFixtureIds.map((fid) =>
+                                renderEntityChip(fid, undefined, "target-fixture", () => {
+                                  void removeTargetsEdge(entityId, fid);
+                                }),
+                              )}
+                            </div>
+                          ) : (
+                            <p className={styles.mutedText}>No fixtures targeted yet.</p>
+                          )}
+                          {isTargetsPickerOpen && availableFixturesToTarget.length > 0 && (
+                            <select
+                              aria-label="Select fixture to target"
+                              className={styles.selectInput}
+                              defaultValue=""
+                              onChange={(event) => {
+                                const nextFixtureId = event.target.value;
+                                if (nextFixtureId !== "") {
+                                  void addTargetsEdge(entityId, nextFixtureId).then((okRes) => {
+                                    if (okRes) setIsTargetsPickerOpen(false);
+                                  });
+                                }
+                              }}
+                            >
+                              <option value="">Choose a fixture…</option>
+                              {availableFixturesToTarget.map((f) => {
+                                const spTitle = getOwnRecordValue(graph.spaces, f.space_id)?.title;
+                                return (
+                                  <option key={f.id} value={f.id}>
+                                    {spTitle !== undefined ? `${f.title} (${spTitle})` : f.title}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          )}
+                        </section>
+                      )}
+
+                      <section className={styles.section}>
+                        <div className={styles.sectionHeader}>
+                          <h3 className={styles.sectionTitle}>Bundles</h3>
+                          <button
+                            type="button"
+                            className={styles.compactButton}
+                            onClick={() => togglePicker("in_bundle")}
+                          >
+                            + Add Bundle
+                          </button>
+                        </div>
+                        <p className={styles.helperNote}>
+                          Bundles group related items without blocking them.
+                        </p>
+                        {bundleIds.length > 0 ? (
+                          <div className={styles.chipList}>
+                            {bundleIds.map((id) =>
+                              renderEntityChip(id, undefined, "bundle", () => {
+                                void removeInBundleEdge(entityId, id);
+                              }),
+                            )}
+                          </div>
+                        ) : (
+                          <p className={styles.mutedText}>Not in any bundle yet.</p>
+                        )}
+                        {activePicker === "in_bundle" && (
+                          <RelationshipPicker
+                            entityId={entityId}
+                            mode="in_bundle"
+                            onSelectCandidate={async (candId) => {
+                              if (candId === null) return false;
+                              const ok = await addInBundleEdge(entityId, candId);
+                              if (ok) setActivePicker(null);
+                              return ok;
+                            }}
+                            onConfirmCandidates={(commit) =>
+                              commitRelationshipPicker("in_bundle", commit)
+                            }
+                            onClose={() => setActivePicker(null)}
+                          />
+                        )}
+                      </section>
+                    </>
+                  );
+                })()}
             </>
           )}
 

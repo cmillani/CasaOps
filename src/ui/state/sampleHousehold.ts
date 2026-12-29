@@ -1,15 +1,19 @@
 import {
   addDependency,
+  addFloorPlan,
   addFulfills,
   addHasContact,
   addInBundle,
   addInSpace,
+  addTargets,
   type CasaOpsGraph,
   createBundle,
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
+  createRegion,
   createSpace,
   createTask,
   type IsoDate,
@@ -18,6 +22,7 @@ import {
   type Result,
   transitionStatus,
 } from "../../domain";
+import { getSampleBlueprintAssets } from "./sampleBlueprintImages";
 
 export const DEMO_FLAG_STORAGE_KEY = "casaops.ui.demoActive.v1";
 
@@ -445,6 +450,324 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
   graph = assertGraphMutation(
     addDependency(graph, "sample_task_mount_doors", "sample_task_hardware_finish"),
   );
+
+  // Synthetic Fixtures & TARGETS links
+  graph = assertGraphMutation(
+    createFixture(
+      graph,
+      {
+        id: "sample_fixture_fridge",
+        title: "Fridge",
+        kind: "appliance",
+        space_id: "sample_space_kitchen",
+        notes: "Counter-depth unit with water line shutoff behind lower trim.",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createFixture(
+      graph,
+      {
+        id: "sample_fixture_vanity",
+        title: "Double Vanity",
+        kind: "plumbing_fixture",
+        space_id: "sample_space_bath",
+        notes: "Dual-basin vanity cabinet on east plumbing wall.",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createFixture(
+      graph,
+      {
+        id: "sample_fixture_utility_sink",
+        title: "Utility Sink",
+        kind: "plumbing_fixture",
+        space_id: "sample_space_main",
+        notes: "Service basin along exterior utility corridor.",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createFixture(
+      graph,
+      {
+        id: "sample_fixture_wardrobe",
+        title: "Built-in Wardrobe",
+        kind: "cabinetry",
+        space_id: "sample_space_main",
+        notes: "Full-height storage closet on upper landing.",
+      },
+      ctx,
+    ),
+  );
+
+  graph = assertGraphMutation(
+    createDeliverable(
+      graph,
+      {
+        id: "sample_deliv_fridge_trim",
+        title: "Fridge Cabinet Trim Kit",
+        description: "Install flush side panels and water line shutoff access for the fridge.",
+        status: "planned",
+        priority: "P2",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    addTargets(graph, "sample_deliv_fridge_trim", "sample_fixture_fridge"),
+  );
+  graph = assertGraphMutation(addTargets(graph, "sample_deliv_vanity", "sample_fixture_vanity"));
+
+  // Unmapped open task (no IN_SPACE / no FULFILLS) so "Not on the map yet" is populated
+  graph = assertGraphMutation(
+    createTask(
+      graph,
+      {
+        id: "sample_task_label_breaker_panel",
+        title: "Label basement breaker panel circuits",
+        execution_type: "diy",
+        priority: "P2",
+        ball_in_court: "me",
+      },
+      ctx,
+    ),
+  );
+
+  // Synthetic 2-floor blueprint plans and regions
+  const assets = getSampleBlueprintAssets();
+  graph = assertGraphMutation(
+    addFloorPlan(
+      graph,
+      {
+        id: "sample_floor_ground",
+        label: "Ground floor",
+        order: 0,
+        space_id: "sample_space_main",
+        media: assets.ground.media,
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    addFloorPlan(
+      graph,
+      {
+        id: "sample_floor_upper",
+        label: "Upper floor",
+        order: 1,
+        media: assets.upper.media,
+      },
+      ctx,
+    ),
+  );
+
+  // Ground floor rooms (confirmed, suggested, and needs_review)
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_kitchen",
+        floor_id: "sample_floor_ground",
+        kind: "room",
+        label: "Kitchen",
+        polygon: [
+          [0.06, 0.08],
+          [0.46, 0.08],
+          [0.46, 0.54],
+          [0.06, 0.54],
+        ],
+        bound_entity_id: "sample_space_kitchen",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_bath",
+        floor_id: "sample_floor_ground",
+        kind: "room",
+        label: "Primary Bath",
+        polygon: [
+          [0.48, 0.08],
+          [0.88, 0.08],
+          [0.88, 0.54],
+          [0.48, 0.54],
+        ],
+        bound_entity_id: "sample_space_bath",
+      },
+      ctx,
+    ),
+  );
+
+  // Ground floor confirmed components
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_fridge",
+        floor_id: "sample_floor_ground",
+        kind: "component",
+        label: "Fridge",
+        polygon: [
+          [0.08, 0.1],
+          [0.18, 0.1],
+          [0.18, 0.21],
+          [0.08, 0.21],
+        ],
+        bound_entity_id: "sample_fixture_fridge",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_vanity",
+        floor_id: "sample_floor_ground",
+        kind: "component",
+        label: "Double Vanity",
+        polygon: [
+          [0.54, 0.12],
+          [0.72, 0.12],
+          [0.72, 0.24],
+          [0.54, 0.24],
+        ],
+        bound_entity_id: "sample_fixture_vanity",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_utility_sink",
+        floor_id: "sample_floor_ground",
+        kind: "component",
+        label: "Utility Sink",
+        polygon: [
+          [0.89, 0.62],
+          [0.96, 0.62],
+          [0.96, 0.76],
+          [0.89, 0.76],
+        ],
+        bound_entity_id: "sample_fixture_utility_sink",
+      },
+      ctx,
+    ),
+  );
+
+  // Upper floor confirmed room & component
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_main_loft",
+        floor_id: "sample_floor_upper",
+        kind: "room",
+        label: "Main Floor",
+        polygon: [
+          [0.08, 0.1],
+          [0.52, 0.1],
+          [0.52, 0.82],
+          [0.08, 0.82],
+        ],
+        bound_entity_id: "sample_space_main",
+      },
+      ctx,
+    ),
+  );
+  graph = assertGraphMutation(
+    createRegion(
+      graph,
+      {
+        id: "sample_region_wardrobe",
+        floor_id: "sample_floor_upper",
+        kind: "component",
+        label: "Built-in Wardrobe",
+        polygon: [
+          [0.14, 0.2],
+          [0.3, 0.2],
+          [0.3, 0.38],
+          [0.14, 0.38],
+        ],
+        bound_entity_id: "sample_fixture_wardrobe",
+      },
+      ctx,
+    ),
+  );
+
+  // Detection-suggested & needs_review regions for review queue & banners
+  graph = {
+    ...graph,
+    regions: [
+      ...graph.regions,
+      {
+        id: "sample_region_patio",
+        floor_id: "sample_floor_ground",
+        kind: "room",
+        label: "Backyard & Exterior",
+        polygon: [
+          [0.06, 0.58],
+          [0.56, 0.58],
+          [0.56, 0.9],
+          [0.06, 0.9],
+        ],
+        status: "suggested",
+        confidence: 0.72,
+      },
+      {
+        id: "sample_region_porch",
+        floor_id: "sample_floor_ground",
+        kind: "room",
+        label: "Utility Porch",
+        polygon: [
+          [0.58, 0.58],
+          [0.86, 0.58],
+          [0.86, 0.9],
+          [0.58, 0.9],
+        ],
+        status: "confirmed",
+        needs_review: true,
+      },
+      {
+        id: "sample_region_hood",
+        floor_id: "sample_floor_ground",
+        kind: "component",
+        label: "Range Hood",
+        polygon: [
+          [0.34, 0.1],
+          [0.44, 0.1],
+          [0.44, 0.2],
+          [0.34, 0.2],
+        ],
+        status: "suggested",
+        confidence: 0.68,
+      },
+      {
+        id: "sample_region_guest_room",
+        floor_id: "sample_floor_upper",
+        kind: "room",
+        label: "Guest Room",
+        polygon: [
+          [0.54, 0.1],
+          [0.92, 0.1],
+          [0.92, 0.82],
+          [0.54, 0.82],
+        ],
+        status: "suggested",
+        confidence: 0.74,
+      },
+    ],
+  };
 
   return graph;
 }

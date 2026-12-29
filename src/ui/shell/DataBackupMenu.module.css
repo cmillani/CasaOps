@@ -444,3 +444,42 @@
   height: 1px;
   background: var(--color-border);
 }
+.mediaOptionBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  font-size: 0.75rem;
+}
+
+.mediaCheckboxRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.mediaHint {
+  margin: 0;
+  color: var(--color-ink-muted);
+  line-height: 1.35;
+}
+
+.mediaWarning {
+  margin: 0;
+  color: var(--color-status-nudge-ink);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mediaDanger {
+  margin: 0;
+  color: var(--color-danger-ink);
+  font-weight: 600;
+  line-height: 1.35;
+}

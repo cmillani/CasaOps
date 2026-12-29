@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, FileText, FolderPlus, Home, Plus, Search } from "lucide-react";
 import type React from "react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   compareIds,
   compareStringsDeterministic,
@@ -9,7 +9,10 @@ import {
   type Space,
   type SpaceRollup,
 } from "../../domain";
+import { BlueprintImportModal } from "../blueprint/BlueprintImportModal";
+import { BlueprintMapView } from "../blueprint/BlueprintMapView";
 import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
+import { readSpaceViewMode } from "../routing/hashRouter";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./SpaceExplorerView.module.css";
 import { buildSpaceFullPath, toggleCollapsedId } from "./sessionState";
@@ -52,6 +55,7 @@ export function SpaceExplorerView(): React.JSX.Element {
   const {
     graph,
     derived,
+    route,
     isEmpty,
     exploreSession,
     updateExploreSession,
@@ -59,7 +63,34 @@ export function SpaceExplorerView(): React.JSX.Element {
     openCreateModal,
     openImportModal,
     loadSampleHousehold,
+    navigateToBlueprintMap,
+    navigateToSpacesList,
+    addBlueprintFloor,
   } = useCasaOpsApp();
+
+  const [addFloorModalOpen, setAddFloorModalOpen] = useState(false);
+
+  const hasFloorPlans = graph.floor_plans.length > 0;
+  const isMapView = route.spaceViewMode === "map" && hasFloorPlans;
+
+  // Restore remembered per-device "map" preference on initial entry to Explore -> Space (§4.1)
+  useEffect(() => {
+    if (
+      route.pillar === "explore" &&
+      route.explorePerspective === "spaces" &&
+      route.spaceViewMode === undefined &&
+      hasFloorPlans &&
+      readSpaceViewMode() === "map"
+    ) {
+      navigateToBlueprintMap({ replace: true });
+    }
+  }, [
+    hasFloorPlans,
+    navigateToBlueprintMap,
+    route.explorePerspective,
+    route.pillar,
+    route.spaceViewMode,
+  ]);
 
   const meta = EXPLORE_PERSPECTIVE_META.spaces;
   const searchQuery = exploreSession.spaces.search;
@@ -294,23 +325,58 @@ export function SpaceExplorerView(): React.JSX.Element {
             <p className={styles.hint}>{meta.hint}</p>
           </div>
           <div className={styles.headerActions}>
-            {parentSpaceIds.length > 0 && (
+            <div className={styles.viewModeGroup}>
+              <div role="tablist" aria-label="Spaces view mode" className={styles.viewModeTablist}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isMapView}
+                  className={`${styles.viewModeTab} ${!isMapView ? styles.viewModeTabActive : ""}`}
+                  onClick={() => navigateToSpacesList()}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isMapView}
+                  disabled={!hasFloorPlans}
+                  aria-disabled={!hasFloorPlans}
+                  className={`${styles.viewModeTab} ${isMapView ? styles.viewModeTabActive : ""}`}
+                  onClick={() => navigateToBlueprintMap()}
+                >
+                  Map
+                </button>
+              </div>
+              {!hasFloorPlans && (
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => setAddFloorModalOpen(true)}
+                >
+                  Add a floor plan
+                </button>
+              )}
+            </div>
+            {!isMapView && parentSpaceIds.length > 0 && (
               <button type="button" className={styles.secondaryButton} onClick={handleToggleAll}>
                 {allParentsCollapsed ? "Expand all" : "Collapse all"}
               </button>
             )}
-            <button
-              type="button"
-              className={styles.primaryButton}
-              onClick={() => openCreateModal({ kind: "space", parentSpaceId: null })}
-            >
-              <Plus size={16} aria-hidden="true" />
-              <span>+ New Space</span>
-            </button>
+            {!isMapView && (
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={() => openCreateModal({ kind: "space", parentSpaceId: null })}
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>+ New Space</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {allSpaces.length > 0 && (
+        {!isMapView && allSpaces.length > 0 && (
           <div className={styles.controlsBar}>
             <div className={styles.searchWrap}>
               <Search size={16} className={styles.searchIcon} aria-hidden="true" />
@@ -327,7 +393,9 @@ export function SpaceExplorerView(): React.JSX.Element {
         )}
       </header>
 
-      {isEmpty ? (
+      {isMapView ? (
+        <BlueprintMapView />
+      ) : isEmpty ? (
         <div className={styles.emptyCard}>
           <h3 className={styles.emptyTitle}>Start your household map</h3>
           <p className={styles.emptyBody}>
@@ -526,6 +594,25 @@ export function SpaceExplorerView(): React.JSX.Element {
             );
           })}
         </ul>
+      )}
+
+      {addFloorModalOpen && (
+        <BlueprintImportModal
+          open
+          mode={{ kind: "add_floor", defaultOrder: 0 }}
+          graph={graph}
+          onClose={() => setAddFloorModalOpen(false)}
+          onCommitAddFloor={(result) => {
+            void addBlueprintFloor(result).then((res) => {
+              if (res.ok) {
+                setAddFloorModalOpen(false);
+                navigateToBlueprintMap({ floorId: res.floorId, focusId: null, replace: false });
+              }
+            });
+          }}
+          onCommitReplaceImage={() => {}}
+          onCommitApplyDetection={() => {}}
+        />
       )}
     </section>
   );
