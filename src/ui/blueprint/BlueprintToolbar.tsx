@@ -220,7 +220,7 @@ export function BlueprintToolbar({
         {reviewCount > 0 && (
           <button
             type="button"
-            className={`${styles.toolbarButton} ${styles.reviewButton}`}
+            className={`${styles.toolbarButton} ${styles.reviewButton} ${styles.desktopOnlyAction}`}
             onClick={onOpenReviewQueue}
             aria-label={`Review queue, ${reviewCount} pending`}
           >
@@ -231,7 +231,7 @@ export function BlueprintToolbar({
         {hasFocus && (
           <button
             type="button"
-            className={`${styles.toolbarButton} ${styles.overviewButton}`}
+            className={`${styles.toolbarButton} ${styles.overviewButton} ${styles.desktopOnlyAction}`}
             onClick={onOverview}
           >
             Overview
@@ -300,7 +300,11 @@ export function BlueprintToolbar({
             ref={overflowTriggerRef}
             type="button"
             className={styles.toolbarButton}
-            aria-label="More map controls"
+            aria-label={
+              reviewCount > 0
+                ? `More map controls, ${reviewCount} pending review`
+                : "More map controls"
+            }
             aria-haspopup="true"
             aria-expanded={overflowMenuOpen}
             onClick={() => {
@@ -308,7 +312,12 @@ export function BlueprintToolbar({
               setFloorMenuOpen(false);
             }}
           >
-            ⋯
+            <span>⋯</span>
+            {reviewCount > 0 && (
+              <span className={styles.overflowBadge} aria-hidden="true">
+                {reviewCount > 99 ? "99+" : reviewCount}
+              </span>
+            )}
           </button>
 
           {overflowMenuOpen && (
@@ -316,6 +325,35 @@ export function BlueprintToolbar({
               className={`${styles.dropdownMenu} ${styles.dropdownMenuRight}`}
               aria-label="More map controls"
             >
+              {(reviewCount > 0 || hasFocus) && (
+                <>
+                  {hasFocus && (
+                    <button
+                      type="button"
+                      className={styles.menuItem}
+                      onClick={() => {
+                        setOverflowMenuOpen(false);
+                        onOverview();
+                      }}
+                    >
+                      <span>Overview</span>
+                    </button>
+                  )}
+                  {reviewCount > 0 && (
+                    <button
+                      type="button"
+                      className={styles.menuItem}
+                      onClick={() => {
+                        setOverflowMenuOpen(false);
+                        onOpenReviewQueue();
+                      }}
+                    >
+                      <span>Review ({reviewCount})</span>
+                    </button>
+                  )}
+                  <hr className={styles.menuDivider} />
+                </>
+              )}
               <div className={styles.menuSectionLabel}>Layers</div>
               {LAYER_OPTIONS.map(({ key, label }) => (
                 <label key={key} className={styles.layerOption}>

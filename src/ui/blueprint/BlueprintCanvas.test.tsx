@@ -576,5 +576,252 @@ describe("BlueprintCanvas", () => {
       fireEvent.keyDown(viewport, { key: "0" });
       expect(onViewportCommitted).toHaveBeenCalledTimes(3);
     });
+
+    it("does not hijack keyboard shortcuts from inputs or canvas UI controls (Fix 9)", () => {
+      const onClearFocus = vi.fn();
+      const onViewportCommitted = vi.fn();
+      renderCanvas({
+        mode: "edit",
+        onClearFocus,
+        onViewportCommitted,
+        editOverlaySlot: () => <input aria-label="Region title" type="text" />,
+      });
+
+      const input = screen.getByRole("textbox", { name: "Region title" });
+      fireEvent.keyDown(input, { key: "ArrowRight" });
+      fireEvent.keyDown(input, { key: "+" });
+      fireEvent.keyDown(input, { key: "0" });
+      fireEvent.keyDown(input, { key: "Escape" });
+
+      expect(onViewportCommitted).not.toHaveBeenCalled();
+      expect(onClearFocus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("PR #117 Review Regressions (Fixes 1, 2, 3, 5, 6, 7, 8, 10)", () => {
+    it("wraps room-focus blurred image in a dedicated blur wrapper and dims unfocused regions behind wash (Fixes 1 & 7)", () => {
+      renderCanvas({
+        focus: { kind: "room", regionId: "reg_kitchen" },
+      });
+
+      const blurWrapper = screen.getByTestId("focus-blur-layer");
+      expect(blurWrapper.tagName.toLowerCase()).toBe("div");
+      expect(blurWrapper.querySelector("img")).not.toBeNull();
+
+      const wash = screen.getByTestId("focus-wash-layer");
+      const unfocusedLiving = screen.getByRole("button", { name: /Living Room/i });
+      const focusedKitchen = screen.getByRole("button", { name: /Kitchen, 120 open/i });
+      const kitchenSink = screen.getByRole("button", { name: /Kitchen Sink/i });
+
+      expect(unfocusedLiving).toHaveAttribute("data-dimmed", "true");
+      expect(focusedKitchen).toHaveAttribute("data-dimmed", "false");
+      expect(kitchenSink).toHaveAttribute("data-dimmed", "false");
+
+      // Unfocused Living Room paints BEFORE wash; focused Kitchen & Kitchen Sink paint AFTER wash
+      expect(
+        unfocusedLiving.compareDocumentPosition(wash) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        wash.compareDocumentPosition(focusedKitchen) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        wash.compareDocumentPosition(kitchenSink) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("renders expanded hitArea rect only for small (< 44x44px) regions, not large rooms (Fix 2)", () => {
+      renderCanvas();
+
+      const largeKitchen = screen.getByRole("button", { name: /Kitchen, 120 open/i });
+      const smallPantry = screen.getByRole("button", { name: /Tiny Pantry, 3 open/i });
+
+      expect(largeKitchen.querySelector("rect[class*='hitArea']")).toBeNull();
+      expect(smallPantry.querySelector("rect[class*='hitArea']")).not.toBeNull();
+    });
+
+    it("cleans up active drag and commits viewport when pointerup fires on window outside viewport (Fix 3)", () => {
+      const onViewportCommitted = vi.fn();
+      renderCanvas({ onViewportCommitted });
+
+      const viewport = screen.getByTestId("blueprint-canvas-viewport");
+      fireEvent.pointerDown(viewport, { pointerId: 7, clientX: 100, clientY: 100, button: 0 });
+      fireEvent.pointerMove(viewport, { pointerId: 7, clientX: 160, clientY: 140 });
+      // Release outside the viewport on window
+      fireEvent.pointerUp(window, { pointerId: 7, clientX: 160, clientY: 140 });
+
+      expect(onViewportCommitted).toHaveBeenCalledTimes(1);
+      expect(onViewportCommitted).toHaveBeenCalledWith(expect.objectContaining({ tx: 60, ty: 40 }));
+
+      // Subsequent move must NOT continue dragging
+      fireEvent.pointerMove(viewport, { pointerId: 7, clientX: 300, clientY: 300 });
+      expect(onViewportCommitted).toHaveBeenCalledTimes(1);
+    });
+
+    it("attaches non-passive wheel zoom calling preventDefault and ignores deltaY === 0 (Fix 5)", () => {
+      vi.useFakeTimers();
+      const onViewportCommitted = vi.fn();
+      renderCanvas({ onViewportCommitted });
+
+      const viewport = screen.getByTestId("blueprint-canvas-viewport");
+      const zeroWheel = new WheelEvent("wheel", {
+        deltaY: 0,
+        clientX: 500,
+        clientY: 400,
+        cancelable: true,
+      });
+      viewport.dispatchEvent(zeroWheel);
+      expect(zeroWheel.defaultPrevented).toBe(false);
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(onViewportCommitted).not.toHaveBeenCalled();
+
+      const zoomWheel = new WheelEvent("wheel", {
+        deltaY: -120,
+        clientX: 500,
+        clientY: 400,
+        cancelable: true,
+      });
+      viewport.dispatchEvent(zoomWheel);
+      expect(zoomWheel.defaultPrevented).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(onViewportCommitted).toHaveBeenCalledTimes(1);
+      vi.useRealTimers();
+    });
+
+    it("preserves user pan/zoom across regions re-renders, identical fitInsets objects, and Explore->Edit toggle (Fix 6)", () => {
+      const { rerender, props } = renderCanvas({
+        fitInsets: { top: 20, bottom: 40 },
+      });
+
+      const viewport = screen.getByTestId("blueprint-canvas-viewport");
+      const stage = screen.getByTestId("blueprint-canvas-stage");
+
+      fireEvent.pointerDown(viewport, { pointerId: 1, clientX: 100, clientY: 100, button: 0 });
+      fireEvent.pointerMove(viewport, { pointerId: 1, clientX: 220, clientY: 180 });
+      fireEvent.pointerUp(viewport, { pointerId: 1, clientX: 220, clientY: 180 });
+
+      const pannedTransform = stage.style.transform;
+
+      // Re-render with cloned regions array, new fitInsets object with same values, and mode="edit"
+      rerender(
+        <BlueprintCanvas
+          {...props}
+          regions={[...SAMPLE_REGIONS]}
+          fitInsets={{ top: 20, bottom: 40 }}
+          mode="edit"
+        />,
+      );
+
+      expect(stage.style.transform).toBe(pannedTransform);
+    });
+
+    it("selects the smallest confirmed enclosing room as dashed parent for component focus (Fix 8)", () => {
+      const nestedRegions: readonly Region[] = [
+        {
+          id: "reg_outer",
+          floor_id: "floor_ground",
+          kind: "room",
+          label: "Great Room",
+          status: "confirmed",
+          polygon: [
+            [0.05, 0.05],
+            [0.95, 0.05],
+            [0.95, 0.95],
+            [0.05, 0.95],
+          ],
+        },
+        {
+          id: "reg_suggested_nook",
+          floor_id: "floor_ground",
+          kind: "room",
+          label: "Suggested Nook",
+          status: "suggested",
+          polygon: [
+            [0.14, 0.14],
+            [0.24, 0.14],
+            [0.24, 0.24],
+            [0.14, 0.24],
+          ],
+        },
+        {
+          id: "reg_alcove",
+          floor_id: "floor_ground",
+          kind: "room",
+          label: "Kitchen Alcove",
+          status: "confirmed",
+          polygon: [
+            [0.1, 0.1],
+            [0.4, 0.1],
+            [0.4, 0.4],
+            [0.1, 0.4],
+          ],
+        },
+        {
+          id: "reg_sink_nested",
+          floor_id: "floor_ground",
+          kind: "component",
+          label: "Alcove Sink",
+          status: "confirmed",
+          polygon: [
+            [0.16, 0.16],
+            [0.2, 0.16],
+            [0.2, 0.2],
+            [0.16, 0.2],
+          ],
+        },
+      ];
+
+      renderCanvas({
+        regions: nestedRegions,
+        focus: { kind: "component", regionId: "reg_sink_nested" },
+      });
+
+      expect(screen.getByRole("button", { name: /Kitchen Alcove/i })).toHaveAttribute(
+        "data-parent-dashed",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: /Great Room/i })).toHaveAttribute(
+        "data-parent-dashed",
+        "false",
+      );
+      expect(screen.getByRole("button", { name: /Suggested Nook/i })).toHaveAttribute(
+        "data-parent-dashed",
+        "false",
+      );
+    });
+
+    it("keeps invScale uncapped below 0.05 so labels remain >= 10px on very large plans (Fix 10)", () => {
+      HTMLElement.prototype.getBoundingClientRect = function mockMobileRect() {
+        return {
+          left: 0,
+          top: 0,
+          width: 360,
+          height: 800,
+          right: 360,
+          bottom: 800,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      };
+
+      const hugeFloor: FloorPlan = {
+        ...SAMPLE_FLOOR,
+        media: { ...SAMPLE_FLOOR.media, width: 8192, height: 4096 },
+      };
+
+      renderCanvas({ floor: hugeFloor });
+
+      // Scale is 360 / 8192 ≈ 0.043945 (< 0.05), so invScale ≈ 22.7555 (> 20)
+      const kitchenLabel = screen.getByTestId("region-label-reg_kitchen");
+      const match = kitchenLabel.getAttribute("transform")?.match(/scale\(([\d.]+)\)/);
+      expect(match).not.toBeNull();
+      expect(Number(match?.[1])).toBeGreaterThan(22);
+    });
   });
 });

@@ -143,6 +143,33 @@ describe("BlueprintToolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: /2 on Upper floor/i }));
     expect(props.onSelectFloor).toHaveBeenCalledWith("floor_upper");
   });
+
+  it("exposes Review, Overview, Layers, Region list, and Legend inside the mobile overflow menu with a review badge (Fix 4)", () => {
+    const props = makeToolbarProps({ reviewCount: 5, hasFocus: true });
+    render(<BlueprintToolbar {...props} />);
+
+    const moreBtn = screen.getByRole("button", {
+      name: /More map controls, 5 pending review/i,
+      hidden: true,
+    });
+    expect(moreBtn).toHaveTextContent("5");
+    fireEvent.click(moreBtn);
+
+    const overflowGroup = screen.getByRole("group", {
+      name: /More map controls/i,
+      hidden: true,
+    });
+    fireEvent.click(within(overflowGroup).getByRole("button", { name: "Overview", hidden: true }));
+    expect(props.onOverview).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(moreBtn);
+    const reopened = screen.getByRole("group", {
+      name: /More map controls/i,
+      hidden: true,
+    });
+    fireEvent.click(within(reopened).getByRole("button", { name: "Review (5)", hidden: true }));
+    expect(props.onOpenReviewQueue).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("BlueprintLegend", () => {

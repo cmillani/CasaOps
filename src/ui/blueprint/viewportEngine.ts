@@ -224,15 +224,17 @@ export function findHitCandidatesAtPoint(
         const maxScreenY = bbox.max_y * planHeight * transform.scale + transform.ty;
         const width = maxScreenX - minScreenX;
         const height = maxScreenY - minScreenY;
-        const padX = Math.max(0, (minHitPx - width) / 2);
-        const padY = Math.max(0, (minHitPx - height) / 2);
-        if (
-          localX >= minScreenX - padX &&
-          localX <= maxScreenX + padX &&
-          localY >= minScreenY - padY &&
-          localY <= maxScreenY + padY
-        ) {
-          expandedHit = true;
+        if (width < minHitPx || height < minHitPx) {
+          const padX = Math.max(0, (minHitPx - width) / 2);
+          const padY = Math.max(0, (minHitPx - height) / 2);
+          if (
+            localX >= minScreenX - padX &&
+            localX <= maxScreenX + padX &&
+            localY >= minScreenY - padY &&
+            localY <= maxScreenY + padY
+          ) {
+            expandedHit = true;
+          }
         }
       }
     }

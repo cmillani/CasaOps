@@ -91,7 +91,7 @@
 }
 
 .modeTab {
-  min-height: calc(var(--touch-target-min) - 6px);
+  min-height: var(--touch-target-min);
   padding: var(--space-1) var(--space-2);
   border: none;
   border-radius: var(--radius-sm);
@@ -104,6 +104,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
 }
 
 .modeTabSelected {
@@ -128,6 +129,10 @@
   background-color: var(--color-accent-strong);
 }
 
+.desktopOnlyAction {
+  display: inline-flex;
+}
+
 .desktopSecondary {
   display: inline-flex;
   align-items: center;
@@ -143,8 +148,24 @@
   flex-shrink: 0;
 }
 
+.overflowBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-status-nudge-bg);
+  border: 1px solid var(--color-status-nudge-border);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
 @media (max-width: 639px) {
-  .desktopSecondary {
+  .desktopSecondary,
+  .desktopOnlyAction {
     display: none;
   }
 
@@ -153,7 +174,8 @@
   }
 
   .floorTriggerAnchor {
-    max-width: 140px;
+    max-width: none;
+    flex: 1 1 0%;
   }
 }
 

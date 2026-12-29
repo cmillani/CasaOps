@@ -33,11 +33,10 @@
   user-select: none;
 }
 
-.blurredPlanImage {
+.blurredPlanLayer {
   position: absolute;
   inset: 0;
-  display: block;
-  filter: blur(4px) var(--color-map-plan-filter);
+  filter: blur(4px);
   pointer-events: none;
   user-select: none;
 }
@@ -46,14 +45,6 @@
   background-color: var(--color-map-placeholder-bg);
   border: 1px dashed var(--color-border-strong);
   box-sizing: border-box;
-}
-
-.blurredPlaceholder {
-  position: absolute;
-  inset: 0;
-  background-color: var(--color-map-placeholder-bg);
-  filter: blur(4px);
-  pointer-events: none;
 }
 
 .regionsSvg {
@@ -76,6 +67,10 @@
 .regionGroup {
   cursor: pointer;
   outline: none;
+}
+
+.dimmedRegion {
+  opacity: 0.45;
 }
 
 .hitArea {

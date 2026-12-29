@@ -238,5 +238,34 @@ describe("viewportEngine", () => {
 
       expect(hits.map((region) => region.id)).toEqual(["reg_sink", "reg_room"]);
     });
+
+    it("does NOT expand hit area for large concave L-shaped rooms so empty notches miss", () => {
+      const lShapedRoom: Region = {
+        id: "reg_l_room",
+        floor_id: "floor_1",
+        kind: "room",
+        label: "L-Shaped Hall",
+        status: "confirmed",
+        // Covers [0.1..0.5, 0.1..0.2] and [0.1..0.2, 0.1..0.5] -> top-right [0.25..0.5, 0.25..0.5] is empty notch!
+        polygon: [
+          [0.1, 0.1],
+          [0.5, 0.1],
+          [0.5, 0.2],
+          [0.2, 0.2],
+          [0.2, 0.5],
+          [0.1, 0.5],
+        ],
+      };
+
+      const transform = { tx: 0, ty: 0, scale: 1 };
+      // Tapping inside the empty notch (350, 350) is inside the bounding box [100..500, 100..500]
+      // but outside the concave polygon; since room is 400x400px (>= 44px), it must NOT hit!
+      expect(findHitCandidatesAtPoint([lShapedRoom], 350, 350, transform, 1000, 1000)).toEqual([]);
+
+      // Tapping inside the horizontal arm (350, 150) hits the room
+      expect(
+        findHitCandidatesAtPoint([lShapedRoom], 350, 150, transform, 1000, 1000).map((r) => r.id),
+      ).toEqual(["reg_l_room"]);
+    });
   });
 });

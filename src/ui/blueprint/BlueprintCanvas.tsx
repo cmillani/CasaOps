@@ -7,6 +7,7 @@ import {
   type NormalizedPoint,
   type Priority,
   pointInPolygon,
+  polygonArea,
   polygonBoundingBox,
   polygonCentroid,
   type Region,
@@ -158,13 +159,6 @@ function buildRegionAriaLabel(region: Region, rollup: RegionRollup | undefined):
 }
 
 function componentBelongsToRoom(component: Region, room: Region): boolean {
-  if (
-    component.bound_entity_id !== undefined &&
-    room.bound_entity_id !== undefined &&
-    component.bound_entity_id === room.bound_entity_id
-  ) {
-    return true;
-  }
   const centroid = polygonCentroid(component.polygon);
   if (centroid === null) {
     return false;
@@ -176,7 +170,21 @@ function findParentRoomForComponent(
   component: Region,
   rooms: readonly Region[],
 ): Region | undefined {
-  return rooms.find((room) => componentBelongsToRoom(component, room));
+  const centroid = polygonCentroid(component.polygon);
+  if (centroid === null) {
+    return undefined;
+  }
+  const matching = rooms
+    .filter((room) => room.status === "confirmed" && pointInPolygon(centroid, room.polygon))
+    .map((room) => ({ room, area: polygonArea(room.polygon) }))
+    .sort((a, b) => {
+      const diff = a.area - b.area;
+      if (Math.abs(diff) > 1e-12) {
+        return diff;
+      }
+      return a.room.id.localeCompare(b.room.id);
+    });
+  return matching[0]?.room;
 }
 
 function prefersReducedMotionQuery(): boolean {
@@ -226,6 +234,16 @@ export function BlueprintCanvas({
     height: planHeight,
   });
 
+  const insetTop = fitInsets?.top ?? 0;
+  const insetRight = fitInsets?.right ?? 0;
+  const insetBottom = fitInsets?.bottom ?? 0;
+  const insetLeft = fitInsets?.left ?? 0;
+
+  const stableInsets = useMemo<ViewportInsets>(
+    () => ({ top: insetTop, right: insetRight, bottom: insetBottom, left: insetLeft }),
+    [insetTop, insetRight, insetBottom, insetLeft],
+  );
+
   const baseFitTransform = useMemo(
     () =>
       computeFitTransform({
@@ -233,9 +251,9 @@ export function BlueprintCanvas({
         containerHeight: containerSize.height,
         planWidth,
         planHeight,
-        insets: fitInsets,
+        insets: stableInsets,
       }),
-    [containerSize.width, containerSize.height, planWidth, planHeight, fitInsets],
+    [containerSize.width, containerSize.height, planWidth, planHeight, stableInsets],
   );
 
   const [committedTransform, setCommittedTransform] = useState<ViewportTransform>(baseFitTransform);
@@ -261,6 +279,7 @@ export function BlueprintCanvas({
   } | null>(null);
   const gestureDirtyRef = useRef(false);
   const suppressNextClickRef = useRef(false);
+  const windowPointerCleanupAttachedRef = useRef(false);
 
   const [overlapChooser, setOverlapChooser] = useState<OverlapChooserState | null>(null);
 
@@ -373,16 +392,6 @@ export function BlueprintCanvas({
     return undefined;
   }, []);
 
-  // Cleanup animation frames & debounce timers on unmount
-  useEffect(() => {
-    return () => {
-      cancelPendingAnimations();
-      if (wheelTimerRef.current !== null) {
-        window.clearTimeout(wheelTimerRef.current);
-      }
-    };
-  }, [cancelPendingAnimations]);
-
   const floorRegions = useMemo(
     () => sortRegionsReadingOrder(regions.filter((r) => r.floor_id === floor.id)),
     [regions, floor.id],
@@ -444,7 +453,7 @@ export function BlueprintCanvas({
           planWidth,
           planHeight,
           normalizedBox: box,
-          insets: fitInsets,
+          insets: stableInsets,
           maxZoomMultiplier: ROOM_FOCUS_MAX_ZOOM_MULTIPLIER,
         });
       }
@@ -458,7 +467,7 @@ export function BlueprintCanvas({
           planWidth,
           planHeight,
           normalizedBox: box,
-          insets: fitInsets,
+          insets: stableInsets,
           maxZoomMultiplier: COMPONENT_FOCUS_MAX_ZOOM_MULTIPLIER,
         });
       }
@@ -481,7 +490,7 @@ export function BlueprintCanvas({
           planWidth,
           planHeight,
           normalizedBox: union,
-          insets: fitInsets,
+          insets: stableInsets,
           maxZoomMultiplier: ROOM_FOCUS_MAX_ZOOM_MULTIPLIER,
         });
       }
@@ -498,15 +507,37 @@ export function BlueprintCanvas({
     containerSize.height,
     planWidth,
     planHeight,
-    fitInsets,
+    stableInsets,
     baseFitTransform,
   ]);
 
+  const cameraFocusKey = useMemo(() => {
+    if (focus.kind === "room" || focus.kind === "component") {
+      return `${focus.kind}:${focus.regionId}`;
+    }
+    if (focus.kind === "item") {
+      return `item:${focus.entityId}:${[...focus.highlightedRegionIds].sort().join(",")}`;
+    }
+    return "none";
+  }, [focus]);
+
+  const computeFocusTargetRef = useRef(computeFocusTargetTransform);
+  computeFocusTargetRef.current = computeFocusTargetTransform;
+  const animateOrJumpToRef = useRef(animateOrJumpTo);
+  animateOrJumpToRef.current = animateOrJumpTo;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
   const hasMountedRef = useRef(false);
+  const prevLayoutKeyRef = useRef("");
   useEffect(() => {
-    const target = computeFocusTargetTransform();
+    const layoutKey = `${floor.id}|${planWidth}x${planHeight}|${containerSize.width}x${containerSize.height}|${insetTop},${insetRight},${insetBottom},${insetLeft}`;
+    const layoutChanged = prevLayoutKeyRef.current !== layoutKey;
+    prevLayoutKeyRef.current = layoutKey;
+
     if (!hasMountedRef.current) {
       hasMountedRef.current = true;
+      const target = computeFocusTargetRef.current();
       liveTransformRef.current = target;
       if (stageRef.current !== null) {
         stageRef.current.style.transform = formatTransformCss(target);
@@ -514,11 +545,171 @@ export function BlueprintCanvas({
       setCommittedTransform(target);
       return;
     }
-    animateOrJumpTo(target, false);
-  }, [computeFocusTargetTransform, animateOrJumpTo]);
+
+    // Never jump camera on focus changes while in Edit mode; only refit on floor/container/inset changes
+    if (modeRef.current === "edit" && !layoutChanged) {
+      return;
+    }
+
+    animateOrJumpToRef.current(computeFocusTargetRef.current(), false);
+  }, [
+    floor.id,
+    planWidth,
+    planHeight,
+    containerSize.width,
+    containerSize.height,
+    insetTop,
+    insetRight,
+    insetBottom,
+    insetLeft,
+    cameraFocusKey,
+  ]);
 
   const minScale = Math.max(1e-4, baseFitTransform.scale * MIN_ZOOM_SCALE_MULTIPLIER);
   const maxScale = baseFitTransform.scale * MAX_ZOOM_SCALE_MULTIPLIER;
+  const scaleBoundsRef = useRef({ minScale, maxScale });
+  scaleBoundsRef.current = { minScale, maxScale };
+
+  const finalizePointerRef = useRef<(pointerId: number) => void>(() => {});
+  const onWindowPointerEndRef = useRef((event: PointerEvent) => {
+    finalizePointerRef.current(event.pointerId);
+  });
+
+  const detachWindowPointerCleanup = useCallback(() => {
+    if (!windowPointerCleanupAttachedRef.current) {
+      return;
+    }
+    windowPointerCleanupAttachedRef.current = false;
+    window.removeEventListener("pointerup", onWindowPointerEndRef.current);
+    window.removeEventListener("pointercancel", onWindowPointerEndRef.current);
+  }, []);
+
+  const attachWindowPointerCleanup = useCallback(() => {
+    if (windowPointerCleanupAttachedRef.current) {
+      return;
+    }
+    windowPointerCleanupAttachedRef.current = true;
+    window.addEventListener("pointerup", onWindowPointerEndRef.current);
+    window.addEventListener("pointercancel", onWindowPointerEndRef.current);
+  }, []);
+
+  const finalizePointer = useCallback(
+    (pointerId: number) => {
+      if (!activePointersRef.current.has(pointerId)) {
+        return;
+      }
+      const viewport = viewportRef.current;
+      if (viewport !== null) {
+        try {
+          if (
+            typeof viewport.hasPointerCapture === "function" &&
+            viewport.hasPointerCapture(pointerId)
+          ) {
+            viewport.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore synthetic/non-capturable pointer environments
+        }
+      }
+
+      activePointersRef.current.delete(pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchStateRef.current = null;
+      }
+      if (dragOriginRef.current?.pointerId === pointerId) {
+        dragOriginRef.current = null;
+      }
+
+      if (activePointersRef.current.size === 0) {
+        detachWindowPointerCleanup();
+      }
+
+      if (gestureDirtyRef.current && activePointersRef.current.size === 0) {
+        gestureDirtyRef.current = false;
+        if (rafIdRef.current !== null) {
+          window.cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
+        commitLiveTransform(true);
+      }
+    },
+    [commitLiveTransform, detachWindowPointerCleanup],
+  );
+  finalizePointerRef.current = finalizePointer;
+
+  // Cleanup animation frames, debounce timers, and window pointer listeners on unmount
+  useEffect(() => {
+    return () => {
+      cancelPendingAnimations();
+      detachWindowPointerCleanup();
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+    };
+  }, [cancelPendingAnimations, detachWindowPointerCleanup]);
+
+  // Native non-passive wheel listener so wheel zoom prevents page scroll cleanly
+  const wheelCallbacksRef = useRef({
+    cancelPendingAnimations,
+    scheduleStageTransformWrite,
+    commitLiveTransform,
+  });
+  wheelCallbacksRef.current = {
+    cancelPendingAnimations,
+    scheduleStageTransformWrite,
+    commitLiveTransform,
+  };
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (viewport === null) {
+      return undefined;
+    }
+
+    const handleNativeWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      wheelCallbacksRef.current.cancelPendingAnimations();
+      const rect = viewport.getBoundingClientRect();
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const bounds = scaleBoundsRef.current;
+      liveTransformRef.current = zoomTransformAroundPoint(
+        liveTransformRef.current,
+        liveTransformRef.current.scale * factor,
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+        bounds.minScale,
+        bounds.maxScale,
+      );
+      wheelCallbacksRef.current.scheduleStageTransformWrite();
+
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+      wheelTimerRef.current = window.setTimeout(() => {
+        wheelTimerRef.current = null;
+        wheelCallbacksRef.current.commitLiveTransform(true);
+      }, WHEEL_COMMIT_DEBOUNCE_MS);
+    };
+
+    viewport.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => {
+      viewport.removeEventListener("wheel", handleNativeWheel);
+    };
+  }, []);
+
+  const tryCapturePointer = (pointerId: number) => {
+    const viewport = viewportRef.current;
+    if (viewport !== null && typeof viewport.setPointerCapture === "function") {
+      try {
+        viewport.setPointerCapture(pointerId);
+      } catch {
+        // Ignore synthetic/non-capturable pointer environments
+      }
+    }
+  };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null;
@@ -531,6 +722,7 @@ export function BlueprintCanvas({
 
     cancelPendingAnimations();
     activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    attachWindowPointerCleanup();
 
     if (activePointersRef.current.size === 1) {
       dragOriginRef.current = {
@@ -553,6 +745,9 @@ export function BlueprintCanvas({
           lastMidX: (p1.x + p2.x) / 2,
           lastMidY: (p1.y + p2.y) / 2,
         };
+      }
+      for (const activeId of activePointersRef.current.keys()) {
+        tryCapturePointer(activeId);
       }
       dragOriginRef.current = null;
       suppressNextClickRef.current = true;
@@ -610,6 +805,7 @@ export function BlueprintCanvas({
       if (!drag.moved && totalDist >= DRAG_THRESHOLD_PX) {
         drag.moved = true;
         suppressNextClickRef.current = true;
+        tryCapturePointer(event.pointerId);
       }
       if (drag.moved) {
         const dx = event.clientX - drag.lastX;
@@ -628,49 +824,7 @@ export function BlueprintCanvas({
   };
 
   const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.delete(event.pointerId);
-    if (activePointersRef.current.size < 2) {
-      pinchStateRef.current = null;
-    }
-    if (dragOriginRef.current?.pointerId === event.pointerId) {
-      dragOriginRef.current = null;
-    }
-
-    if (gestureDirtyRef.current && activePointersRef.current.size === 0) {
-      gestureDirtyRef.current = false;
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      commitLiveTransform(true);
-    }
-  };
-
-  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    const viewport = viewportRef.current;
-    if (viewport === null) {
-      return;
-    }
-    cancelPendingAnimations();
-    const rect = viewport.getBoundingClientRect();
-    const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-    liveTransformRef.current = zoomTransformAroundPoint(
-      liveTransformRef.current,
-      liveTransformRef.current.scale * factor,
-      event.clientX - rect.left,
-      event.clientY - rect.top,
-      minScale,
-      maxScale,
-    );
-    scheduleStageTransformWrite();
-
-    if (wheelTimerRef.current !== null) {
-      window.clearTimeout(wheelTimerRef.current);
-    }
-    wheelTimerRef.current = window.setTimeout(() => {
-      wheelTimerRef.current = null;
-      commitLiveTransform(true);
-    }, WHEEL_COMMIT_DEBOUNCE_MS);
+    finalizePointer(event.pointerId);
   };
 
   const applyZoomStep = (factor: number) => {
@@ -751,6 +905,19 @@ export function BlueprintCanvas({
   };
 
   const handleViewportKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target !== null) {
+      if (target.closest("[data-canvas-ui='true']") !== null) {
+        return;
+      }
+      if (target.matches("input, textarea, select, [contenteditable='true']")) {
+        return;
+      }
+      if (target.closest("button") !== null && target.closest("[data-region-id]") === null) {
+        return;
+      }
+    }
+
     if (event.key === "Escape") {
       if (overlapChooser !== null) {
         setOverlapChooser(null);
@@ -853,7 +1020,222 @@ export function BlueprintCanvas({
     return `${outer} ${holes}`;
   }, [hasExploreFocus, planWidth, planHeight, focusCutoutPolygons]);
 
-  const invScale = 1 / Math.max(0.05, committedTransform.scale);
+  const invScale = 1 / Math.max(1e-4, committedTransform.scale);
+
+  const isForegroundRegion = (region: Region): boolean => {
+    if (!hasExploreFocus) {
+      return true;
+    }
+    if (focus.kind === "room") {
+      return region.id === focus.regionId || region.kind === "component";
+    }
+    if (focus.kind === "component") {
+      return region.id === focus.regionId || focusedComponentParentRoom?.id === region.id;
+    }
+    if (focus.kind === "item") {
+      return highlightedItemRegionSet.has(region.id);
+    }
+    return true;
+  };
+
+  const backgroundRegions = hasExploreFocus
+    ? visibleRegions.filter((region) => !isForegroundRegion(region))
+    : [];
+  const foregroundRegions = hasExploreFocus
+    ? visibleRegions.filter((region) => isForegroundRegion(region))
+    : visibleRegions;
+
+  const renderRegionGroup = (region: Region, isDimmed: boolean) => {
+    const bbox = polygonBoundingBox(region.polygon);
+    const centroid = polygonCentroid(region.polygon);
+    if (bbox === null || centroid === null) {
+      return null;
+    }
+    const isSuggested = region.status === "suggested";
+    const effectiveRollup = isSuggested ? undefined : rollupsByRegionId[region.id];
+    const hasOpenWork = effectiveRollup !== undefined && effectiveRollup.open > 0;
+    const showPriorityTint =
+      layers.priorityTint && !isSuggested && hasOpenWork && region.kind === "room";
+
+    const isFocused =
+      mode === "explore" &&
+      ((focus.kind === "room" && focus.regionId === region.id) ||
+        (focus.kind === "component" && focus.regionId === region.id) ||
+        (focus.kind === "item" && highlightedItemRegionSet.has(region.id)));
+
+    const isPulsing =
+      mode === "explore" &&
+      focus.kind === "component" &&
+      focus.regionId === region.id &&
+      !effectiveReducedMotion;
+
+    const isParentDashed =
+      mode === "explore" &&
+      focus.kind === "component" &&
+      focusedComponentParentRoom?.id === region.id;
+
+    const screenSize = normalizedBoxScreenSize(bbox, committedTransform, planWidth, planHeight);
+    const showLabel =
+      isFocused ||
+      region.kind === "component" ||
+      (screenSize.width >= SMALL_ROOM_LABEL_MIN_WIDTH_PX &&
+        screenSize.height >= SMALL_ROOM_LABEL_MIN_HEIGHT_PX);
+
+    const needsExpandedHitArea =
+      screenSize.width < MIN_HIT_TARGET_PX || screenSize.height < MIN_HIT_TARGET_PX;
+
+    const cx = centroid[0] * planWidth;
+    const cy = centroid[1] * planHeight;
+    const bboxWidthPlan = bbox.width * planWidth;
+    const bboxHeightPlan = bbox.height * planHeight;
+    const minHitPlan = MIN_HIT_TARGET_PX * invScale;
+    const hitW = Math.max(bboxWidthPlan, minHitPlan);
+    const hitH = Math.max(bboxHeightPlan, minHitPlan);
+    const hitX = ((bbox.min_x + bbox.max_x) / 2) * planWidth - hitW / 2;
+    const hitY = ((bbox.min_y + bbox.max_y) / 2) * planHeight - hitH / 2;
+
+    const polygonClasses = [
+      styles.regionPolygon,
+      showPriorityTint ? priorityTintClass(effectiveRollup?.highest_priority) : "",
+      isSuggested ? styles.suggestedPolygon : "",
+      isFocused ? styles.focusedPolygon : "",
+      isPulsing ? styles.pulsingPolygon : "",
+      isParentDashed ? styles.parentDashedPolygon : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const groupClasses = [styles.regionGroup, isDimmed ? styles.dimmedRegion : ""]
+      .filter(Boolean)
+      .join(" ");
+
+    const displayLabel = truncateSvgLabel(region.label);
+    const labelPillWidth = Math.max(44, displayLabel.length * 7 + 14);
+    const showPinnedLabel =
+      mode === "explore" && focus.kind === "component" && focus.regionId === region.id;
+
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: SVG <g> cannot use HTML <button>; AC-16 requires focusable role="button" regions.
+      <g
+        key={region.id}
+        role="button"
+        tabIndex={0}
+        aria-label={buildRegionAriaLabel(region, effectiveRollup)}
+        data-region-id={region.id}
+        data-status={region.status}
+        data-priority={showPriorityTint ? effectiveRollup?.highest_priority : undefined}
+        data-focused={isFocused ? "true" : "false"}
+        data-dimmed={isDimmed ? "true" : "false"}
+        data-pulsing={isPulsing ? "true" : "false"}
+        data-parent-dashed={isParentDashed ? "true" : "false"}
+        className={groupClasses}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            onSelectRegion(region.id);
+          }
+        }}
+      >
+        {needsExpandedHitArea && (
+          <rect x={hitX} y={hitY} width={hitW} height={hitH} className={styles.hitArea} />
+        )}
+        <polygon
+          points={polygonToSvgPoints(region.polygon, planWidth, planHeight)}
+          className={polygonClasses}
+        />
+
+        {showLabel && !showPinnedLabel && (
+          <g
+            data-testid={`region-label-${region.id}`}
+            transform={`translate(${cx}, ${cy}) scale(${invScale})`}
+          >
+            <rect
+              x={-labelPillWidth / 2}
+              y={-11}
+              width={labelPillWidth}
+              height={22}
+              rx={4}
+              className={styles.labelPill}
+            />
+            <text x={0} y={4} textAnchor="middle" className={styles.labelText}>
+              {displayLabel}
+            </text>
+          </g>
+        )}
+
+        {showPinnedLabel && (
+          <g
+            data-testid="pinned-component-label"
+            transform={`translate(${cx}, ${bbox.min_y * planHeight - 16 * invScale}) scale(${invScale})`}
+          >
+            <rect
+              x={-labelPillWidth / 2}
+              y={-12}
+              width={labelPillWidth}
+              height={24}
+              rx={5}
+              className={styles.pinnedLabelPill}
+            />
+            <text x={0} y={4} textAnchor="middle" className={styles.pinnedLabelText}>
+              {displayLabel}
+            </text>
+          </g>
+        )}
+
+        {isSuggested && (
+          <g
+            data-testid={`suggested-tag-${region.id}`}
+            transform={`translate(${cx}, ${cy + 20 * invScale}) scale(${invScale})`}
+          >
+            <rect x={-34} y={-9} width={68} height={18} rx={9} className={styles.suggestedTagBg} />
+            <text x={0} y={4} textAnchor="middle" className={styles.suggestedTagText}>
+              Suggested
+            </text>
+          </g>
+        )}
+
+        {!isSuggested && layers.openWorkBadges && hasOpenWork && effectiveRollup !== undefined && (
+          <g
+            data-testid={`open-badge-${region.id}`}
+            transform={`translate(${cx}, ${cy + (showLabel ? 22 * invScale : 0)}) scale(${invScale})`}
+          >
+            <rect x={-16} y={-10} width={32} height={20} rx={10} className={styles.openBadgeBg} />
+            <text x={0} y={4} textAnchor="middle" className={styles.openBadgeText}>
+              {formatOpenCountBadge(effectiveRollup.open)}
+            </text>
+            {effectiveRollup.blocked > 0 && (
+              <g data-testid={`blocked-marker-${region.id}`} transform="translate(26, 0)">
+                <rect
+                  x={-10}
+                  y={-10}
+                  width={20}
+                  height={20}
+                  rx={10}
+                  className={styles.blockedBadgeBg}
+                />
+                <text x={0} y={4} textAnchor="middle" className={styles.blockedBadgeText}>
+                  !
+                </text>
+              </g>
+            )}
+          </g>
+        )}
+
+        {!isSuggested && region.needs_review === true && (
+          <g
+            data-testid={`review-marker-${region.id}`}
+            transform={`translate(${cx}, ${cy - 22 * invScale}) scale(${invScale})`}
+          >
+            <rect x={-28} y={-9} width={56} height={18} rx={9} className={styles.reviewTagBg} />
+            <text x={0} y={4} textAnchor="middle" className={styles.reviewTagText}>
+              Review
+            </text>
+          </g>
+        )}
+      </g>
+    );
+  };
 
   return (
     <div
@@ -868,7 +1250,6 @@ export function BlueprintCanvas({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
-      onWheel={handleWheel}
       onClick={handleViewportClick}
       onKeyDown={handleViewportKeyDown}
     >
@@ -902,21 +1283,29 @@ export function BlueprintCanvas({
           />
         )}
 
-        {showRoomBlur &&
-          (imageUrl !== null ? (
-            <img
-              data-testid="focus-blur-layer"
-              src={imageUrl}
-              alt=""
-              aria-hidden="true"
-              width={planWidth}
-              height={planHeight}
-              className={styles.blurredPlanImage}
-              draggable={false}
-            />
-          ) : (
-            <div data-testid="focus-blur-layer" className={styles.blurredPlaceholder} />
-          ))}
+        {showRoomBlur && (
+          <div
+            data-testid="focus-blur-layer"
+            className={styles.blurredPlanLayer}
+            aria-hidden="true"
+          >
+            {imageUrl !== null ? (
+              <img
+                src={imageUrl}
+                alt=""
+                width={planWidth}
+                height={planHeight}
+                className={styles.planImage}
+                draggable={false}
+              />
+            ) : (
+              <div
+                className={styles.placeholderPlan}
+                style={{ width: planWidth, height: planHeight }}
+              />
+            )}
+          </div>
+        )}
 
         <svg
           className={styles.regionsSvg}
@@ -947,6 +1336,8 @@ export function BlueprintCanvas({
             </>
           )}
 
+          {backgroundRegions.map((region) => renderRegionGroup(region, true))}
+
           {hasExploreFocus && washPathD.length > 0 && (
             <path
               data-testid="focus-wash-layer"
@@ -956,216 +1347,7 @@ export function BlueprintCanvas({
             />
           )}
 
-          {visibleRegions.map((region) => {
-            const bbox = polygonBoundingBox(region.polygon);
-            const centroid = polygonCentroid(region.polygon);
-            if (bbox === null || centroid === null) {
-              return null;
-            }
-            const isSuggested = region.status === "suggested";
-            const effectiveRollup = isSuggested ? undefined : rollupsByRegionId[region.id];
-            const hasOpenWork = effectiveRollup !== undefined && effectiveRollup.open > 0;
-            const showPriorityTint =
-              layers.priorityTint && !isSuggested && hasOpenWork && region.kind === "room";
-
-            const isFocused =
-              mode === "explore" &&
-              ((focus.kind === "room" && focus.regionId === region.id) ||
-                (focus.kind === "component" && focus.regionId === region.id) ||
-                (focus.kind === "item" && highlightedItemRegionSet.has(region.id)));
-
-            const isPulsing =
-              mode === "explore" &&
-              focus.kind === "component" &&
-              focus.regionId === region.id &&
-              !effectiveReducedMotion;
-
-            const isParentDashed =
-              mode === "explore" &&
-              focus.kind === "component" &&
-              focusedComponentParentRoom?.id === region.id;
-
-            const screenSize = normalizedBoxScreenSize(
-              bbox,
-              committedTransform,
-              planWidth,
-              planHeight,
-            );
-            const showLabel =
-              isFocused ||
-              region.kind === "component" ||
-              (screenSize.width >= SMALL_ROOM_LABEL_MIN_WIDTH_PX &&
-                screenSize.height >= SMALL_ROOM_LABEL_MIN_HEIGHT_PX);
-
-            const cx = centroid[0] * planWidth;
-            const cy = centroid[1] * planHeight;
-            const bboxWidthPlan = bbox.width * planWidth;
-            const bboxHeightPlan = bbox.height * planHeight;
-            const minHitPlan = MIN_HIT_TARGET_PX * invScale;
-            const hitW = Math.max(bboxWidthPlan, minHitPlan);
-            const hitH = Math.max(bboxHeightPlan, minHitPlan);
-            const hitX = ((bbox.min_x + bbox.max_x) / 2) * planWidth - hitW / 2;
-            const hitY = ((bbox.min_y + bbox.max_y) / 2) * planHeight - hitH / 2;
-
-            const polygonClasses = [
-              styles.regionPolygon,
-              showPriorityTint ? priorityTintClass(effectiveRollup?.highest_priority) : "",
-              isSuggested ? styles.suggestedPolygon : "",
-              isFocused ? styles.focusedPolygon : "",
-              isPulsing ? styles.pulsingPolygon : "",
-              isParentDashed ? styles.parentDashedPolygon : "",
-            ]
-              .filter(Boolean)
-              .join(" ");
-
-            const displayLabel = truncateSvgLabel(region.label);
-            const labelPillWidth = Math.max(44, displayLabel.length * 7 + 14);
-            const showPinnedLabel =
-              mode === "explore" && focus.kind === "component" && focus.regionId === region.id;
-
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: SVG <g> cannot use HTML <button>; AC-16 requires focusable role="button" regions.
-              <g
-                key={region.id}
-                role="button"
-                tabIndex={0}
-                aria-label={buildRegionAriaLabel(region, effectiveRollup)}
-                data-region-id={region.id}
-                data-status={region.status}
-                data-priority={showPriorityTint ? effectiveRollup?.highest_priority : undefined}
-                data-focused={isFocused ? "true" : "false"}
-                data-pulsing={isPulsing ? "true" : "false"}
-                data-parent-dashed={isParentDashed ? "true" : "false"}
-                className={styles.regionGroup}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onSelectRegion(region.id);
-                  }
-                }}
-              >
-                <rect x={hitX} y={hitY} width={hitW} height={hitH} className={styles.hitArea} />
-                <polygon
-                  points={polygonToSvgPoints(region.polygon, planWidth, planHeight)}
-                  className={polygonClasses}
-                />
-
-                {showLabel && !showPinnedLabel && (
-                  <g
-                    data-testid={`region-label-${region.id}`}
-                    transform={`translate(${cx}, ${cy}) scale(${invScale})`}
-                  >
-                    <rect
-                      x={-labelPillWidth / 2}
-                      y={-11}
-                      width={labelPillWidth}
-                      height={22}
-                      rx={4}
-                      className={styles.labelPill}
-                    />
-                    <text x={0} y={4} textAnchor="middle" className={styles.labelText}>
-                      {displayLabel}
-                    </text>
-                  </g>
-                )}
-
-                {showPinnedLabel && (
-                  <g
-                    data-testid="pinned-component-label"
-                    transform={`translate(${cx}, ${bbox.min_y * planHeight - 16 * invScale}) scale(${invScale})`}
-                  >
-                    <rect
-                      x={-labelPillWidth / 2}
-                      y={-12}
-                      width={labelPillWidth}
-                      height={24}
-                      rx={5}
-                      className={styles.pinnedLabelPill}
-                    />
-                    <text x={0} y={4} textAnchor="middle" className={styles.pinnedLabelText}>
-                      {displayLabel}
-                    </text>
-                  </g>
-                )}
-
-                {isSuggested && (
-                  <g
-                    data-testid={`suggested-tag-${region.id}`}
-                    transform={`translate(${cx}, ${cy + 20 * invScale}) scale(${invScale})`}
-                  >
-                    <rect
-                      x={-34}
-                      y={-9}
-                      width={68}
-                      height={18}
-                      rx={9}
-                      className={styles.suggestedTagBg}
-                    />
-                    <text x={0} y={4} textAnchor="middle" className={styles.suggestedTagText}>
-                      Suggested
-                    </text>
-                  </g>
-                )}
-
-                {!isSuggested &&
-                  layers.openWorkBadges &&
-                  hasOpenWork &&
-                  effectiveRollup !== undefined && (
-                    <g
-                      data-testid={`open-badge-${region.id}`}
-                      transform={`translate(${cx}, ${cy + (showLabel ? 22 * invScale : 0)}) scale(${invScale})`}
-                    >
-                      <rect
-                        x={-16}
-                        y={-10}
-                        width={32}
-                        height={20}
-                        rx={10}
-                        className={styles.openBadgeBg}
-                      />
-                      <text x={0} y={4} textAnchor="middle" className={styles.openBadgeText}>
-                        {formatOpenCountBadge(effectiveRollup.open)}
-                      </text>
-                      {effectiveRollup.blocked > 0 && (
-                        <g data-testid={`blocked-marker-${region.id}`} transform="translate(26, 0)">
-                          <rect
-                            x={-10}
-                            y={-10}
-                            width={20}
-                            height={20}
-                            rx={10}
-                            className={styles.blockedBadgeBg}
-                          />
-                          <text x={0} y={4} textAnchor="middle" className={styles.blockedBadgeText}>
-                            !
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  )}
-
-                {!isSuggested && region.needs_review === true && (
-                  <g
-                    data-testid={`review-marker-${region.id}`}
-                    transform={`translate(${cx}, ${cy - 22 * invScale}) scale(${invScale})`}
-                  >
-                    <rect
-                      x={-28}
-                      y={-9}
-                      width={56}
-                      height={18}
-                      rx={9}
-                      className={styles.reviewTagBg}
-                    />
-                    <text x={0} y={4} textAnchor="middle" className={styles.reviewTagText}>
-                      Review
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
+          {foregroundRegions.map((region) => renderRegionGroup(region, false))}
         </svg>
       </div>
 
