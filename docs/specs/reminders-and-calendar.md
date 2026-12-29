@@ -160,8 +160,8 @@ export interface CalendarCard {
   readonly open_child_count: number;            // > 0 on parent tasks with unresolved subtasks (disables quick Done)
   readonly locked_sub_gate_count: number;       // > 0 on umbrella gates with locked sub-gates
   readonly is_delegated_gate: boolean;
-  readonly conflict: ScheduleDateConflict | null; // True date inversion only (null if completed or no later dated blocker)
-  readonly blocked_context: BlockedCardContext | null; // Calm blocked info when is_blocked && conflict === null && !is_completed
+  readonly conflict: ScheduleDateConflict | null; // True date inversion on active scheduled Tasks only (null if completed or no later dated blocker)
+  readonly blocked_context: BlockedCardContext | null; // Calm blocked info on active scheduled Tasks only (kinds includes "scheduled" && is_blocked && conflict === null && !is_completed)
   readonly is_overdue: boolean;                 // true iff !is_completed && date < today
   readonly is_today: boolean;                   // true iff date === today
 }
@@ -234,13 +234,12 @@ export interface CalendarViewModel {
    - Runs strictly on active cards where `entity_type === "task"` and `kinds.includes("scheduled")`.
    - If `derived.tasks[taskId].is_blocked === false` → `conflict = null`, `blocked_context = null`.
    - If `derived.tasks[taskId].is_blocked === true`:
-     - **Traversal hygiene (no false child-vs-parent clashes, no hidden deferred dates):**
-       1. Collect `ancestorTaskIds` (all `PARENT_OF` ancestors of `taskId`) and `fulfilledDeliverableIds` (all `FULFILLS` targets of `taskId` and its ancestors).
-       2. Seed a reverse-$G_{\text{prec}}$ traversal strictly from direct `DEPENDS_ON` targets of `{taskId} ∪ ancestorTaskIds ∪ fulfilledDeliverableIds`, walking upstream precedence edges while **excluding** `ancestorTaskIds ∪ {taskId}`. *(This captures every direct and inherited blocker without ever treating a parent rollup task's own `scheduled_date` as a blocker of its own subtask!)*
-       3. From the reachable **unresolved** upstream nodes, collect one unified pool of **dated blocker candidates** using strict `>` (`blocker_date > task.scheduled_date`; scheduling on the **same day** `===` as a blocker is intentionally not flagged as a date inversion, while 1-tap `Move after blocker` adds a `+1d` buffer after prerequisite `Task`s):
-          - Every unresolved upstream `Gate` (`status === "locked"`) with `unlock_date !== null && unlock_date > task.scheduled_date` → candidate `{ type: "gate", date: unlock_date, clear_date: unlock_date }`.
-          - Every unresolved upstream `Task` (`status ∈ {"todo", "in_progress"}` and `is_effectively_deferred === false`) with `scheduled_date !== null && scheduled_date > task.scheduled_date` → candidate `{ type: "task", date: scheduled_date, clear_date: addIsoDays(scheduled_date, 1) }`.
-          - *(Effectively deferred upstream tasks are excluded from dated candidates so hidden parked dates are never cited as schedule clashes, while remaining visible in `root_blockers` / `blocked_context`.)*
+     - **Traversal hygiene (aligned with `getEffectiveUnresolvedDependencySources` / `computeRootBlockers` — zero false clashes through resolved nodes, parent tasks, or deferred dates):**
+       1. Collect `ancestorTaskIds` (all `PARENT_OF` ancestors of `taskId`) and `unresolvedFulfilledDeliverableIds` (unresolved `FULFILLS` targets of `taskId` and its ancestors—skipping `done`/`canceled` deliverables).
+       2. Seed traversal strictly from **unresolved** direct `DEPENDS_ON` targets of `{taskId} ∪ ancestorTaskIds ∪ unresolvedFulfilledDeliverableIds` (matching `getEffectiveUnresolvedDependencySources` in `src/domain/gprec.ts`), walking upstream along unresolved precedence edges (unresolved direct/inherited `DEPENDS_ON`, plus unresolved child `Task`s / `FULFILLS` tasks / sub-`Gate`s / active `ADVANCES` tasks of each visited unresolved blocker) while **immediately pruning at any resolved node (`done`, `unlocked`, or `canceled`)** and **excluding `ancestorTaskIds ∪ {taskId}`**. *(Pruning at resolved nodes guarantees a `canceled` prerequisite or `unlocked` `Gate` never leaks its own unresolved upstream tasks into `taskId`'s conflict pool; excluding `ancestorTaskIds` prevents a parent rollup's `scheduled_date` from clashing with its own subtask.)*
+       3. From the visited unresolved upstream nodes (stopping candidate collection inside any `is_effectively_deferred` node so hidden parked dates are never cited as schedule clashes, while still surfaced via `root_blockers` / `blocked_context`), collect one unified pool of **dated blocker candidates** using strict `>` (`blocker_date > task.scheduled_date`; scheduling on the **same day** `===` as a blocker is intentionally not flagged as a date inversion, while 1-tap `Move after blocker` adds a `+1d` buffer after prerequisite `Task`s):
+          - Every visited unresolved `Gate` (`status === "locked"`) with `unlock_date !== null && unlock_date > task.scheduled_date` → candidate `{ type: "gate", date: unlock_date, clear_date: unlock_date }`.
+          - Every visited unresolved `Task` (`status ∈ {"todo", "in_progress"}` and `is_effectively_deferred === false`) with `scheduled_date !== null && scheduled_date > task.scheduled_date` → candidate `{ type: "task", date: scheduled_date, clear_date: addIsoDays(scheduled_date, 1) }`.
      - **If candidates is non-empty (`conflict !== null`, `blocked_context = null`):**
        - Pick the primary candidate with the **latest `blocker_date`** across the unified Gate + Task pool (tie-break: `gate` before `task`, then higher `effective_priority`, then `id`), so an earlier Gate never masks a later prerequisite Task.
        - Compute `recommended_clear_date = max(candidate.clear_date)` across **all** candidates in the pool (`unlock_date` for Gates; `scheduled_date + 1d` for Tasks)—guaranteeing that a 1-tap reschedule to `recommended_clear_date` clears every dated inversion at once.
@@ -633,7 +632,7 @@ Per [`docs/design-system.md`](../design-system.md) §5.1, every visual surface i
 
 When implementing `#18`, update the following companion documents in the same PR (or slice PRs):
 - [`docs/domain-model.md`](../domain-model.md) — add optional non-blocking `scheduled_date` to §3.4 `Task` and note its strict separation from `Gate` blocking (§5.3, §6.1).
-- [`docs/ux-views.md`](../ux-views.md) — update §4 (`Focus` `Queues | Calendar` toggle, `Scheduled Ahead` subsection in `Do Now`, Daily Reminder Banner in `Queues`, subtle `Scheduled` row chip), §5.2 (`Task` Detail `Scheduled Date` field), §6.1 (Quick Capture `Scheduled` chip + `Task → Gate` date handoff), and §10.2 (update `#18` placement to `Focus` top-level toggle).
+- [`docs/ux-views.md`](../ux-views.md) — update §4 (`Focus` `Queues | Calendar` toggle, `Scheduled Ahead` subsection in `Do Now`, Daily Reminder Banner in `Queues`, subtle `Scheduled` row chip), §5.2 (`Task` Detail `Scheduled Date` field), and §6.1 (Quick Capture `Scheduled` chip + `Task → Gate` date handoff). *(§10.2 extension slot pointer already updated.)*
 - [`docs/specs/domain-engine.md`](./domain-engine.md) — document `Task.scheduled_date`, `src/domain/calendar.ts`, and `src/domain/reminders.ts` exports.
 - [`docs/specs/local-storage-and-backup.md`](./local-storage-and-backup.md) — document `SCHEMA_VERSION` increment, migration step, and per-device `localStorage` reminder keys excluded from backups.
 - [`docs/specs/operational-queues-ui.md`](./operational-queues-ui.md) — document the `Queues | Calendar` header switcher, `Scheduled Ahead` band, `DailyReminderBanner`, and `Scheduled` chip on `QueueRow`.
