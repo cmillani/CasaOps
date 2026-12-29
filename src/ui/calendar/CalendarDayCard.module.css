@@ -1,0 +1,317 @@
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    box-shadow 120ms ease,
+    border-color 120ms ease;
+}
+
+.card:hover {
+  border-color: var(--color-border-strong);
+}
+
+.cardCompleted {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border);
+}
+
+.cardOverdue {
+  border-left: 3px solid var(--color-status-overdue-ink);
+}
+
+.cardConflict {
+  border-left: 3px solid var(--color-status-nudge-ink);
+}
+
+.highlightFocused {
+  box-shadow: 0 0 0 2px var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.highlightUpstream {
+  box-shadow: 0 0 0 2px var(--color-calendar-related-upstream);
+  border-color: var(--color-calendar-related-upstream);
+}
+
+.highlightDownstream {
+  box-shadow: 0 0 0 2px var(--color-calendar-related-downstream);
+  border-color: var(--color-calendar-related-downstream);
+}
+
+.highlightSame {
+  box-shadow: 0 0 0 2px var(--color-calendar-related-same);
+  border-color: var(--color-calendar-related-same);
+}
+
+.highlightDimmed {
+  opacity: 0.45;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.pillText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kindScheduled {
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+  border-color: var(--color-status-calendar-border);
+}
+
+.kindFollowUp {
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  border-color: var(--color-status-nudge-border);
+}
+
+.kindGateUnlock {
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  border-color: var(--color-status-ready-border);
+}
+
+.priorityP0 {
+  background: var(--color-priority-p0-bg);
+  color: var(--color-priority-p0-ink);
+}
+
+.priorityP1 {
+  background: var(--color-priority-p1-bg);
+  color: var(--color-priority-p1-ink);
+}
+
+.priorityP2 {
+  background: var(--color-priority-p2-bg);
+  color: var(--color-priority-p2-ink);
+}
+
+.priorityP3 {
+  background: var(--color-priority-p3-bg);
+  color: var(--color-priority-p3-ink);
+}
+
+.blastPill {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  border-color: var(--color-border);
+}
+
+.datePill {
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  border-color: var(--color-status-overdue-border);
+}
+
+.completedPill {
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+  border-color: var(--color-border);
+}
+
+.relationPill {
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  border-color: var(--color-border-strong);
+}
+
+.titleButton {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.titleButton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.titleButton:hover {
+  text-decoration: underline;
+}
+
+.titleText {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.titleCompleted {
+  color: var(--color-ink-muted);
+  text-decoration: line-through;
+}
+
+.contextRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.contextChip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+.readyChip {
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  border-color: var(--color-status-ready-border);
+  font-weight: 600;
+}
+
+.blockerButton {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.blockerConflict {
+  background: var(--color-status-nudge-bg);
+  color: var(--color-status-nudge-ink);
+  border: 1px solid var(--color-status-nudge-border);
+}
+
+.blockerWaiting {
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  border: 1px solid var(--color-status-blocked-border);
+}
+
+.blockerText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actionsRow {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--color-border);
+}
+
+.rescheduleAnchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.actionButton {
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.actionButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.actionButton:hover:not(:disabled) {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+}
+
+.actionPrimary {
+  background: var(--color-status-ready-bg);
+  color: var(--color-status-ready-ink);
+  border-color: var(--color-status-ready-border);
+}
+
+.iconButton {
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.iconButton:hover {
+  background: var(--color-surface-subtle);
+}
+
+.iconButtonActive {
+  border-color: var(--color-accent);
+  background: var(--color-calendar-today-bg);
+  color: var(--color-ink);
+}
