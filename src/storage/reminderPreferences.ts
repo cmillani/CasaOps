@@ -129,17 +129,20 @@ export function readReminderPreferences(
       : { ...DEFAULT_LOCAL_REMINDER_PREFERENCES };
   }
 
+  const fallback = fallbackPrefsByStorage.get(target);
+  if (fallback !== undefined) {
+    return { ...fallback };
+  }
+
   try {
     const raw = target.getItem(REMINDER_PREFS_STORAGE_KEY);
     if (raw === null) {
-      const fallback = fallbackPrefsByStorage.get(target);
-      return fallback ? { ...fallback } : { ...DEFAULT_LOCAL_REMINDER_PREFERENCES };
+      return { ...DEFAULT_LOCAL_REMINDER_PREFERENCES };
     }
     const parsed: unknown = JSON.parse(raw);
     return normalizePreferences(parsed);
   } catch {
-    const fallback = fallbackPrefsByStorage.get(target);
-    return fallback ? { ...fallback } : { ...DEFAULT_LOCAL_REMINDER_PREFERENCES };
+    return { ...DEFAULT_LOCAL_REMINDER_PREFERENCES };
   }
 }
 
@@ -180,6 +183,20 @@ export function readReminderLedger(
     return reset;
   }
 
+  const fallback = fallbackLedgerByStorage.get(target);
+  if (fallback !== undefined) {
+    if (fallback.date === today) {
+      return {
+        date: fallback.date,
+        notified_keys: [...fallback.notified_keys],
+        banner_dismissed: fallback.banner_dismissed,
+      };
+    }
+    const reset = createEmptyLedger(today);
+    writeReminderLedger(reset, target);
+    return reset;
+  }
+
   let raw: string | null = null;
   let readFailed = false;
   try {
@@ -189,19 +206,6 @@ export function readReminderLedger(
   }
 
   if (readFailed || raw === null) {
-    const fallback = fallbackLedgerByStorage.get(target);
-    if (fallback !== undefined) {
-      if (fallback.date === today) {
-        return {
-          date: fallback.date,
-          notified_keys: [...fallback.notified_keys],
-          banner_dismissed: fallback.banner_dismissed,
-        };
-      }
-      const reset = createEmptyLedger(today);
-      fallbackLedgerByStorage.set(target, reset);
-      return reset;
-    }
     return createEmptyLedger(today);
   }
 

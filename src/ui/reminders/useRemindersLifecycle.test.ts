@@ -202,93 +202,285 @@ describe("useRemindersLifecycle (AC-7)", () => {
     );
   });
 
-  it("requests permission only inside toggleBrowserAlerts(true), suppresses immediate burst on default->granted, and delivers on subsequent focus or test alert", async () => {
-    const mock = installMockNotification("default");
-    mock.requestPermission.mockImplementationOnce(async () => {
-      mock.setPermission("granted");
-      return "granted";
-    });
+  it("requests permission only inside toggleBrowserAlerts(true), suppresses immediate burst on default->granted, and delivers on subsequent real focus or test alert", async () => {
+    vi.useFakeTimers();
+    try {
+      const mock = installMockNotification("default");
+      mock.requestPermission.mockImplementationOnce(async () => {
+        mock.setPermission("granted");
+        return "granted";
+      });
 
-    let prefs: ReminderPreferences = {
-      ...DEFAULT_LOCAL_REMINDER_PREFERENCES,
-      browser_notifications_enabled: false,
-    };
-    let ledger: ReminderDailyLedger = {
-      date: "2026-05-10",
-      notified_keys: [],
-      banner_dismissed: false,
-    };
+      let prefs: ReminderPreferences = {
+        ...DEFAULT_LOCAL_REMINDER_PREFERENCES,
+        browser_notifications_enabled: false,
+      };
+      let ledger: ReminderDailyLedger = {
+        date: "2026-05-10",
+        notified_keys: [],
+        banner_dismissed: false,
+      };
 
-    const onLedgerChange = vi.fn((next: ReminderDailyLedger) => {
-      ledger = next;
-    });
-    const onUpdatePreferences = vi.fn((patch: Partial<ReminderPreferences>) => {
-      prefs = { ...prefs, ...patch };
-    });
-    const onNavigateToCalendar = vi.fn();
-    const evaluation = makeEvaluation();
+      const onLedgerChange = vi.fn((next: ReminderDailyLedger) => {
+        ledger = next;
+      });
+      const onUpdatePreferences = vi.fn((patch: Partial<ReminderPreferences>) => {
+        prefs = { ...prefs, ...patch };
+      });
+      const onNavigateToCalendar = vi.fn();
+      const evaluation = makeEvaluation();
 
-    const { result, rerender } = renderHook(
-      (props: { prefs: ReminderPreferences; ledger: ReminderDailyLedger }) =>
-        useRemindersLifecycle({
-          today: "2026-05-10",
-          isGraphReady: true,
-          isInitialSyncLoading: false,
-          evaluation,
-          preferences: props.prefs,
-          ledger: props.ledger,
-          onLedgerChange,
-          onUpdatePreferences,
-          buildBatch: simpleBuildBatch,
-          onNavigateToCalendar,
+      const { result, rerender } = renderHook(
+        (props: { prefs: ReminderPreferences; ledger: ReminderDailyLedger }) =>
+          useRemindersLifecycle({
+            today: "2026-05-10",
+            isGraphReady: true,
+            isInitialSyncLoading: false,
+            evaluation,
+            preferences: props.prefs,
+            ledger: props.ledger,
+            onLedgerChange,
+            onUpdatePreferences,
+            buildBatch: simpleBuildBatch,
+            onNavigateToCalendar,
+          }),
+        { initialProps: { prefs, ledger } },
+      );
+
+      await act(async () => {
+        await result.current.toggleBrowserAlerts(true);
+      });
+
+      expect(mock.requestPermission).toHaveBeenCalledTimes(1);
+      expect(onUpdatePreferences).toHaveBeenCalledWith({ browser_notifications_enabled: true });
+      expect(result.current.permission).toBe("granted");
+      expect(result.current.statusMessage).toBe(
+        "Browser alerts enabled — tap Test browser alert to verify",
+      );
+
+      // Rerender with updated preferences: immediate burst MUST be suppressed and ledger NOT written
+      rerender({ prefs, ledger });
+      expect(mock.instances).toHaveLength(0);
+      expect(onLedgerChange).not.toHaveBeenCalled();
+
+      // Test browser alert works immediately without modifying ledger
+      act(() => {
+        result.current.sendTestBrowserAlert();
+      });
+      expect(mock.instances).toHaveLength(1);
+      expect(mock.instances[0]?.title).toContain("Test");
+      expect(onLedgerChange).not.toHaveBeenCalled();
+
+      // Advance past native permission-prompt focus-return settlement window, then focus delivers
+      vi.advanceTimersByTime(600);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(mock.instances).toHaveLength(2);
+      expect(onLedgerChange).toHaveBeenCalledWith({
+        date: "2026-05-10",
+        notified_keys: ["task-1:2026-05-10:2026-05-10"],
+        banner_dismissed: false,
+      });
+
+      // Clicking the individual notification focuses window, closes it, and navigates to inspect entity
+      const focusSpy = vi.spyOn(window, "focus").mockImplementation(() => undefined);
+      mock.instances[1]?.onclick?.call(
+        mock.instances[1] as unknown as Notification,
+        new Event("click"),
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(mock.instances[1]?.close).toHaveBeenCalledTimes(1);
+      expect(onNavigateToCalendar).toHaveBeenCalledWith("task-1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("suppresses burst during preference tuning and prompt-close focus return after default->granted, while delivering genuinely new items and later real focus", async () => {
+    vi.useFakeTimers();
+    try {
+      const mock = installMockNotification("default");
+      mock.requestPermission.mockImplementationOnce(async () => {
+        mock.setPermission("granted");
+        return "granted";
+      });
+
+      const existingItem = makeItem({
+        dedupe_key: "task-existing:2026-05-10:2026-05-10",
+        entity_id: "task-existing",
+        title: "Existing scheduled task",
+      });
+      const followUpItem = makeItem({
+        dedupe_key: "task-followup:2026-05-10:2026-05-10",
+        entity_id: "task-followup",
+        primary_kind: "follow_up",
+        kinds: ["follow_up"],
+        title: "Existing follow-up task",
+      });
+      const tomorrowItem = makeItem({
+        dedupe_key: "task-tomorrow:2026-05-11:2026-05-10",
+        entity_id: "task-tomorrow",
+        target_date: "2026-05-11",
+        urgency: "tomorrow",
+        title: "Tomorrow task",
+      });
+      const newlyAddedItem = makeItem({
+        dedupe_key: "task-new:2026-05-10:2026-05-10",
+        entity_id: "task-new",
+        title: "Newly captured task",
+      });
+
+      let prefs: ReminderPreferences = {
+        ...DEFAULT_LOCAL_REMINDER_PREFERENCES,
+        browser_notifications_enabled: false,
+        notify_follow_ups: false,
+        scheduled_lead_days: 0,
+      };
+      let ledger: ReminderDailyLedger = {
+        date: "2026-05-10",
+        notified_keys: [],
+        banner_dismissed: false,
+      };
+      const onLedgerChange = vi.fn((next: ReminderDailyLedger) => {
+        ledger = next;
+      });
+      const onUpdatePreferences = vi.fn((patch: Partial<ReminderPreferences>) => {
+        prefs = { ...prefs, ...patch };
+      });
+
+      const { result, rerender } = renderHook(
+        (props: {
+          prefs: ReminderPreferences;
+          evaluation: ReminderEvaluation;
+          ledger: ReminderDailyLedger;
+        }) =>
+          useRemindersLifecycle({
+            today: "2026-05-10",
+            isGraphReady: true,
+            isInitialSyncLoading: false,
+            evaluation: props.evaluation,
+            preferences: props.prefs,
+            ledger: props.ledger,
+            onLedgerChange,
+            onUpdatePreferences,
+            buildBatch: simpleBuildBatch,
+            onNavigateToCalendar: vi.fn(),
+          }),
+        {
+          initialProps: {
+            prefs,
+            evaluation: makeEvaluation({
+              in_app_items: [existingItem, followUpItem],
+              browser_notification_items: [existingItem],
+            }),
+            ledger,
+          },
+        },
+      );
+
+      await act(async () => {
+        await result.current.toggleBrowserAlerts(true);
+      });
+
+      // Enable state renders with existing items -> suppressed
+      rerender({
+        prefs,
+        evaluation: makeEvaluation({
+          in_app_items: [existingItem, followUpItem],
+          browser_notification_items: [existingItem],
         }),
-      { initialProps: { prefs, ledger } },
+        ledger,
+      });
+      expect(mock.instances).toHaveLength(0);
+      expect(onLedgerChange).not.toHaveBeenCalled();
+
+      // Synchronous focus return right as native browser prompt closes -> MUST be ignored
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(mock.instances).toHaveLength(0);
+      expect(onLedgerChange).not.toHaveBeenCalled();
+
+      // User toggles category checkbox & scheduled_lead_days immediately after enabling -> still suppressed!
+      prefs = { ...prefs, notify_follow_ups: true, scheduled_lead_days: 1 };
+      rerender({
+        prefs,
+        evaluation: makeEvaluation({
+          in_app_items: [existingItem, followUpItem, tomorrowItem],
+          browser_notification_items: [existingItem, followUpItem, tomorrowItem],
+        }),
+        ledger,
+      });
+      expect(mock.instances).toHaveLength(0);
+      expect(onLedgerChange).not.toHaveBeenCalled();
+
+      // Genuinely newly added due item (without changing prefs) DOES deliver immediately
+      rerender({
+        prefs,
+        evaluation: makeEvaluation({
+          in_app_items: [existingItem, followUpItem, tomorrowItem, newlyAddedItem],
+          browser_notification_items: [existingItem, followUpItem, tomorrowItem, newlyAddedItem],
+        }),
+        ledger,
+      });
+      expect(mock.instances).toHaveLength(1);
+      expect(mock.instances[0]?.options?.body).toContain("Newly captured task");
+      expect(ledger.notified_keys).toEqual(["task-new:2026-05-10:2026-05-10"]);
+
+      // Later real focus resume (past settlement window) clears deferred keys and delivers remaining pending items
+      vi.advanceTimersByTime(600);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(mock.instances).toHaveLength(2);
+      expect(mock.instances[1]?.title).toBe("CasaOps — Today's Schedule");
+      expect(ledger.notified_keys).toEqual([
+        "task-new:2026-05-10:2026-05-10",
+        "task-existing:2026-05-10:2026-05-10",
+        "task-followup:2026-05-10:2026-05-10",
+        "task-tomorrow:2026-05-11:2026-05-10",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears stale statusMessage when browser permission is externally revoked from granted to denied", async () => {
+    const mock = installMockNotification("granted");
+    const { result } = renderHook(() =>
+      useRemindersLifecycle({
+        today: "2026-05-10",
+        isGraphReady: true,
+        isInitialSyncLoading: false,
+        evaluation: makeEvaluation({ browser_notification_items: [] }),
+        preferences: {
+          ...DEFAULT_LOCAL_REMINDER_PREFERENCES,
+          browser_notifications_enabled: true,
+        },
+        ledger: { date: "2026-05-10", notified_keys: [], banner_dismissed: false },
+        onLedgerChange: vi.fn(),
+        onUpdatePreferences: vi.fn(),
+        buildBatch: simpleBuildBatch,
+        onNavigateToCalendar: vi.fn(),
+      }),
     );
 
     await act(async () => {
       await result.current.toggleBrowserAlerts(true);
     });
-
-    expect(mock.requestPermission).toHaveBeenCalledTimes(1);
-    expect(onUpdatePreferences).toHaveBeenCalledWith({ browser_notifications_enabled: true });
-    expect(result.current.permission).toBe("granted");
     expect(result.current.statusMessage).toBe(
       "Browser alerts enabled — tap Test browser alert to verify",
     );
 
-    // Rerender with updated preferences: immediate burst MUST be suppressed and ledger NOT written
-    rerender({ prefs, ledger });
-    expect(mock.instances).toHaveLength(0);
-    expect(onLedgerChange).not.toHaveBeenCalled();
-
-    // Test browser alert works immediately without modifying ledger
-    act(() => {
-      result.current.sendTestBrowserAlert();
-    });
-    expect(mock.instances).toHaveLength(1);
-    expect(mock.instances[0]?.title).toContain("Test");
-    expect(onLedgerChange).not.toHaveBeenCalled();
-
-    // Subsequent window focus delivers pending items and records notified_keys
+    // User revokes permission in browser site settings and refocuses tab
+    mock.setPermission("denied");
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(mock.instances).toHaveLength(2);
-    expect(onLedgerChange).toHaveBeenCalledWith({
-      date: "2026-05-10",
-      notified_keys: ["task-1:2026-05-10:2026-05-10"],
-      banner_dismissed: false,
-    });
 
-    // Clicking the individual notification focuses window, closes it, and navigates to inspect entity
-    const focusSpy = vi.spyOn(window, "focus").mockImplementation(() => undefined);
-    mock.instances[1]?.onclick?.call(
-      mock.instances[1] as unknown as Notification,
-      new Event("click"),
-    );
-    expect(focusSpy).toHaveBeenCalledTimes(1);
-    expect(mock.instances[1]?.close).toHaveBeenCalledTimes(1);
-    expect(onNavigateToCalendar).toHaveBeenCalledWith("task-1");
+    expect(result.current.permission).toBe("denied");
+    expect(result.current.statusMessage).toBeNull();
   });
 
   it("keeps toggle off and sets inline note when permission request is denied", async () => {

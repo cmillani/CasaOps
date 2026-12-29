@@ -160,10 +160,7 @@ export function ReminderSettingsPopover({
             <p className={styles.permissionNote}>{UNSUPPORTED_PERMISSION_NOTE}</p>
           ) : null}
 
-          {statusMessage !== null &&
-          statusMessage.length > 0 &&
-          statusMessage !== DENIED_PERMISSION_NOTE &&
-          statusMessage !== UNSUPPORTED_PERMISSION_NOTE ? (
+          {permission === "granted" && statusMessage !== null && statusMessage.length > 0 ? (
             <p className={styles.statusNotice} role="status">
               {statusMessage}
             </p>

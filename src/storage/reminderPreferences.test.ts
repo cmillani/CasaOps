@@ -285,4 +285,52 @@ describe("reminderPreferences storage (AC-7)", () => {
       banner_dismissed: false,
     });
   });
+
+  it("returns updated in-memory fallback instead of stale pre-populated JSON when setItem throws QuotaExceededError", () => {
+    const baseStorage = createMemoryStorage();
+    const initialPrefs: ReminderPreferences = {
+      ...DEFAULT_LOCAL_REMINDER_PREFERENCES,
+      browser_notifications_enabled: false,
+      scheduled_lead_days: 1,
+    };
+    const initialLedger: ReminderDailyLedger = {
+      date: "2026-05-15",
+      notified_keys: ["old-key"],
+      banner_dismissed: false,
+    };
+    writeReminderPreferences(initialPrefs, baseStorage);
+    writeReminderLedger(initialLedger, baseStorage);
+
+    // Simulate storage hitting quota on subsequent writes while reads still return old JSON
+    const quotaExceededStorage = {
+      getItem: (key: string) => baseStorage.getItem(key),
+      setItem: vi.fn(() => {
+        throw new Error("QuotaExceededError");
+      }),
+      removeItem: (key: string) => baseStorage.removeItem(key),
+    };
+
+    const updatedPrefs: ReminderPreferences = {
+      ...initialPrefs,
+      browser_notifications_enabled: true,
+      scheduled_lead_days: 0,
+    };
+    writeReminderPreferences(updatedPrefs, quotaExceededStorage);
+    expect(readReminderPreferences(quotaExceededStorage)).toEqual(updatedPrefs);
+
+    const updatedLedger: ReminderDailyLedger = {
+      date: "2026-05-15",
+      notified_keys: ["old-key", "new-key"],
+      banner_dismissed: true,
+    };
+    writeReminderLedger(updatedLedger, quotaExceededStorage);
+    expect(readReminderLedger("2026-05-15", quotaExceededStorage)).toEqual(updatedLedger);
+
+    // Date rollover still resets the in-memory fallback ledger cleanly
+    expect(readReminderLedger("2026-05-16", quotaExceededStorage)).toEqual({
+      date: "2026-05-16",
+      notified_keys: [],
+      banner_dismissed: false,
+    });
+  });
 });

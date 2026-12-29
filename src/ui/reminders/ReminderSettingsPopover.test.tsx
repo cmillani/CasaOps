@@ -141,8 +141,11 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
     expect(screen.getByRole("button", { name: "Test browser alert" })).toBeDisabled();
   });
 
-  it("disables master switch and shows plain-language note when permission is denied", () => {
-    renderPopover({ permission: "denied" });
+  it("disables master switch, hides stale granted statusMessage, and shows plain-language note when permission is denied", () => {
+    renderPopover({
+      permission: "denied",
+      statusMessage: "Browser alerts enabled — tap Test browser alert to verify",
+    });
 
     expect(screen.getByRole("switch", { name: "Browser alerts" })).toBeDisabled();
     expect(
@@ -150,6 +153,7 @@ describe("ReminderSettingsPopover (AC-7, AC-8)", () => {
         "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Test browser alert" })).toBeDisabled();
   });
 
