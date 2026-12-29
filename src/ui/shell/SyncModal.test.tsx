@@ -98,6 +98,7 @@ function renderModal(
   syncOverrides: Partial<CasaOpsSyncContextValue> = {},
   syncStateOverrides: Partial<SyncStateSnapshot> = {},
   appOverrides: Partial<CasaOpsAppContextValue> = {},
+  modalProps: { readonly slowActionHintMs?: number } = {},
 ) {
   const appCtx = createMockAppContext(appOverrides);
   const syncCtx: CasaOpsSyncContextValue = {
@@ -123,7 +124,7 @@ function renderModal(
   const utils = render(
     <CasaOpsAppContext.Provider value={appCtx}>
       <CasaOpsSyncContext.Provider value={syncCtx}>
-        <SyncModal />
+        <SyncModal {...modalProps} />
       </CasaOpsSyncContext.Provider>
     </CasaOpsAppContext.Provider>,
   );
@@ -683,6 +684,350 @@ describe("SyncModal", () => {
       unmount();
       expect(document.activeElement).toBe(opener);
       opener.remove();
+    });
+  });
+
+  describe("AC-4 & AC-7: Post-import conflict context, household_select handoff, and busy stages", () => {
+    it("renders the post-import conflict context banner directly above the comparison cards when postImportConflictContext is true", () => {
+      renderModal(
+        { postImportConflictContext: true },
+        { status: "conflict", conflict: makeConflict({ kind: "concurrent_conflict" }) },
+      );
+
+      const banner = screen.getByText(
+        /Your household backup is saved on this device — 'This Device' now holds your imported household\. Compare it with the Cloud household below before choosing\./i,
+      );
+      const localCard = screen.getByTestId("sync-compare-local");
+      expect(
+        Boolean(banner.compareDocumentPosition(localCard) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+    });
+
+    it("omits the post-import conflict context banner when postImportConflictContext is false", () => {
+      renderModal(
+        { postImportConflictContext: false },
+        { status: "conflict", conflict: makeConflict({ kind: "concurrent_conflict" }) },
+      );
+
+      expect(screen.queryByText(/Your household backup is saved on this device/i)).toBeNull();
+    });
+
+    it("holds SyncModal busy during household_select and closes cleanly when settled to synced", async () => {
+      const user = userEvent.setup();
+      const gate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const selectSyncHousehold = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            gate.resolve = resolve;
+          }),
+      );
+      const closeSyncModal = vi.fn();
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => ({
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "synced",
+      }));
+
+      renderModal(
+        { selectSyncHousehold, closeSyncModal, getLatestSyncSnapshot },
+        {
+          status: "household_select",
+          available_households: [
+            { household_id: "home_1", name: "North House", member_count: 2 },
+            { household_id: "home_2", name: "Lake Cabin", member_count: 1 },
+          ],
+        },
+      );
+
+      const northBtn = screen.getByRole("button", { name: /North House/i }) as HTMLButtonElement;
+      const cabinBtn = screen.getByRole("button", { name: /Lake Cabin/i }) as HTMLButtonElement;
+
+      await user.click(northBtn);
+
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.getAttribute("aria-busy")).toBe("true");
+      expect(screen.getByText("Connecting to North House…")).toBeTruthy();
+      expect(northBtn.disabled).toBe(true);
+      expect(cabinBtn.disabled).toBe(true);
+      expect(northBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      expect(cabinBtn.querySelector('[data-spinner-variant="arc"]')).toBeNull();
+      expect(
+        (screen.getByRole("button", { name: /Close dialog/i }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: /Use Offline for Now/i }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+
+      // Escape is blocked while busy
+      await user.keyboard("{Escape}");
+      expect(closeSyncModal).not.toHaveBeenCalled();
+
+      gate.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(closeSyncModal).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("keeps SyncModal open in-place when household_select transitions to conflict", async () => {
+      const user = userEvent.setup();
+      const gate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const selectSyncHousehold = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            gate.resolve = resolve;
+          }),
+      );
+      const closeSyncModal = vi.fn();
+      const conflictState = makeConflict({ kind: "initial_link_both" });
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => ({
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "conflict",
+        conflict: conflictState,
+      }));
+
+      const appCtx = createMockAppContext();
+      const baseSyncCtx: CasaOpsSyncContextValue = {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+        isConfigured: true,
+        isSignedIn: true,
+        isSyncModalOpen: true,
+        syncModalMode: "auto",
+        selectSyncHousehold,
+        closeSyncModal,
+        getLatestSyncSnapshot,
+        sync: {
+          ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+          status: "household_select",
+          available_households: [{ household_id: "home_1", name: "North House", member_count: 2 }],
+        },
+      };
+
+      const { rerender } = render(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: /North House/i }));
+      expect(screen.getByText("Connecting to North House…")).toBeTruthy();
+
+      // Simulate transient connecting status mid-flight — modal stays pinned open!
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              sync: { ...baseSyncCtx.sync, status: "connecting" },
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText("Connecting to North House…")).toBeTruthy();
+
+      // Transition to conflict as selection finishes
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              sync: { ...baseSyncCtx.sync, status: "conflict", conflict: conflictState },
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      gate.resolve?.(true);
+
+      await screen.findByRole("dialog", { name: /Choose Which Household Plan to Keep/i });
+      expect(closeSyncModal).not.toHaveBeenCalled();
+    });
+
+    it("clears busy state and surfaces inline role=alert when household_select fails", async () => {
+      const user = userEvent.setup();
+      const selectSyncHousehold = vi.fn(async () => false);
+      const closeSyncModal = vi.fn();
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => ({
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "household_select",
+        last_error: { code: "NETWORK_ERROR", message: "Connection timed out while linking." },
+      }));
+
+      renderModal(
+        { selectSyncHousehold, closeSyncModal, getLatestSyncSnapshot },
+        {
+          status: "household_select",
+          available_households: [{ household_id: "home_1", name: "North House", member_count: 2 }],
+        },
+      );
+
+      await user.click(screen.getByRole("button", { name: /North House/i }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Connection timed out while linking.");
+      expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      expect(
+        (screen.getByRole("button", { name: /North House/i }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+      expect(closeSyncModal).not.toHaveBeenCalled();
+    });
+
+    it("renders standardized StageStatusPanel and inline spinner across Check Again, Upload, Compare, and Sign Out actions plus slow-wait hint", async () => {
+      const user = userEvent.setup();
+
+      // 1. access_pending -> Check Again + slowActionHintMs
+      const checkGate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const checkSyncAccessAgain = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            checkGate.resolve = resolve;
+          }),
+      );
+      const { unmount: unmountCheck } = renderModal(
+        { checkSyncAccessAgain },
+        { status: "access_pending" },
+        {},
+        { slowActionHintMs: 25 },
+      );
+
+      await user.click(screen.getByRole("button", { name: /Check Again/i }));
+      expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
+      expect(screen.getByText("Checking household access…")).toBeTruthy();
+      const checkingBtn = screen.getByRole("button", { name: /Checking…/i }) as HTMLButtonElement;
+      expect(checkingBtn.disabled).toBe(true);
+      expect(checkingBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+
+      // Wait for slowActionHintMs to reveal reassurance detail
+      await screen.findByText("Still working — waiting for Cloud Sync…");
+      checkGate.resolve?.(true);
+      await screen.findByText(/Still waiting for access/i);
+      expect(screen.queryByText("Still working — waiting for Cloud Sync…")).toBeNull();
+      unmountCheck();
+
+      // 2. upload -> Upload to Cloud
+      const uploadGate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const resolveSyncWithLocalUpload = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            uploadGate.resolve = resolve;
+          }),
+      );
+      const { unmount: unmountUpload } = renderModal(
+        { resolveSyncWithLocal: resolveSyncWithLocalUpload },
+        {
+          status: "initial_link",
+          conflict: makeConflict({ kind: "initial_link_upload", remote: null, diff: null }),
+        },
+      );
+      await user.click(screen.getByRole("button", { name: /Upload to Cloud/i }));
+      expect(screen.getByText("Uploading household to Cloud Sync…")).toBeTruthy();
+      const uploadingBtn = screen.getByRole("button", { name: /Uploading…/i }) as HTMLButtonElement;
+      expect(uploadingBtn.disabled).toBe(true);
+      expect(uploadingBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      uploadGate.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      });
+      unmountUpload();
+
+      // 3. compare -> Use Cloud Version & Keep This Device
+      const cloudGate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const localGate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const resolveSyncWithCloud = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            cloudGate.resolve = resolve;
+          }),
+      );
+      const resolveSyncWithLocal = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            localGate.resolve = resolve;
+          }),
+      );
+      const { unmount: unmountCompare } = renderModal(
+        { resolveSyncWithCloud, resolveSyncWithLocal },
+        { status: "conflict", conflict: makeConflict({ kind: "concurrent_conflict" }) },
+      );
+
+      await user.click(screen.getByRole("button", { name: /Use Cloud Version/i }));
+      expect(
+        screen.getByText("Saving undo copy in Data & Sync and updating from Cloud…"),
+      ).toBeTruthy();
+      const updatingCloudBtn = screen.getByRole("button", {
+        name: /Updating from Cloud…/i,
+      }) as HTMLButtonElement;
+      expect(updatingCloudBtn.disabled).toBe(true);
+      expect(updatingCloudBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      cloudGate.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      });
+
+      await user.click(screen.getByRole("button", { name: /Keep This Device/i }));
+      expect(
+        screen.getByText("Saving undo copy in Data & Sync and uploading household…"),
+      ).toBeTruthy();
+      const uploadingLocalBtn = screen.getByRole("button", {
+        name: /Uploading household…/i,
+      }) as HTMLButtonElement;
+      expect(uploadingLocalBtn.disabled).toBe(true);
+      expect(uploadingLocalBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      localGate.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      });
+      unmountCompare();
+
+      // 4. sign_out -> Sign Out & Sign Out & Erase Device
+      const signOutGate1: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const signOutGate2: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      let signOutCalls = 0;
+      const confirmSignOutSync = vi.fn(() => {
+        signOutCalls += 1;
+        return new Promise<boolean>((resolve) => {
+          if (signOutCalls === 1) {
+            signOutGate1.resolve = resolve;
+          } else {
+            signOutGate2.resolve = resolve;
+          }
+        });
+      });
+
+      renderModal(
+        { syncModalMode: "sign_out", confirmSignOutSync },
+        { active_household: { household_id: "home", name: "North House", member_count: 2 } },
+      );
+
+      await user.click(screen.getByRole("button", { name: /^Sign Out$/i }));
+      expect(screen.getByText("Signing out of Cloud Sync…")).toBeTruthy();
+      const signingOutBtn = screen.getByRole("button", {
+        name: /Signing out…/i,
+      }) as HTMLButtonElement;
+      expect(signingOutBtn.disabled).toBe(true);
+      expect(signingOutBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      signOutGate1.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      });
+
+      await user.click(
+        screen.getByRole("checkbox", { name: /Also erase household data from this device/i }),
+      );
+      await user.click(screen.getByRole("button", { name: /Sign Out & Erase Device/i }));
+      expect(screen.getByText("Signing out and erasing this device…")).toBeTruthy();
+      const erasingBtn = screen.getByRole("button", { name: /Erasing…/i }) as HTMLButtonElement;
+      expect(erasingBtn.disabled).toBe(true);
+      expect(erasingBtn.querySelector('[data-spinner-variant="arc"]')).toBeTruthy();
+      signOutGate2.resolve?.(true);
+      await vi.waitFor(() => {
+        expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      });
     });
   });
 });

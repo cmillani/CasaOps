@@ -14,11 +14,17 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { DiffItemHighlight, GraphDiffSummary, SyncStatus } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
 import type { SyncConflictState } from "../../storage/syncAdapter";
+import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./SyncModal.module.css";
 
+const DEFAULT_SLOW_ACTION_HINT_MS = 5_000;
 const MAX_DIFF_ROWS = 5;
+
+export interface SyncModalProps {
+  readonly slowActionHintMs?: number;
+}
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -182,13 +188,51 @@ function resolveModalView(
   return null;
 }
 
-export function SyncModal(): React.JSX.Element | null {
+type SyncModalActiveAction =
+  | { readonly kind: "check_access" }
+  | {
+      readonly kind: "select_household";
+      readonly householdId: string;
+      readonly householdName: string;
+    }
+  | { readonly kind: "upload_local" }
+  | { readonly kind: "use_cloud" }
+  | { readonly kind: "keep_local" }
+  | { readonly kind: "sign_out"; readonly eraseLocal: boolean };
+
+function getActiveActionStageMessage(action: SyncModalActiveAction | null): string | null {
+  if (action === null) {
+    return null;
+  }
+  switch (action.kind) {
+    case "check_access":
+      return "Checking household access…";
+    case "select_household":
+      return `Connecting to ${action.householdName}…`;
+    case "upload_local":
+      return "Uploading household to Cloud Sync…";
+    case "use_cloud":
+      return "Saving undo copy in Data & Sync and updating from Cloud…";
+    case "keep_local":
+      return "Saving undo copy in Data & Sync and uploading household…";
+    case "sign_out":
+      return action.eraseLocal
+        ? "Signing out and erasing this device…"
+        : "Signing out of Cloud Sync…";
+  }
+}
+
+export function SyncModal({
+  slowActionHintMs = DEFAULT_SLOW_ACTION_HINT_MS,
+}: SyncModalProps = {}): React.JSX.Element | null {
   const { errorNotice, dismissErrorNotice } = useCasaOpsApp();
   const {
     sync,
     hasUnsyncedLocalChanges,
     syncModalMode,
     isSyncModalOpen,
+    postImportConflictContext,
+    getLatestSyncSnapshot,
     openSyncModal,
     closeSyncModal,
     confirmSignOutSync,
@@ -209,14 +253,18 @@ export function SyncModal(): React.JSX.Element | null {
 
   const [eraseLocal, setEraseLocal] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [activeAction, setActiveAction] = useState<SyncModalActiveAction | null>(null);
+  const [pinnedView, setPinnedView] = useState<ResolvedModalView | null>(null);
+  const [showSlowHint, setShowSlowHint] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [stillPendingNotice, setStillPendingNotice] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
-  const resolvedView = isSyncModalOpen
+  const computedView = isSyncModalOpen
     ? resolveModalView(syncModalMode, sync.status, sync.conflict)
     : null;
 
+  const resolvedView = computedView ?? (busy ? pinnedView : null);
   const isVisible = resolvedView !== null;
 
   // Reset local dialog form state whenever opening or switching modes
@@ -226,9 +274,24 @@ export function SyncModal(): React.JSX.Element | null {
       setEraseLocal(false);
     }
     setCopyStatus("idle");
-    setCheckingAccess(false);
     setStillPendingNotice(false);
+    setActionError(null);
   }, [resolvedMode]);
+
+  // 5-second slow-wait reassurance timer while busy
+  useEffect(() => {
+    if (!busy) {
+      setShowSlowHint(false);
+      return;
+    }
+    setShowSlowHint(false);
+    const timerId = window.setTimeout(() => {
+      setShowSlowHint(true);
+    }, slowActionHintMs);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [busy, slowActionHintMs]);
 
   // Cleanup clipboard feedback timer on unmount
   useEffect(() => {
@@ -334,27 +397,81 @@ export function SyncModal(): React.JSX.Element | null {
     return null;
   }
 
-  const runAsync = async (action: () => Promise<boolean>): Promise<void> => {
+  const runAsync = async (
+    nextAction: SyncModalActiveAction,
+    action: () => Promise<boolean>,
+  ): Promise<void> => {
+    setPinnedView(resolvedView);
     setBusy(true);
+    setActiveAction(nextAction);
+    setActionError(null);
     try {
       await action();
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Cloud Sync request failed. Please try again.",
+      );
     } finally {
       setBusy(false);
+      setActiveAction(null);
+      setPinnedView(null);
+    }
+  };
+
+  const handleSelectHousehold = async (
+    householdId: string,
+    householdName: string,
+  ): Promise<void> => {
+    setPinnedView(resolvedView);
+    setBusy(true);
+    setActiveAction({ kind: "select_household", householdId, householdName });
+    setActionError(null);
+    try {
+      const ok = await selectSyncHousehold(householdId);
+      const latest = getLatestSyncSnapshot();
+      if (ok && latest.status === "synced") {
+        closeSyncModal();
+      } else if (!ok && latest.status !== "initial_link" && latest.status !== "conflict") {
+        setActionError(
+          latest.last_error?.message ?? `Could not connect to ${householdName}. Please try again.`,
+        );
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : `Could not connect to ${householdName}. Please try again.`,
+      );
+    } finally {
+      setBusy(false);
+      setActiveAction(null);
+      setPinnedView(null);
     }
   };
 
   const handleCheckAccessAgain = async (): Promise<void> => {
+    setPinnedView(resolvedView);
     setBusy(true);
-    setCheckingAccess(true);
+    setActiveAction({ kind: "check_access" });
+    setActionError(null);
     setStillPendingNotice(false);
     try {
       const okRes = await checkSyncAccessAgain();
       if (okRes) {
         setStillPendingNotice(true);
       }
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Could not check household access. Please try again.",
+      );
     } finally {
-      setCheckingAccess(false);
       setBusy(false);
+      setActiveAction(null);
+      setPinnedView(null);
     }
   };
 
@@ -388,8 +505,23 @@ export function SyncModal(): React.JSX.Element | null {
       ? sync.last_error.message
       : null;
 
+  const dedupedActionError =
+    actionError !== null && actionError !== errorNotice && actionError !== inlineSyncError
+      ? actionError
+      : null;
+
   const isCompact = resolvedView.mode !== "compare";
   const accountLabel = sync.user?.display_name || sync.user?.email || "your account";
+
+  const stageMessage = getActiveActionStageMessage(activeAction);
+  const stageBanner =
+    busy && stageMessage !== null ? (
+      <StageStatusPanel
+        message={stageMessage}
+        detail={showSlowHint ? "Still working — waiting for Cloud Sync…" : null}
+        compact={resolvedView.mode === "compare"}
+      />
+    ) : null;
 
   const sharedNotices = (
     <>
@@ -400,6 +532,7 @@ export function SyncModal(): React.JSX.Element | null {
             type="button"
             className={styles.alertDismissButton}
             aria-label="Dismiss notice"
+            disabled={busy}
             onClick={dismissErrorNotice}
           >
             Dismiss
@@ -410,6 +543,12 @@ export function SyncModal(): React.JSX.Element | null {
       {inlineSyncError !== null ? (
         <div className={styles.alertNotice} role="alert">
           <p className={styles.alertText}>{inlineSyncError}</p>
+        </div>
+      ) : null}
+
+      {dedupedActionError !== null ? (
+        <div className={styles.alertNotice} role="alert">
+          <p className={styles.alertText}>{dedupedActionError}</p>
         </div>
       ) : null}
     </>
@@ -434,6 +573,7 @@ export function SyncModal(): React.JSX.Element | null {
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-busy={busy}
         aria-labelledby={headingId}
         tabIndex={-1}
         className={`${styles.dialog} ${isCompact ? styles.dialogCompact : ""}`}
@@ -478,6 +618,7 @@ export function SyncModal(): React.JSX.Element | null {
             </div>
 
             <div className={styles.footer}>
+              {stageBanner}
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -492,11 +633,25 @@ export function SyncModal(): React.JSX.Element | null {
                   className={`${styles.button} ${eraseLocal ? styles.buttonDanger : styles.buttonPrimary}`}
                   disabled={busy}
                   onClick={() => {
-                    void runAsync(() => confirmSignOutSync({ eraseLocalDevice: eraseLocal }));
+                    void runAsync({ kind: "sign_out", eraseLocal }, () =>
+                      confirmSignOutSync({ eraseLocalDevice: eraseLocal }),
+                    );
                   }}
                 >
-                  <LogOut size={16} aria-hidden="true" />
-                  <span>{eraseLocal ? "Sign Out & Erase Device" : "Sign Out"}</span>
+                  {activeAction?.kind === "sign_out" ? (
+                    <ProgressSpinner size="sm" />
+                  ) : (
+                    <LogOut size={16} aria-hidden="true" />
+                  )}
+                  <span>
+                    {activeAction?.kind === "sign_out"
+                      ? activeAction.eraseLocal
+                        ? "Erasing…"
+                        : "Signing out…"
+                      : eraseLocal
+                        ? "Sign Out & Erase Device"
+                        : "Sign Out"}
+                  </span>
                 </button>
               </div>
             </div>
@@ -586,6 +741,7 @@ export function SyncModal(): React.JSX.Element | null {
             </div>
 
             <div className={styles.footer}>
+              {stageBanner}
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -612,8 +768,12 @@ export function SyncModal(): React.JSX.Element | null {
                     void handleCheckAccessAgain();
                   }}
                 >
-                  <RefreshCw size={16} aria-hidden="true" />
-                  <span>{checkingAccess ? "Checking…" : "Check Again"}</span>
+                  {activeAction?.kind === "check_access" ? (
+                    <ProgressSpinner size="sm" />
+                  ) : (
+                    <RefreshCw size={16} aria-hidden="true" />
+                  )}
+                  <span>{activeAction?.kind === "check_access" ? "Checking…" : "Check Again"}</span>
                 </button>
               </div>
             </div>
@@ -646,29 +806,39 @@ export function SyncModal(): React.JSX.Element | null {
               </p>
 
               <div className={styles.householdList}>
-                {sync.available_households.map((household) => (
-                  <button
-                    key={household.household_id}
-                    type="button"
-                    className={styles.householdCard}
-                    disabled={busy}
-                    onClick={() => {
-                      void runAsync(() => selectSyncHousehold(household.household_id));
-                    }}
-                  >
-                    <Users size={18} aria-hidden="true" />
-                    <span className={styles.householdName} title={household.name}>
-                      {household.name}
-                    </span>
-                    <span className={styles.householdMeta}>
-                      {formatMemberCount(household.member_count)}
-                    </span>
-                  </button>
-                ))}
+                {sync.available_households.map((household) => {
+                  const isSelectingThis =
+                    activeAction?.kind === "select_household" &&
+                    activeAction.householdId === household.household_id;
+                  return (
+                    <button
+                      key={household.household_id}
+                      type="button"
+                      className={styles.householdCard}
+                      disabled={busy}
+                      onClick={() => {
+                        void handleSelectHousehold(household.household_id, household.name);
+                      }}
+                    >
+                      {isSelectingThis ? (
+                        <ProgressSpinner size="sm" tone="info" />
+                      ) : (
+                        <Users size={18} aria-hidden="true" />
+                      )}
+                      <span className={styles.householdName} title={household.name}>
+                        {household.name}
+                      </span>
+                      <span className={styles.householdMeta}>
+                        {formatMemberCount(household.member_count)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className={styles.footer}>
+              {stageBanner}
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -745,6 +915,7 @@ export function SyncModal(): React.JSX.Element | null {
             </div>
 
             <div className={styles.footer}>
+              {stageBanner}
               <div className={styles.actionRow}>
                 <button
                   type="button"
@@ -768,11 +939,17 @@ export function SyncModal(): React.JSX.Element | null {
                   className={`${styles.button} ${styles.buttonPrimary}`}
                   disabled={busy || resolvedView.conflict.local_exceeds_cloud_limit}
                   onClick={() => {
-                    void runAsync(resolveSyncWithLocal);
+                    void runAsync({ kind: "upload_local" }, resolveSyncWithLocal);
                   }}
                 >
-                  <CloudUpload size={16} aria-hidden="true" />
-                  <span>Upload to Cloud</span>
+                  {activeAction?.kind === "upload_local" ? (
+                    <ProgressSpinner size="sm" />
+                  ) : (
+                    <CloudUpload size={16} aria-hidden="true" />
+                  )}
+                  <span>
+                    {activeAction?.kind === "upload_local" ? "Uploading…" : "Upload to Cloud"}
+                  </span>
                 </button>
               </div>
             </div>
@@ -785,13 +962,16 @@ export function SyncModal(): React.JSX.Element | null {
             bodyRef={bodyRef}
             conflict={resolvedView.conflict}
             busy={busy}
+            activeAction={activeAction}
+            postImportConflictContext={postImportConflictContext}
+            stageBanner={stageBanner}
             sharedNotices={sharedNotices}
             onDownloadBoth={downloadBothSyncBackups}
             onUseCloud={() => {
-              void runAsync(resolveSyncWithCloud);
+              void runAsync({ kind: "use_cloud" }, resolveSyncWithCloud);
             }}
             onKeepLocal={() => {
-              void runAsync(resolveSyncWithLocal);
+              void runAsync({ kind: "keep_local" }, resolveSyncWithLocal);
             }}
             onDecideLater={decideLaterSyncConflict}
             onSignOut={() => openSyncModal("sign_out")}
@@ -808,6 +988,9 @@ interface ConflictComparisonContentProps {
   readonly bodyRef: React.RefObject<HTMLDivElement | null>;
   readonly conflict: SyncConflictState;
   readonly busy: boolean;
+  readonly activeAction: SyncModalActiveAction | null;
+  readonly postImportConflictContext: boolean;
+  readonly stageBanner: React.ReactNode;
   readonly sharedNotices: React.ReactNode;
   readonly onDownloadBoth: () => void;
   readonly onUseCloud: () => void;
@@ -822,6 +1005,9 @@ function ConflictComparisonContent({
   bodyRef,
   conflict,
   busy,
+  activeAction,
+  postImportConflictContext,
+  stageBanner,
   sharedNotices,
   onDownloadBoth,
   onUseCloud,
@@ -861,6 +1047,15 @@ function ConflictComparisonContent({
           Both this device and {conflict.household_name} have changes. Review the differences below
           — nothing is overwritten until you choose.
         </p>
+
+        {postImportConflictContext ? (
+          <div className={styles.postImportBanner} role="status">
+            <p className={styles.postImportBannerText}>
+              Your household backup is saved on this device — &apos;This Device&apos; now holds your
+              imported household. Compare it with the Cloud household below before choosing.
+            </p>
+          </div>
+        ) : null}
 
         <div className={styles.comparisonGrid}>
           <section className={styles.compareCard} data-testid="sync-compare-local">
@@ -1013,6 +1208,7 @@ function ConflictComparisonContent({
       </div>
 
       <div className={styles.footer}>
+        {stageBanner}
         <p className={styles.helperText}>
           The other version is kept in Data &amp; Sync → Restore Previous Data.
         </p>
@@ -1024,7 +1220,14 @@ function ConflictComparisonContent({
             disabled={keepLocalDisabled}
             onClick={onKeepLocal}
           >
-            Keep This Device
+            {activeAction?.kind === "keep_local" ? (
+              <>
+                <ProgressSpinner size="sm" />
+                <span>Uploading household…</span>
+              </>
+            ) : (
+              <span>Keep This Device</span>
+            )}
           </button>
 
           <button
@@ -1033,7 +1236,14 @@ function ConflictComparisonContent({
             disabled={useCloudDisabled}
             onClick={onUseCloud}
           >
-            Use Cloud Version
+            {activeAction?.kind === "use_cloud" ? (
+              <>
+                <ProgressSpinner size="sm" />
+                <span>Updating from Cloud…</span>
+              </>
+            ) : (
+              <span>Use Cloud Version</span>
+            )}
           </button>
         </div>
 

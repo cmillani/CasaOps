@@ -18,6 +18,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary } from "../../storage";
+import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import {
   getUnsavedStateCopy,
@@ -27,6 +28,62 @@ import {
 } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./DataBackupMenu.module.css";
+
+const DEFAULT_SLOW_SYNC_HINT_MS = 5_000;
+
+export interface DataBackupMenuProps {
+  readonly suppressActiveSpinner?: boolean;
+  readonly slowSyncHintMs?: number;
+}
+
+type SyncActivityPhase = ReturnType<typeof useCasaOpsSync>["sync"]["activity_phase"];
+
+function getPopoverStageMessage(phase: SyncActivityPhase): string {
+  switch (phase) {
+    case "signing_in":
+      return "Waiting for Google sign-in…";
+    case "checking_access":
+      return "Checking household access…";
+    case "pulling_household":
+      return "Downloading household changes…";
+    case "applying_local":
+      return "Updating household on this device…";
+    case "uploading_household":
+      return "Uploading household changes…";
+    default:
+      return "Syncing household…";
+  }
+}
+
+function getActiveDesktopLabel(status: SyncStatus, phase: SyncActivityPhase): string {
+  if (phase === "signing_in") {
+    return "Signing in…";
+  }
+  if (status === "connecting" || phase === "checking_access") {
+    return "Connecting…";
+  }
+  return "Syncing…";
+}
+
+function getActiveAriaLabel(status: SyncStatus, phase: SyncActivityPhase, isSlow: boolean): string {
+  if (isSlow) {
+    return "Still syncing household — slow connection";
+  }
+  switch (phase) {
+    case "signing_in":
+      return "Waiting for Google sign-in";
+    case "checking_access":
+      return "Checking household access";
+    case "pulling_household":
+      return "Downloading household changes";
+    case "applying_local":
+      return "Updating household on this device";
+    case "uploading_household":
+      return "Uploading household changes";
+    default:
+      return status === "connecting" ? "Connecting to Cloud Sync" : "Syncing household";
+  }
+}
 
 function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
   return (
@@ -92,6 +149,8 @@ function resolveHeaderTrigger(params: {
   readonly changeCount: number;
   readonly showLocalNudgeDot: boolean;
   readonly syncStatus: SyncStatus;
+  readonly activityPhase: SyncActivityPhase;
+  readonly isSlowActive: boolean;
   readonly isSignedIn: boolean;
 }): HeaderTriggerDisplay {
   const {
@@ -102,6 +161,8 @@ function resolveHeaderTrigger(params: {
     changeCount,
     showLocalNudgeDot,
     syncStatus,
+    activityPhase,
+    isSlowActive,
     isSignedIn,
   } = params;
 
@@ -177,8 +238,8 @@ function resolveHeaderTrigger(params: {
 
   if (syncStatus === "syncing" || syncStatus === "connecting") {
     return {
-      desktopLabel: "Syncing…",
-      ariaLabel: "Syncing household",
+      desktopLabel: getActiveDesktopLabel(syncStatus, activityPhase),
+      ariaLabel: getActiveAriaLabel(syncStatus, activityPhase, isSlowActive),
       tone: "info",
       icon: "cloud",
       mobileDot: "none",
@@ -231,7 +292,10 @@ function renderTriggerIcon(kind: TriggerIconKind, size: number): React.JSX.Eleme
   }
 }
 
-export function DataBackupMenu(): React.JSX.Element {
+export function DataBackupMenu({
+  suppressActiveSpinner = false,
+  slowSyncHintMs = DEFAULT_SLOW_SYNC_HINT_MS,
+}: DataBackupMenuProps = {}): React.JSX.Element {
   const {
     meta,
     freshness,
@@ -254,8 +318,10 @@ export function DataBackupMenu(): React.JSX.Element {
     sync,
     isConnected,
     isSignedIn,
+    dataBackupMenuOpenRequestSeq,
     openSyncModal,
     signInSync,
+    cancelSignIn,
     syncNow,
     reopenSyncConflict,
     reloadAppForSync,
@@ -263,11 +329,37 @@ export function DataBackupMenu(): React.JSX.Element {
 
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
+  const [showSlowSyncHint, setShowSlowSyncHint] = useState(false);
   const [popoverGeometry, setPopoverGeometry] = useState<PopoverGeometry | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const lastOpenRequestSeqRef = useRef(dataBackupMenuOpenRequestSeq);
   const popoverId = useId();
+
+  const isSigningIn = sync.activity_phase === "signing_in";
+  const isSyncActive = sync.status === "connecting" || sync.status === "syncing";
+
+  useEffect(() => {
+    if (dataBackupMenuOpenRequestSeq > lastOpenRequestSeqRef.current) {
+      lastOpenRequestSeqRef.current = dataBackupMenuOpenRequestSeq;
+      setOpen(true);
+    }
+  }, [dataBackupMenuOpenRequestSeq]);
+
+  useEffect(() => {
+    if (!isSyncActive && !isSigningIn) {
+      setShowSlowSyncHint(false);
+      return;
+    }
+    setShowSlowSyncHint(false);
+    const timerId = window.setTimeout(() => {
+      setShowSlowSyncHint(true);
+    }, slowSyncHintMs);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [isSyncActive, isSigningIn, slowSyncHintMs]);
 
   useDismissiblePopover({
     isOpen: open,
@@ -343,8 +435,13 @@ export function DataBackupMenu(): React.JSX.Element {
     changeCount,
     showLocalNudgeDot: showLocalNudge,
     syncStatus: sync.status,
+    activityPhase: sync.activity_phase,
+    isSlowActive: showSlowSyncHint && !suppressActiveSpinner,
     isSignedIn: sync.user !== null,
   });
+
+  const showActiveTriggerProgress = trigger.tone === "info" && !suppressActiveSpinner;
+  const slowSyncDetail = showSlowSyncHint ? "Still working — waiting for Cloud Sync…" : null;
 
   let freshnessLine: string;
   if (changeCount === 0) {
@@ -414,13 +511,30 @@ export function DataBackupMenu(): React.JSX.Element {
           <button
             type="button"
             className={`${styles.actionButton} ${styles.primaryButton}`}
+            disabled={isSigningIn}
             onClick={() => {
               void signInSync();
             }}
           >
-            <Cloud size={16} aria-hidden="true" />
-            <span>Sign in with Google</span>
+            {isSigningIn ? <ProgressSpinner size="sm" /> : <Cloud size={16} aria-hidden="true" />}
+            <span>{isSigningIn ? "Signing in…" : "Sign in with Google"}</span>
           </button>
+          {isSigningIn ? (
+            <>
+              <StageStatusPanel
+                compact
+                message="Waiting for Google sign-in…"
+                detail={slowSyncDetail}
+              />
+              <button
+                type="button"
+                className={`${styles.actionButton} ${styles.mutedButton}`}
+                onClick={cancelSignIn}
+              >
+                Cancel
+              </button>
+            </>
+          ) : null}
         </section>
       );
     }
@@ -430,7 +544,11 @@ export function DataBackupMenu(): React.JSX.Element {
         <section className={styles.syncSection}>
           <p className={styles.sectionLabel}>Cloud Sync</p>
           <div className={styles.syncCard}>
-            <p className={styles.syncStatusLine}>Connecting to Cloud Sync…</p>
+            <StageStatusPanel
+              compact
+              message={getPopoverStageMessage(sync.activity_phase)}
+              detail={slowSyncDetail}
+            />
             {signedInAccount !== null ? (
               <p className={styles.syncAccountLine}>
                 <span className={styles.ellipsisText} title={`Signed in as ${signedInAccount}`}>
@@ -439,7 +557,27 @@ export function DataBackupMenu(): React.JSX.Element {
               </p>
             ) : null}
           </div>
-          {sync.user !== null ? (
+          {isSigningIn ? (
+            <div className={styles.actionGroup}>
+              {sync.user === null ? (
+                <button
+                  type="button"
+                  className={`${styles.actionButton} ${styles.primaryButton}`}
+                  disabled
+                >
+                  <ProgressSpinner size="sm" />
+                  <span>Signing in…</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`${styles.actionButton} ${styles.mutedButton}`}
+                onClick={cancelSignIn}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : sync.user !== null ? (
             <button
               type="button"
               className={`${styles.actionButton} ${styles.mutedButton}`}
@@ -518,13 +656,11 @@ export function DataBackupMenu(): React.JSX.Element {
 
       const syncedAtShort = formatShortTimestamp(sync.watermark?.last_synced_at ?? null);
       const statusText =
-        sync.status === "syncing"
-          ? "Syncing changes…"
-          : sync.status === "offline_pending"
-            ? "Saved on this device — will sync automatically when you're back online."
-            : syncedAtShort !== null
-              ? `Synced · ${syncedAtShort}`
-              : "Synced";
+        sync.status === "offline_pending"
+          ? "Saved on this device — will sync automatically when you're back online."
+          : syncedAtShort !== null
+            ? `Synced · ${syncedAtShort}`
+            : "Synced";
 
       const syncNowClass =
         sync.status === "offline_pending"
@@ -547,8 +683,26 @@ export function DataBackupMenu(): React.JSX.Element {
                 </span>
               </p>
             ) : null}
-            <p className={styles.syncStatusLine}>{statusText}</p>
+            {sync.status === "syncing" ? (
+              <StageStatusPanel
+                compact
+                message={getPopoverStageMessage(sync.activity_phase)}
+                detail={slowSyncDetail}
+              />
+            ) : (
+              <p className={styles.syncStatusLine}>{statusText}</p>
+            )}
           </div>
+
+          {sync.status === "syncing" && isSigningIn ? (
+            <button
+              type="button"
+              className={`${styles.actionButton} ${styles.mutedButton}`}
+              onClick={cancelSignIn}
+            >
+              Cancel
+            </button>
+          ) : null}
 
           {sync.payload_size_status === "warning" ? (
             <div className={styles.sizeWarningBox} role="status">
@@ -568,7 +722,11 @@ export function DataBackupMenu(): React.JSX.Element {
                 void syncNow();
               }}
             >
-              <RefreshCw size={16} aria-hidden="true" />
+              {sync.status === "syncing" ? (
+                <ProgressSpinner size="sm" />
+              ) : (
+                <RefreshCw size={16} aria-hidden="true" />
+              )}
               <span>{sync.status === "syncing" ? "Syncing…" : "Sync Now"}</span>
             </button>
             <button
@@ -690,16 +848,39 @@ export function DataBackupMenu(): React.JSX.Element {
               <span>Sign Out</span>
             </button>
           ) : (
-            <button
-              type="button"
-              className={`${styles.actionButton} ${styles.primaryButton}`}
-              onClick={() => {
-                void signInSync();
-              }}
-            >
-              <Cloud size={16} aria-hidden="true" />
-              <span>Sign in with Google</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`${styles.actionButton} ${styles.primaryButton}`}
+                disabled={isSigningIn}
+                onClick={() => {
+                  void signInSync();
+                }}
+              >
+                {isSigningIn ? (
+                  <ProgressSpinner size="sm" />
+                ) : (
+                  <Cloud size={16} aria-hidden="true" />
+                )}
+                <span>{isSigningIn ? "Signing in…" : "Sign in with Google"}</span>
+              </button>
+              {isSigningIn ? (
+                <>
+                  <StageStatusPanel
+                    compact
+                    message="Waiting for Google sign-in…"
+                    detail={slowSyncDetail}
+                  />
+                  <button
+                    type="button"
+                    className={`${styles.actionButton} ${styles.mutedButton}`}
+                    onClick={cancelSignIn}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : null}
+            </>
           )}
         </div>
       </section>
@@ -910,6 +1091,7 @@ export function DataBackupMenu(): React.JSX.Element {
         type="button"
         className={triggerClassName}
         aria-label={trigger.ariaLabel}
+        aria-busy={showActiveTriggerProgress ? "true" : undefined}
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         aria-haspopup="dialog"
@@ -922,8 +1104,30 @@ export function DataBackupMenu(): React.JSX.Element {
           </>
         ) : isDesktop ? (
           <>
-            {renderTriggerIcon(trigger.icon, 15)}
+            {showActiveTriggerProgress ? (
+              <ProgressSpinner size="sm" tone="info" />
+            ) : (
+              renderTriggerIcon(trigger.icon, 15)
+            )}
             <span>{trigger.desktopLabel}</span>
+          </>
+        ) : showActiveTriggerProgress ? (
+          <>
+            <span
+              className={styles.mobileActiveSpinner}
+              data-mobile-sync-spinner="true"
+              aria-hidden="true"
+            >
+              <ProgressSpinner size="md" tone="info" />
+            </span>
+            <span
+              className={styles.mobileActiveReduced}
+              data-mobile-sync-reduced="true"
+              aria-hidden="true"
+            >
+              <Cloud size={18} aria-hidden="true" />
+              <span className={styles.syncDotInfo} data-sync-dot="info" aria-hidden="true" />
+            </span>
           </>
         ) : (
           <>
