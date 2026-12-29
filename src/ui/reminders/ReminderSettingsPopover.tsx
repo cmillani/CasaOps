@@ -1,0 +1,230 @@
+import type React from "react";
+import { useId, useRef, useState } from "react";
+import type { ReminderPreferences } from "../../domain/types";
+import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
+import styles from "./ReminderSettingsPopover.module.css";
+
+export type BrowserNotificationPermissionState = NotificationPermission | "unsupported";
+
+export interface ReminderSettingsPopoverProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly triggerRef: React.RefObject<HTMLElement | null>;
+  readonly preferences: ReminderPreferences;
+  readonly permission: BrowserNotificationPermissionState;
+  readonly onUpdatePreferences: (patch: Partial<ReminderPreferences>) => void;
+  readonly onToggleBrowserAlerts: (nextEnabled: boolean) => Promise<void>;
+  readonly onTestBrowserAlert: () => void;
+  readonly statusMessage?: string | null;
+}
+
+const DENIED_PERMISSION_NOTE =
+  "Browser alerts are blocked for this site in your browser settings. In-app reminders remain active.";
+
+const UNSUPPORTED_PERMISSION_NOTE =
+  "Browser alerts aren't available in this browser. In-app reminders remain active.";
+
+const LOCAL_LIMITS_DISCLOSURE =
+  "Fires locally on this device only while CasaOps is open, refocused, or left open past midnight — never while closed. For critical contractor visits or infrequent maintenance, keep a backup reminder in your phone's calendar or clock.";
+
+export function ReminderSettingsPopover({
+  open,
+  onClose,
+  triggerRef,
+  preferences,
+  permission,
+  onUpdatePreferences,
+  onToggleBrowserAlerts,
+  onTestBrowserAlert,
+  statusMessage = null,
+}: ReminderSettingsPopoverProps): React.JSX.Element | null {
+  const headingId = useId();
+  const leadDaysName = useId();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [isToggling, setIsToggling] = useState(false);
+
+  useDismissiblePopover({
+    isOpen: open,
+    containerRef: triggerRef,
+    portalContentRef: panelRef,
+    onDismiss: onClose,
+    returnFocusOnEscapeRef: triggerRef,
+  });
+
+  if (!open) {
+    return null;
+  }
+
+  const isBrowserAlertsOn = permission === "granted" && preferences.browser_notifications_enabled;
+  const isToggleDisabled = permission === "denied" || permission === "unsupported" || isToggling;
+  const canTestBrowserAlert = permission === "granted" && preferences.browser_notifications_enabled;
+
+  const handleToggleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const nextEnabled = event.target.checked;
+    setIsToggling(true);
+    void Promise.resolve(onToggleBrowserAlerts(nextEnabled)).finally(() => {
+      setIsToggling(false);
+    });
+  };
+
+  return (
+    <>
+      <div className={styles.backdrop} aria-hidden="true" />
+      <div ref={panelRef} className={styles.panel} role="dialog" aria-labelledby={headingId}>
+        <div className={styles.header}>
+          <h2 id={headingId} className={styles.title}>
+            Reminder settings
+          </h2>
+          <button
+            type="button"
+            className={styles.closeButton}
+            onClick={onClose}
+            aria-label="Close reminder settings"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+
+        <section className={styles.section} aria-label="In-app reminders">
+          <h3 className={styles.sectionTitle}>In-app reminders</h3>
+          <p className={styles.inAppStatus}>
+            In-app calendar badges and daily summary are always on
+          </p>
+
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>Scheduled heads-up</legend>
+            <div className={styles.radioGroup}>
+              <label
+                className={
+                  preferences.scheduled_lead_days === 1
+                    ? `${styles.radioOption} ${styles.radioOptionSelected}`
+                    : styles.radioOption
+                }
+              >
+                <input
+                  type="radio"
+                  name={leadDaysName}
+                  className={styles.radioInput}
+                  checked={preferences.scheduled_lead_days === 1}
+                  onChange={() => onUpdatePreferences({ scheduled_lead_days: 1 })}
+                />
+                <span>Day before &amp; day of</span>
+              </label>
+              <label
+                className={
+                  preferences.scheduled_lead_days === 0
+                    ? `${styles.radioOption} ${styles.radioOptionSelected}`
+                    : styles.radioOption
+                }
+              >
+                <input
+                  type="radio"
+                  name={leadDaysName}
+                  className={styles.radioInput}
+                  checked={preferences.scheduled_lead_days === 0}
+                  onChange={() => onUpdatePreferences({ scheduled_lead_days: 0 })}
+                />
+                <span>Day of only</span>
+              </label>
+            </div>
+          </fieldset>
+        </section>
+
+        <section className={styles.section} aria-label="Browser alerts">
+          <h3 className={styles.sectionTitle}>Browser alerts</h3>
+
+          <label
+            className={
+              isToggleDisabled
+                ? `${styles.switchRow} ${styles.switchRowDisabled}`
+                : styles.switchRow
+            }
+          >
+            <span className={styles.switchLabel}>Browser alerts</span>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={isBrowserAlertsOn}
+              className={styles.switchInput}
+              checked={isBrowserAlertsOn}
+              disabled={isToggleDisabled}
+              onChange={handleToggleChange}
+            />
+          </label>
+
+          {permission === "denied" ? (
+            <p className={styles.permissionNote}>{DENIED_PERMISSION_NOTE}</p>
+          ) : null}
+
+          {permission === "unsupported" ? (
+            <p className={styles.permissionNote}>{UNSUPPORTED_PERMISSION_NOTE}</p>
+          ) : null}
+
+          {statusMessage !== null &&
+          statusMessage.length > 0 &&
+          statusMessage !== DENIED_PERMISSION_NOTE &&
+          statusMessage !== UNSUPPORTED_PERMISSION_NOTE ? (
+            <p className={styles.statusNotice} role="status">
+              {statusMessage}
+            </p>
+          ) : null}
+
+          <p className={styles.disclosure}>{LOCAL_LIMITS_DISCLOSURE}</p>
+
+          <div className={styles.categoryGroup}>
+            {!isBrowserAlertsOn ? (
+              <p className={styles.categoryHint}>Applies once Browser alerts are enabled</p>
+            ) : null}
+
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                className={styles.checkboxInput}
+                checked={preferences.notify_scheduled}
+                onChange={(event) =>
+                  onUpdatePreferences({ notify_scheduled: event.target.checked })
+                }
+              />
+              <span>Scheduled tasks</span>
+            </label>
+
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                className={styles.checkboxInput}
+                checked={preferences.notify_follow_ups}
+                onChange={(event) =>
+                  onUpdatePreferences({ notify_follow_ups: event.target.checked })
+                }
+              />
+              <span>Follow-up check-ins</span>
+            </label>
+
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                className={styles.checkboxInput}
+                checked={preferences.notify_gate_unlocks}
+                onChange={(event) =>
+                  onUpdatePreferences({ notify_gate_unlocks: event.target.checked })
+                }
+              />
+              <span>Gate (external hold) unlocks</span>
+            </label>
+          </div>
+        </section>
+
+        <div className={styles.footer}>
+          <button
+            type="button"
+            className={styles.testButton}
+            disabled={!canTestBrowserAlert}
+            onClick={onTestBrowserAlert}
+          >
+            Test browser alert
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
