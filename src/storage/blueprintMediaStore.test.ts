@@ -514,6 +514,210 @@ describe("IndexedDbBlueprintMediaStore lifecycle & error handling", () => {
       });
     }
   });
+
+  it("handles onblocked timeout, silent open hang timeout, and close() cancellation while closing late handles", async () => {
+    interface FakeOpenReq {
+      result: { close: ReturnType<typeof vi.fn>; onversionchange: null; onclose: null };
+      onblocked: (() => void) | null;
+      onsuccess: (() => void) | null;
+      onerror: null;
+      onupgradeneeded: null;
+    }
+
+    // 1) onblocked timeout closes any late-arriving IDBDatabase handle
+    const lateCloseBlocked = vi.fn();
+    const blockedHolder: { req: FakeOpenReq | null } = { req: null };
+    const blockedIdb = {
+      open: () => {
+        blockedHolder.req = {
+          result: { close: lateCloseBlocked, onversionchange: null, onclose: null },
+          onblocked: null,
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+        };
+        queueMicrotask(() => blockedHolder.req?.onblocked?.());
+        return blockedHolder.req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const blockedStore = new IndexedDbBlueprintMediaStore({
+      indexedDB: blockedIdb,
+      openBlockedTimeoutMs: 25,
+      openTimeoutMs: 500,
+    });
+    const blockedRes = await blockedStore.listIds();
+    expect(blockedRes.ok).toBe(false);
+    if (!blockedRes.ok) {
+      expect(blockedRes.error.code).toBe("STORAGE_UNAVAILABLE");
+      expect(blockedRes.error.message).toMatch(/blocked/i);
+    }
+    // Late onsuccess fires after timeout -> must immediately close the handle
+    blockedHolder.req?.onsuccess?.();
+    expect(lateCloseBlocked).toHaveBeenCalledTimes(1);
+    blockedStore.close();
+
+    // 2) Silent open hang (no onsuccess/onerror/onblocked) times out and closes late handle
+    const lateCloseSilent = vi.fn();
+    const silentHolder: { req: FakeOpenReq | null } = { req: null };
+    const silentHangIdb = {
+      open: () => {
+        silentHolder.req = {
+          result: { close: lateCloseSilent, onversionchange: null, onclose: null },
+          onblocked: null,
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+        };
+        return silentHolder.req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const silentStore = new IndexedDbBlueprintMediaStore({
+      indexedDB: silentHangIdb,
+      openTimeoutMs: 25,
+    });
+    const silentRes = await silentStore.listIds();
+    expect(silentRes.ok).toBe(false);
+    if (!silentRes.ok) {
+      expect(silentRes.error.code).toBe("STORAGE_UNAVAILABLE");
+      expect(silentRes.error.message).toMatch(/timed out/i);
+    }
+    silentHolder.req?.onsuccess?.();
+    expect(lateCloseSilent).toHaveBeenCalledTimes(1);
+    silentStore.close();
+
+    // 3) close() cancels pending open immediately and closes any late handle
+    const lateCloseCanceled = vi.fn();
+    const pendingHolder: { req: FakeOpenReq | null } = { req: null };
+    const pendingIdb = {
+      open: () => {
+        pendingHolder.req = {
+          result: { close: lateCloseCanceled, onversionchange: null, onclose: null },
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        };
+        return pendingHolder.req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const cancelStore = new IndexedDbBlueprintMediaStore({
+      indexedDB: pendingIdb,
+      openTimeoutMs: 5000,
+    });
+    const pendingPromise = cancelStore.listIds();
+    cancelStore.close();
+    const cancelRes = await pendingPromise;
+    expect(cancelRes.ok).toBe(false);
+    if (!cancelRes.ok) expect(cancelRes.error.code).toBe("STORAGE_UNAVAILABLE");
+    pendingHolder.req?.onsuccess?.();
+    expect(lateCloseCanceled).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts stalled transactions on transactionTimeoutMs and releases cached IDB handle on visibilitychange/freeze/pagehide", async () => {
+    // 1) Stalled transaction times out, aborts tx, and closes cached DB
+    const abortFn = vi.fn();
+    const closeStalledDb = vi.fn();
+    const stalledTxIdb = {
+      open: () => {
+        const fakeDb = {
+          close: closeStalledDb,
+          onversionchange: null,
+          onclose: null,
+          transaction: () => ({
+            abort: abortFn,
+            error: null,
+            oncomplete: null,
+            onabort: null,
+            onerror: null,
+            objectStore: () => ({
+              getAllKeys: () => ({ onsuccess: null, onerror: null }),
+            }),
+          }),
+        };
+        const req = {
+          result: fakeDb,
+          onsuccess: null as (() => void) | null,
+          onerror: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const txTimeoutStore = new IndexedDbBlueprintMediaStore({
+      indexedDB: stalledTxIdb,
+      transactionTimeoutMs: 25,
+    });
+    const txRes = await txTimeoutStore.listIds();
+    expect(txRes.ok).toBe(false);
+    if (!txRes.ok) {
+      expect(txRes.error.code).toBe("TRANSACTION_ABORTED");
+      expect(txRes.error.message).toMatch(/timed out/i);
+    }
+    expect(abortFn).toHaveBeenCalledTimes(1);
+    expect(closeStalledDb).toHaveBeenCalledTimes(1);
+    txTimeoutStore.close();
+
+    // 2) Background lifecycle events (visibilitychange hidden, freeze, pagehide) release cached IDB handle
+    const realIdb = new IDBFactory();
+    let openCount = 0;
+    const closeSpies: ReturnType<typeof vi.fn>[] = [];
+    const trackedIdb = {
+      open: (name: string, version?: number) => {
+        openCount += 1;
+        const req = realIdb.open(name, version);
+        req.addEventListener("success", () => {
+          const db = req.result;
+          const origClose = db.close.bind(db);
+          const spy = vi.fn(() => origClose());
+          closeSpies.push(spy);
+          db.close = spy;
+        });
+        return req;
+      },
+    } as unknown as IDBFactory;
+
+    const lifecycleStore = new IndexedDbBlueprintMediaStore({
+      indexedDB: trackedIdb,
+      dbName: "casaops-media-lifecycle",
+      clock: () => FIXED_TIME,
+    });
+    expect(await lifecycleStore.listIds()).toEqual(ok([]));
+    expect(openCount).toBe(1);
+
+    // visibilitychange -> hidden releases idle connection
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+
+    // Restore visible -> next op transparently reopens
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await lifecycleStore.listIds()).toEqual(ok([]));
+    expect(openCount).toBe(2);
+
+    // freeze releases handle; next op reopens
+    document.dispatchEvent(new Event("freeze"));
+    expect(closeSpies[1]).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("resume"));
+    expect(await lifecycleStore.listIds()).toEqual(ok([]));
+    expect(openCount).toBe(3);
+
+    // pagehide releases handle
+    window.dispatchEvent(new Event("pagehide"));
+    expect(closeSpies[2]).toHaveBeenCalledTimes(1);
+
+    if (origVisDesc !== undefined) {
+      Object.defineProperty(document, "visibilityState", origVisDesc);
+    }
+    lifecycleStore.close();
+  });
 });
 
 describe("cleanupOrphanedMedia", () => {

@@ -2,28 +2,22 @@ import { err, ok, type Result } from "../domain/result";
 import { validateEntityId } from "../domain/snapshot";
 import { validateIsoTimestamp } from "../domain/temporal";
 import type { EntityId, IsoTimestamp, MediaMimeType, MediaRef } from "../domain/types";
+import { sha256BytesHex } from "./checksum";
 import { CASAOPS_DB_NAME, CASAOPS_DB_VERSION, STORE_MEDIA } from "./indexedDbStorageAdapter";
 
 const STORE_SNAPSHOTS = "snapshots";
 const STORE_META = "meta";
 const STORE_ATTACHMENTS = "attachments";
 
+const DEFAULT_OPEN_BLOCKED_TIMEOUT_MS = 3000;
+const DEFAULT_OPEN_TIMEOUT_MS = 5000;
+const DEFAULT_TRANSACTION_TIMEOUT_MS = 10000;
+
 const SHA256_LOWER_HEX_REGEX = /^[0-9a-f]{64}$/;
 const ALLOWED_MEDIA_MIMES: ReadonlySet<string> = new Set<MediaMimeType>([
   "image/png",
   "image/jpeg",
   "image/webp",
-]);
-
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
 export interface StoredMediaRecord {
@@ -65,126 +59,28 @@ function defaultClock(): IsoTimestamp {
   return new Date().toISOString();
 }
 
-function rotr(value: number, bits: number): number {
-  return (value >>> bits) | (value << (32 - bits));
-}
-
-function wordToHex(word: number): string {
-  return (word >>> 0).toString(16).padStart(8, "0");
-}
-
-function bytesToLowerHex(bytes: Uint8Array): string {
-  let hex = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    hex += (bytes[i] ?? 0).toString(16).padStart(2, "0");
-  }
-  return hex;
-}
-
-function sha256BytesSync(bytes: Uint8Array): string {
-  const byteLen = bytes.length;
-  const blockCount = Math.floor((byteLen + 9 + 63) / 64);
-  const padded = new Uint8Array(blockCount * 64);
-  padded.set(bytes);
-  padded[byteLen] = 0x80;
-
-  const view = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
-  const bitLenHigh = Math.floor(byteLen / 0x20000000);
-  const bitLenLow = (byteLen << 3) >>> 0;
-  view.setUint32(padded.length - 8, bitLenHigh, false);
-  view.setUint32(padded.length - 4, bitLenLow, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
-
-  for (let offset = 0; offset < padded.length; offset += 64) {
-    for (let i = 0; i < 16; i += 1) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-
-    for (let i = 16; i < 64; i += 1) {
-      const w15 = w[i - 15] ?? 0;
-      const w2 = w[i - 2] ?? 0;
-      const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
-      const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
-      w[i] = ((w[i - 16] ?? 0) + s0 + (w[i - 7] ?? 0) + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i += 1) {
-      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + s1 + ch + (SHA256_K[i] ?? 0) + (w[i] ?? 0)) >>> 0;
-      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (s0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  return (
-    wordToHex(h0) +
-    wordToHex(h1) +
-    wordToHex(h2) +
-    wordToHex(h3) +
-    wordToHex(h4) +
-    wordToHex(h5) +
-    wordToHex(h6) +
-    wordToHex(h7)
-  );
-}
+let cachedCanStructuredCloneBlob: boolean | null = null;
 
 /**
- * Computes a 64-character lowercase SHA-256 hex digest for raw binary bytes using Web Crypto
- * when available, falling back deterministically to pure TypeScript FIPS 180-4.
+ * Probes once using a 1-byte Blob whether `structuredClone` preserves same-realm `Blob`
+ * instances in this runtime (true in all browsers; false in jsdom under Node `structuredClone`).
  */
-export async function computeBytesSha256Hex(bytes: Uint8Array): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (subtle !== undefined && typeof subtle.digest === "function") {
-    try {
-      const buffer = new ArrayBuffer(bytes.byteLength);
-      const copy = new Uint8Array(buffer);
-      copy.set(bytes);
-      const digest = await subtle.digest("SHA-256", copy);
-      return bytesToLowerHex(new Uint8Array(digest));
-    } catch {
-      return sha256BytesSync(bytes);
-    }
+function canStructuredCloneSameRealmBlob(): boolean {
+  if (cachedCanStructuredCloneBlob !== null) {
+    return cachedCanStructuredCloneBlob;
   }
-  return sha256BytesSync(bytes);
+  if (typeof globalThis.structuredClone !== "function" || typeof Blob === "undefined") {
+    cachedCanStructuredCloneBlob = false;
+    return false;
+  }
+  try {
+    const probe = new Blob([new Uint8Array([0])], { type: "application/octet-stream" });
+    const cloned: unknown = globalThis.structuredClone(probe);
+    cachedCanStructuredCloneBlob = cloned instanceof Blob;
+  } catch {
+    cachedCanStructuredCloneBlob = false;
+  }
+  return cachedCanStructuredCloneBlob;
 }
 
 function isBlobLike(value: unknown): value is Blob {
@@ -349,7 +245,7 @@ async function prepareValidatedRecord(
     return storedAtRes;
   }
 
-  const actualSha256 = await computeBytesSha256Hex(bytes);
+  const actualSha256 = await sha256BytesHex(bytes);
   if (actualSha256 !== ref.sha256) {
     return err({
       code: "HASH_MISMATCH",
@@ -523,18 +419,28 @@ function hydrateStoredMediaRow(
 export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
   private readonly dbName: string;
   private readonly dbVersion: number;
+  private readonly openBlockedTimeoutMs: number;
+  private readonly openTimeoutMs: number;
+  private readonly transactionTimeoutMs: number;
   private readonly hasExplicitIndexedDb: boolean;
   private readonly explicitIndexedDb: IDBFactory | undefined;
   private readonly clock: () => IsoTimestamp;
   private readonly configError: MediaStoreError | null;
 
+  private readonly pendingCancelCallbacks = new Set<() => void>();
   private db: IDBDatabase | null = null;
   private dbPromise: Promise<Result<IDBDatabase, MediaStoreError>> | null = null;
+  private activeOpCount = 0;
+  private releaseWhenIdle = false;
+  private removeLifecycleListeners: (() => void) | null = null;
   private closed = false;
 
   constructor(options?: {
     readonly dbName?: string;
     readonly dbVersion?: number;
+    readonly openBlockedTimeoutMs?: number;
+    readonly openTimeoutMs?: number;
+    readonly transactionTimeoutMs?: number;
     readonly indexedDB?: IDBFactory;
     readonly clock?: () => IsoTimestamp;
   }) {
@@ -551,282 +457,349 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
         code: "INVALID_MEDIA",
         message: "IndexedDbBlueprintMediaStore dbVersion must be a positive safe integer.",
       };
+    } else if (
+      options?.openBlockedTimeoutMs !== undefined &&
+      !isPositiveSafeInteger(options.openBlockedTimeoutMs)
+    ) {
+      this.configError = {
+        code: "INVALID_MEDIA",
+        message:
+          "IndexedDbBlueprintMediaStore openBlockedTimeoutMs must be a positive safe integer.",
+      };
+    } else if (
+      options?.openTimeoutMs !== undefined &&
+      !isPositiveSafeInteger(options.openTimeoutMs)
+    ) {
+      this.configError = {
+        code: "INVALID_MEDIA",
+        message: "IndexedDbBlueprintMediaStore openTimeoutMs must be a positive safe integer.",
+      };
+    } else if (
+      options?.transactionTimeoutMs !== undefined &&
+      !isPositiveSafeInteger(options.transactionTimeoutMs)
+    ) {
+      this.configError = {
+        code: "INVALID_MEDIA",
+        message:
+          "IndexedDbBlueprintMediaStore transactionTimeoutMs must be a positive safe integer.",
+      };
     } else {
       this.configError = null;
     }
 
     this.dbName = options?.dbName ?? CASAOPS_DB_NAME;
     this.dbVersion = options?.dbVersion ?? CASAOPS_DB_VERSION;
+    this.openBlockedTimeoutMs = options?.openBlockedTimeoutMs ?? DEFAULT_OPEN_BLOCKED_TIMEOUT_MS;
+    this.openTimeoutMs = options?.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
+    this.transactionTimeoutMs = options?.transactionTimeoutMs ?? DEFAULT_TRANSACTION_TIMEOUT_MS;
     this.hasExplicitIndexedDb = options !== undefined && "indexedDB" in options;
     this.explicitIndexedDb = options?.indexedDB;
     this.clock = options?.clock ?? defaultClock;
+
+    if (this.configError === null) {
+      this.initLifecycleListeners();
+    }
   }
 
   async put(
     ref: Pick<MediaRef, "id" | "sha256" | "mime">,
     blob: Blob,
   ): Promise<Result<StoredMediaRecord, MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-
-    // Compute and verify SHA-256 BEFORE opening the IndexedDB readwrite transaction.
-    const prepared = await prepareValidatedRecord(ref, blob, this.clock);
-    if (!prepared.ok) {
-      return prepared;
-    }
-
-    const dbRes = await this.openDatabase();
-    if (!dbRes.ok) {
-      return dbRes;
-    }
-    const db = dbRes.value;
-    const { record, bytes } = prepared.value;
-
-    // Store native Blob when structuredClone supports it (all browsers); fall back to raw bytes
-    // if a test runtime's Blob cannot be structured-cloned by fake-indexeddb.
-    const payloadToStore = this.buildPersistableRecord(record, bytes);
-
-    return new Promise<Result<StoredMediaRecord, MediaStoreError>>((resolve) => {
-      let settled = false;
-      let requestError: unknown = null;
-      const finish = (result: Result<StoredMediaRecord, MediaStoreError>): void => {
-        if (!settled) {
-          settled = true;
-          resolve(result);
-        }
-      };
-
-      try {
-        const tx = db.transaction([STORE_MEDIA], "readwrite");
-        const store = tx.objectStore(STORE_MEDIA);
-        const req = store.put(payloadToStore, record.id);
-
-        req.onerror = () => {
-          requestError = req.error;
-        };
-        tx.oncomplete = () => {
-          finish(ok(record));
-        };
-        tx.onabort = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-        tx.onerror = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-      } catch (error) {
-        finish(err(mapMediaIdbError(error, null, "transaction")));
+    return this.runSafe(async () => {
+      // Compute and verify SHA-256 BEFORE opening the IndexedDB readwrite transaction.
+      const prepared = await prepareValidatedRecord(ref, blob, this.clock);
+      if (!prepared.ok) {
+        return prepared;
       }
+
+      const dbRes = await this.openDatabase();
+      if (!dbRes.ok) {
+        return dbRes;
+      }
+      const db = dbRes.value;
+      const { record, bytes } = prepared.value;
+      const payloadToStore = this.buildPersistableRecord(record, bytes);
+
+      return new Promise<Result<StoredMediaRecord, MediaStoreError>>((resolve) => {
+        let settled = false;
+        let requestError: unknown = null;
+        let cleanupGuard: (() => void) | null = null;
+        const finish = (result: Result<StoredMediaRecord, MediaStoreError>): void => {
+          if (!settled) {
+            settled = true;
+            cleanupGuard?.();
+            cleanupGuard = null;
+            resolve(result);
+          }
+        };
+
+        try {
+          const tx = db.transaction([STORE_MEDIA], "readwrite");
+          cleanupGuard = this.createTransactionTimeoutGuard(db, tx, finish);
+          const store = tx.objectStore(STORE_MEDIA);
+          const req = store.put(payloadToStore, record.id);
+
+          req.onerror = () => {
+            requestError = req.error;
+          };
+          tx.oncomplete = () => {
+            finish(ok(record));
+          };
+          tx.onabort = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+          tx.onerror = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+        } catch (error) {
+          finish(err(mapMediaIdbError(error, null, "transaction")));
+        }
+      });
     });
   }
 
   async get(mediaId: EntityId): Promise<Result<StoredMediaRecord | null, MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-
-    const idRes = validateStrictMediaId(mediaId);
-    if (!idRes.ok) {
-      return idRes;
-    }
-
-    const dbRes = await this.openDatabase();
-    if (!dbRes.ok) {
-      return dbRes;
-    }
-    const db = dbRes.value;
-
-    return new Promise<Result<StoredMediaRecord | null, MediaStoreError>>((resolve) => {
-      let settled = false;
-      let requestError: unknown = null;
-      let rawValue: unknown;
-      const finish = (result: Result<StoredMediaRecord | null, MediaStoreError>): void => {
-        if (!settled) {
-          settled = true;
-          resolve(result);
-        }
-      };
-
-      try {
-        const tx = db.transaction([STORE_MEDIA], "readonly");
-        const req = tx.objectStore(STORE_MEDIA).get(idRes.value);
-        req.onsuccess = () => {
-          rawValue = req.result;
-        };
-        req.onerror = () => {
-          requestError = req.error;
-        };
-        tx.oncomplete = () => {
-          if (rawValue === undefined) {
-            finish(ok(null));
-            return;
-          }
-          finish(hydrateStoredMediaRow(idRes.value, rawValue));
-        };
-        tx.onabort = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-        tx.onerror = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-      } catch (error) {
-        finish(err(mapMediaIdbError(error, null, "transaction")));
+    return this.runSafe(async () => {
+      const idRes = validateStrictMediaId(mediaId);
+      if (!idRes.ok) {
+        return idRes;
       }
+
+      const dbRes = await this.openDatabase();
+      if (!dbRes.ok) {
+        return dbRes;
+      }
+      const db = dbRes.value;
+
+      return new Promise<Result<StoredMediaRecord | null, MediaStoreError>>((resolve) => {
+        let settled = false;
+        let requestError: unknown = null;
+        let rawValue: unknown;
+        let cleanupGuard: (() => void) | null = null;
+        const finish = (result: Result<StoredMediaRecord | null, MediaStoreError>): void => {
+          if (!settled) {
+            settled = true;
+            cleanupGuard?.();
+            cleanupGuard = null;
+            resolve(result);
+          }
+        };
+
+        try {
+          const tx = db.transaction([STORE_MEDIA], "readonly");
+          cleanupGuard = this.createTransactionTimeoutGuard(db, tx, finish);
+          const req = tx.objectStore(STORE_MEDIA).get(idRes.value);
+          req.onsuccess = () => {
+            rawValue = req.result;
+          };
+          req.onerror = () => {
+            requestError = req.error;
+          };
+          tx.oncomplete = () => {
+            if (rawValue === undefined) {
+              finish(ok(null));
+              return;
+            }
+            finish(hydrateStoredMediaRow(idRes.value, rawValue));
+          };
+          tx.onabort = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+          tx.onerror = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+        } catch (error) {
+          finish(err(mapMediaIdbError(error, null, "transaction")));
+        }
+      });
     });
   }
 
   async has(mediaId: EntityId): Promise<Result<boolean, MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-
-    const idRes = validateStrictMediaId(mediaId);
-    if (!idRes.ok) {
-      return idRes;
-    }
-
-    const dbRes = await this.openDatabase();
-    if (!dbRes.ok) {
-      return dbRes;
-    }
-    const db = dbRes.value;
-
-    return new Promise<Result<boolean, MediaStoreError>>((resolve) => {
-      let settled = false;
-      let requestError: unknown = null;
-      let foundKey: unknown;
-      const finish = (result: Result<boolean, MediaStoreError>): void => {
-        if (!settled) {
-          settled = true;
-          resolve(result);
-        }
-      };
-
-      try {
-        const tx = db.transaction([STORE_MEDIA], "readonly");
-        const req = tx.objectStore(STORE_MEDIA).getKey(idRes.value);
-        req.onsuccess = () => {
-          foundKey = req.result;
-        };
-        req.onerror = () => {
-          requestError = req.error;
-        };
-        tx.oncomplete = () => {
-          finish(ok(foundKey !== undefined));
-        };
-        tx.onabort = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-        tx.onerror = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-      } catch (error) {
-        finish(err(mapMediaIdbError(error, null, "transaction")));
+    return this.runSafe(async () => {
+      const idRes = validateStrictMediaId(mediaId);
+      if (!idRes.ok) {
+        return idRes;
       }
+
+      const dbRes = await this.openDatabase();
+      if (!dbRes.ok) {
+        return dbRes;
+      }
+      const db = dbRes.value;
+
+      return new Promise<Result<boolean, MediaStoreError>>((resolve) => {
+        let settled = false;
+        let requestError: unknown = null;
+        let foundKey: unknown;
+        let cleanupGuard: (() => void) | null = null;
+        const finish = (result: Result<boolean, MediaStoreError>): void => {
+          if (!settled) {
+            settled = true;
+            cleanupGuard?.();
+            cleanupGuard = null;
+            resolve(result);
+          }
+        };
+
+        try {
+          const tx = db.transaction([STORE_MEDIA], "readonly");
+          cleanupGuard = this.createTransactionTimeoutGuard(db, tx, finish);
+          const req = tx.objectStore(STORE_MEDIA).getKey(idRes.value);
+          req.onsuccess = () => {
+            foundKey = req.result;
+          };
+          req.onerror = () => {
+            requestError = req.error;
+          };
+          tx.oncomplete = () => {
+            finish(ok(foundKey !== undefined));
+          };
+          tx.onabort = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+          tx.onerror = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+        } catch (error) {
+          finish(err(mapMediaIdbError(error, null, "transaction")));
+        }
+      });
     });
   }
 
   async listIds(): Promise<Result<readonly EntityId[], MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-
-    const dbRes = await this.openDatabase();
-    if (!dbRes.ok) {
-      return dbRes;
-    }
-    const db = dbRes.value;
-
-    return new Promise<Result<readonly EntityId[], MediaStoreError>>((resolve) => {
-      let settled = false;
-      let requestError: unknown = null;
-      let rawKeys: IDBValidKey[] = [];
-      const finish = (result: Result<readonly EntityId[], MediaStoreError>): void => {
-        if (!settled) {
-          settled = true;
-          resolve(result);
-        }
-      };
-
-      try {
-        const tx = db.transaction([STORE_MEDIA], "readonly");
-        const req = tx.objectStore(STORE_MEDIA).getAllKeys();
-        req.onsuccess = () => {
-          rawKeys = Array.isArray(req.result) ? req.result : [];
-        };
-        req.onerror = () => {
-          requestError = req.error;
-        };
-        tx.oncomplete = () => {
-          const ids = rawKeys.filter((key): key is string => typeof key === "string").sort();
-          finish(ok(ids));
-        };
-        tx.onabort = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-        tx.onerror = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-      } catch (error) {
-        finish(err(mapMediaIdbError(error, null, "transaction")));
+    return this.runSafe(async () => {
+      const dbRes = await this.openDatabase();
+      if (!dbRes.ok) {
+        return dbRes;
       }
+      const db = dbRes.value;
+
+      return new Promise<Result<readonly EntityId[], MediaStoreError>>((resolve) => {
+        let settled = false;
+        let requestError: unknown = null;
+        let rawKeys: IDBValidKey[] = [];
+        let cleanupGuard: (() => void) | null = null;
+        const finish = (result: Result<readonly EntityId[], MediaStoreError>): void => {
+          if (!settled) {
+            settled = true;
+            cleanupGuard?.();
+            cleanupGuard = null;
+            resolve(result);
+          }
+        };
+
+        try {
+          const tx = db.transaction([STORE_MEDIA], "readonly");
+          cleanupGuard = this.createTransactionTimeoutGuard(db, tx, finish);
+          const req = tx.objectStore(STORE_MEDIA).getAllKeys();
+          req.onsuccess = () => {
+            rawKeys = Array.isArray(req.result) ? req.result : [];
+          };
+          req.onerror = () => {
+            requestError = req.error;
+          };
+          tx.oncomplete = () => {
+            const ids = rawKeys.filter((key): key is string => typeof key === "string").sort();
+            finish(ok(ids));
+          };
+          tx.onabort = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+          tx.onerror = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+        } catch (error) {
+          finish(err(mapMediaIdbError(error, null, "transaction")));
+        }
+      });
     });
   }
 
   async delete(mediaId: EntityId): Promise<Result<void, MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-
-    const idRes = validateStrictMediaId(mediaId);
-    if (!idRes.ok) {
-      return idRes;
-    }
-
-    const dbRes = await this.openDatabase();
-    if (!dbRes.ok) {
-      return dbRes;
-    }
-    const db = dbRes.value;
-
-    return new Promise<Result<void, MediaStoreError>>((resolve) => {
-      let settled = false;
-      let requestError: unknown = null;
-      const finish = (result: Result<void, MediaStoreError>): void => {
-        if (!settled) {
-          settled = true;
-          resolve(result);
-        }
-      };
-
-      try {
-        const tx = db.transaction([STORE_MEDIA], "readwrite");
-        const req = tx.objectStore(STORE_MEDIA).delete(idRes.value);
-        req.onerror = () => {
-          requestError = req.error;
-        };
-        tx.oncomplete = () => {
-          finish(ok(undefined));
-        };
-        tx.onabort = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-        tx.onerror = () => {
-          finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
-        };
-      } catch (error) {
-        finish(err(mapMediaIdbError(error, null, "transaction")));
+    return this.runSafe(async () => {
+      const idRes = validateStrictMediaId(mediaId);
+      if (!idRes.ok) {
+        return idRes;
       }
+
+      const dbRes = await this.openDatabase();
+      if (!dbRes.ok) {
+        return dbRes;
+      }
+      const db = dbRes.value;
+
+      return new Promise<Result<void, MediaStoreError>>((resolve) => {
+        let settled = false;
+        let requestError: unknown = null;
+        let cleanupGuard: (() => void) | null = null;
+        const finish = (result: Result<void, MediaStoreError>): void => {
+          if (!settled) {
+            settled = true;
+            cleanupGuard?.();
+            cleanupGuard = null;
+            resolve(result);
+          }
+        };
+
+        try {
+          const tx = db.transaction([STORE_MEDIA], "readwrite");
+          cleanupGuard = this.createTransactionTimeoutGuard(db, tx, finish);
+          const req = tx.objectStore(STORE_MEDIA).delete(idRes.value);
+          req.onerror = () => {
+            requestError = req.error;
+          };
+          tx.oncomplete = () => {
+            finish(ok(undefined));
+          };
+          tx.onabort = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+          tx.onerror = () => {
+            finish(err(mapMediaIdbError(requestError, tx.error, "transaction")));
+          };
+        } catch (error) {
+          finish(err(mapMediaIdbError(error, null, "transaction")));
+        }
+      });
     });
   }
 
   close(): void {
     this.closed = true;
+    this.releaseWhenIdle = false;
+
+    if (this.removeLifecycleListeners !== null) {
+      try {
+        this.removeLifecycleListeners();
+      } catch {
+        // Ignore lifecycle listener teardown failures
+      }
+      this.removeLifecycleListeners = null;
+    }
+
+    for (const cancel of [...this.pendingCancelCallbacks]) {
+      try {
+        cancel();
+      } catch {
+        // Ignore cancel callback failures during teardown
+      }
+    }
+    this.pendingCancelCallbacks.clear();
+
+    this.releaseCachedConnection();
+  }
+
+  private isDocumentHidden(): boolean {
+    return (
+      typeof globalThis !== "undefined" &&
+      typeof globalThis.document !== "undefined" &&
+      globalThis.document.visibilityState === "hidden"
+    );
+  }
+
+  private releaseCachedConnection(): void {
     const handle = this.db;
     this.db = null;
     this.dbPromise = null;
@@ -834,9 +807,76 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
       try {
         handle.close();
       } catch {
-        // Ignore close errors during teardown
+        // Ignore close errors during teardown or background release
       }
     }
+  }
+
+  private initLifecycleListeners(): void {
+    if (typeof globalThis === "undefined") {
+      return;
+    }
+
+    const doc =
+      typeof globalThis.document !== "undefined" &&
+      typeof globalThis.document.addEventListener === "function"
+        ? globalThis.document
+        : null;
+    const win =
+      typeof globalThis.window !== "undefined" &&
+      typeof globalThis.window.addEventListener === "function"
+        ? globalThis.window
+        : null;
+
+    if (doc === null && win === null) {
+      return;
+    }
+
+    const handleVisibilityChange = (): void => {
+      if (this.closed) {
+        return;
+      }
+      if (this.isDocumentHidden()) {
+        if (this.activeOpCount === 0) {
+          this.releaseCachedConnection();
+        } else {
+          this.releaseWhenIdle = true;
+        }
+      } else {
+        this.releaseWhenIdle = false;
+      }
+    };
+
+    const handleBackgroundFreeze = (): void => {
+      if (this.closed) {
+        return;
+      }
+      if (this.db !== null) {
+        this.releaseCachedConnection();
+      }
+      this.releaseWhenIdle = this.activeOpCount > 0;
+    };
+
+    const handleResume = (): void => {
+      if (this.closed) {
+        return;
+      }
+      this.releaseWhenIdle = false;
+    };
+
+    doc?.addEventListener("visibilitychange", handleVisibilityChange);
+    doc?.addEventListener("freeze", handleBackgroundFreeze);
+    doc?.addEventListener("resume", handleResume);
+    win?.addEventListener("pagehide", handleBackgroundFreeze);
+    win?.addEventListener("pageshow", handleResume);
+
+    this.removeLifecycleListeners = () => {
+      doc?.removeEventListener("visibilitychange", handleVisibilityChange);
+      doc?.removeEventListener("freeze", handleBackgroundFreeze);
+      doc?.removeEventListener("resume", handleResume);
+      win?.removeEventListener("pagehide", handleBackgroundFreeze);
+      win?.removeEventListener("pageshow", handleResume);
+    };
   }
 
   private checkReady(): MediaStoreError | null {
@@ -849,26 +889,44 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
     return this.configError;
   }
 
+  private async runSafe<T>(
+    operation: () => Promise<Result<T, MediaStoreError>>,
+  ): Promise<Result<T, MediaStoreError>> {
+    const preflight = this.checkReady();
+    if (preflight !== null) {
+      return err(preflight);
+    }
+    this.activeOpCount += 1;
+    try {
+      return await operation();
+    } catch (error) {
+      return err(mapMediaIdbError(error, null, "open"));
+    } finally {
+      this.activeOpCount -= 1;
+      if (
+        this.activeOpCount === 0 &&
+        !this.closed &&
+        (this.releaseWhenIdle || this.isDocumentHidden())
+      ) {
+        this.releaseWhenIdle = false;
+        this.releaseCachedConnection();
+      }
+    }
+  }
+
   private buildPersistableRecord(
     record: StoredMediaRecord,
     bytes: Uint8Array<ArrayBuffer>,
   ): Record<string, unknown> {
-    if (typeof globalThis.structuredClone === "function") {
-      try {
-        const cloned: unknown = globalThis.structuredClone(record.blob);
-        if (typeof Blob !== "undefined" && cloned instanceof Blob) {
-          return {
-            id: record.id,
-            sha256: record.sha256,
-            mime: record.mime,
-            byte_size: record.byte_size,
-            blob: record.blob,
-            stored_at: record.stored_at,
-          };
-        }
-      } catch {
-        // Fallback for non-cloneable test Blob implementations (e.g., jsdom Blob under Node structuredClone)
-      }
+    if (canStructuredCloneSameRealmBlob()) {
+      return {
+        id: record.id,
+        sha256: record.sha256,
+        mime: record.mime,
+        byte_size: record.byte_size,
+        blob: record.blob,
+        stored_at: record.stored_at,
+      };
     }
     return {
       id: record.id,
@@ -902,6 +960,62 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
       this.db = null;
     }
     this.dbPromise = null;
+  }
+
+  private createTransactionTimeoutGuard<T>(
+    db: IDBDatabase,
+    tx: IDBTransaction,
+    finish: (result: Result<T, MediaStoreError>) => void,
+  ): () => void {
+    let txTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = (): void => {
+      if (txTimer !== null) {
+        clearTimeout(txTimer);
+        txTimer = null;
+      }
+      this.pendingCancelCallbacks.delete(cancelOnClose);
+    };
+
+    const cancelOnClose = (): void => {
+      cleanup();
+      finish(
+        err({
+          code: "STORAGE_UNAVAILABLE",
+          message: "Media store has been closed.",
+        }),
+      );
+      try {
+        tx.abort();
+      } catch {
+        // Ignore abort failure during store close
+      }
+    };
+
+    this.pendingCancelCallbacks.add(cancelOnClose);
+    txTimer = setTimeout(() => {
+      txTimer = null;
+      this.pendingCancelCallbacks.delete(cancelOnClose);
+      this.clearCachedConnection(db);
+      finish(
+        err({
+          code: "TRANSACTION_ABORTED",
+          message: `IndexedDB media transaction on "${this.dbName}" timed out after ${this.transactionTimeoutMs}ms.`,
+        }),
+      );
+      try {
+        tx.abort();
+      } catch {
+        // Ignore abort failure on stalled transaction
+      }
+      try {
+        db.close();
+      } catch {
+        // Ignore close failure on stalled handle
+      }
+    }, this.transactionTimeoutMs);
+
+    return cleanup;
   }
 
   private openDatabase(): Promise<Result<IDBDatabase, MediaStoreError>> {
@@ -941,20 +1055,76 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
 
     const openPromise = new Promise<Result<IDBDatabase, MediaStoreError>>((resolve) => {
       let settled = false;
+      let timedOutOrClosed = false;
+      let blockedTimer: ReturnType<typeof setTimeout> | null = null;
+      let openTimer: ReturnType<typeof setTimeout> | null = null;
       let upgradeError: unknown = null;
+
+      const clearBlockedTimer = (): void => {
+        if (blockedTimer !== null) {
+          clearTimeout(blockedTimer);
+          blockedTimer = null;
+        }
+      };
+
+      const clearOpenTimer = (): void => {
+        if (openTimer !== null) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
+      };
+
+      const armOpenTimer = (durationMs: number): void => {
+        clearOpenTimer();
+        openTimer = setTimeout(() => {
+          openTimer = null;
+          if (settled) {
+            return;
+          }
+          timedOutOrClosed = true;
+          finish(
+            err({
+              code: "STORAGE_UNAVAILABLE",
+              message: `Opening IndexedDB "${this.dbName}" v${this.dbVersion} timed out after ${durationMs}ms.`,
+            }),
+          );
+        }, durationMs);
+      };
+
+      const cancelOnClose = (): void => {
+        timedOutOrClosed = true;
+        clearBlockedTimer();
+        clearOpenTimer();
+        finish(
+          err({
+            code: "STORAGE_UNAVAILABLE",
+            message: "Media store has been closed.",
+          }),
+        );
+      };
 
       const finish = (result: Result<IDBDatabase, MediaStoreError>): void => {
         if (settled) {
           return;
         }
         settled = true;
+        clearBlockedTimer();
+        clearOpenTimer();
+        this.pendingCancelCallbacks.delete(cancelOnClose);
         if (!result.ok && this.dbPromise === openPromise) {
           this.dbPromise = null;
         }
         resolve(result);
       };
 
+      this.pendingCancelCallbacks.add(cancelOnClose);
+      armOpenTimer(this.openTimeoutMs);
+
       openRequest.onupgradeneeded = () => {
+        clearBlockedTimer();
+        if (!settled && !timedOutOrClosed && !this.closed) {
+          armOpenTimer(Math.max(this.openTimeoutMs, this.transactionTimeoutMs));
+        }
         try {
           const upgradeDb = openRequest.result;
           if (!upgradeDb.objectStoreNames.contains(STORE_SNAPSHOTS)) {
@@ -979,20 +1149,47 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
         }
       };
 
+      openRequest.onblocked = () => {
+        if (settled || timedOutOrClosed || this.closed) {
+          return;
+        }
+        clearOpenTimer();
+        if (blockedTimer !== null) {
+          return;
+        }
+        blockedTimer = setTimeout(() => {
+          blockedTimer = null;
+          if (settled) {
+            return;
+          }
+          timedOutOrClosed = true;
+          finish(
+            err({
+              code: "STORAGE_UNAVAILABLE",
+              message: `Opening IndexedDB "${this.dbName}" v${this.dbVersion} was blocked for ${this.openBlockedTimeoutMs}ms by another open connection.`,
+            }),
+          );
+        }, this.openBlockedTimeoutMs);
+      };
+
       openRequest.onsuccess = () => {
+        clearBlockedTimer();
+        clearOpenTimer();
         const openedDb = openRequest.result;
-        if (this.closed) {
+        if (settled || timedOutOrClosed || this.closed) {
           try {
             openedDb.close();
           } catch {
             // Ignore close failure on late handle
           }
-          finish(
-            err({
-              code: "STORAGE_UNAVAILABLE",
-              message: "Media store has been closed.",
-            }),
-          );
+          if (!settled) {
+            finish(
+              err({
+                code: "STORAGE_UNAVAILABLE",
+                message: "Media store has been closed.",
+              }),
+            );
+          }
           return;
         }
 
@@ -1014,6 +1211,8 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
       };
 
       openRequest.onerror = () => {
+        clearBlockedTimer();
+        clearOpenTimer();
         const reqErr = upgradeError ?? openRequest.error;
         const txErr = openRequest.transaction?.error ?? null;
         finish(err(mapMediaIdbError(reqErr, txErr, "open")));

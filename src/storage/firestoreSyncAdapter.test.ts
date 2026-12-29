@@ -5,6 +5,7 @@ import type { SnapshotEnvelope } from "../domain/snapshot";
 import { createSnapshotEnvelope } from "../domain/snapshot";
 import { MAX_CLOUD_SYNC_BYTES } from "../domain/syncState";
 import type { CasaOpsGraph } from "../domain/types";
+import { sha256Hex } from "./checksum";
 import type { FirebaseRuntimeOptions } from "./firebaseConfig";
 import {
   createFirestoreSyncAdapter,
@@ -689,7 +690,8 @@ describe("FirestoreSyncAdapter", () => {
     expect(String(written1?.payload_json ?? "")).not.toContain(hugeBase64);
 
     // Case 2: even if a caller accidentally passes a top-level `media` key inside payload_json,
-    // it is stripped before byte-budget enforcement and Firestore write
+    // it is stripped before byte-budget enforcement and Firestore write, and payload_checksum is
+    // recomputed over the stripped payload_json while copying keys prototype-safely.
     const payloadWithEmbeddedMedia = JSON.stringify({
       ...graph,
       media: {
@@ -699,11 +701,12 @@ describe("FirestoreSyncAdapter", () => {
           data_base64: hugeBase64,
         },
       },
-    });
+    }).replace("{", '{"__proto__":{"polluted":true},');
     const pushRes2 = await adapter.pushRemoteState(
       createPushInput({
         snapshot: snapshotWithMedia,
         payload_json: payloadWithEmbeddedMedia,
+        payload_checksum: VALID_CHECKSUM,
         expected_remote_revision: 1,
       }),
     );
@@ -712,6 +715,10 @@ describe("FirestoreSyncAdapter", () => {
     expect(written2).toBeDefined();
     expect("media" in (written2 ?? {})).toBe(false);
     expect(String(written2?.payload_json ?? "")).not.toContain(hugeBase64);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    const expectedRecomputedChecksum = await sha256Hex(String(written2?.payload_json ?? ""));
+    expect(written2?.payload_checksum).toBe(expectedRecomputedChecksum);
+    expect(written2?.payload_checksum).not.toBe(VALID_CHECKSUM);
     expect(Object.keys(written2 ?? {}).sort()).toEqual([
       "exported_at",
       "payload_checksum",

@@ -655,4 +655,61 @@ describe("importMediaOnlyFromBackupJson", () => {
     goodStore.close();
     multiTargetStore.close();
   });
+
+  it("AC-14: encodes and decodes multi-chunk (>30 KiB) floor plan images accurately across btoa and pure fallback", async () => {
+    // 31,000 bytes crosses multiple 12 KiB chunks with non-multiple-of-3 trailing bytes
+    const largeBytes = makeImageBytes(31_000, 17);
+    const largeSha = await sha256OfBytes(largeBytes);
+    const store = new InMemoryBlueprintMediaStore({ clock: () => FIXED_TIME });
+    await store.put(
+      { id: "m-large", sha256: largeSha, mime: "image/png" },
+      new Blob([largeBytes], { type: "image/png" }),
+    );
+    const env = createSnapshotEnvelope(
+      makeGraphWithFloors([makeFloorPlan("f-large", "m-large", largeSha, largeBytes.byteLength)]),
+      FIXED_TIME,
+    );
+
+    const exportedBtoa = await buildExportEnvelopeWithMedia(env, store, {
+      includeFloorPlans: true,
+    });
+    expect(exportedBtoa.ok).toBe(true);
+    if (!exportedBtoa.ok) return;
+
+    // Also test pure-TS chunked fallback when globalThis.btoa is absent
+    const originalBtoa = globalThis.btoa;
+    Object.defineProperty(globalThis, "btoa", { value: undefined, configurable: true });
+    let exportedFallbackBase64 = "";
+    try {
+      const exportedFallback = await buildExportEnvelopeWithMedia(env, store, {
+        includeFloorPlans: true,
+      });
+      expect(exportedFallback.ok).toBe(true);
+      if (exportedFallback.ok) {
+        exportedFallbackBase64 =
+          exportedFallback.value.envelope.media?.["m-large"]?.data_base64 ?? "";
+      }
+    } finally {
+      Object.defineProperty(globalThis, "btoa", { value: originalBtoa, configurable: true });
+    }
+
+    expect(exportedFallbackBase64).toBe(
+      exportedBtoa.value.envelope.media?.["m-large"]?.data_base64,
+    );
+
+    const targetStore = new InMemoryBlueprintMediaStore({ clock: () => FIXED_TIME });
+    const hydrated = await hydrateImportedMedia(exportedBtoa.value.envelope, targetStore);
+    expect(hydrated).toEqual(
+      ok({ imported_ids: ["m-large"], missing_or_mismatched_floor_ids: [] }),
+    );
+    const restored = await targetStore.get("m-large");
+    expect(restored.ok).toBe(true);
+    if (restored.ok && restored.value !== null) {
+      expect(restored.value.byte_size).toBe(largeBytes.byteLength);
+      expect(restored.value.sha256).toBe(largeSha);
+    }
+
+    store.close();
+    targetStore.close();
+  });
 });

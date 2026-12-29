@@ -8,12 +8,12 @@ import {
 import type { CasaOpsGraph, EntityId, FloorPlan, MediaMimeType } from "../domain/types";
 import {
   type BlueprintMediaStore,
-  computeBytesSha256Hex,
   type MediaStoreError,
   type MediaStoreErrorCode,
   readBlobBytes,
   type StoredMediaRecord,
 } from "./blueprintMediaStore";
+import { sha256BytesHex } from "./checksum";
 
 export const MEDIA_EXPORT_WARN_BYTES = 25 * 1024 * 1024;
 export const MEDIA_EXPORT_MAX_BYTES = 100 * 1024 * 1024;
@@ -43,6 +43,9 @@ const ALLOWED_MEDIA_MIMES: ReadonlySet<string> = new Set<MediaMimeType>([
 ]);
 const SHA256_LOWER_HEX_REGEX = /^[0-9a-f]{64}$/;
 
+// 12 KiB chunk size: divisible by 3 (zero intermediate base64 padding) and safe under JS engine argument limits.
+const BASE64_ENCODE_CHUNK_BYTES = 12 * 1024;
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
@@ -60,8 +63,10 @@ function setOwnEntry<T>(record: Record<EntityId, T>, key: EntityId, value: T): v
   });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunks: string[] = [];
+function bytesToBase64PureChunk(bytes: Uint8Array): string {
+  const outLen = Math.ceil(bytes.length / 3) * 4;
+  const codes = new Array<number>(outLen);
+  let outIdx = 0;
   const len = bytes.length;
   for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i] ?? 0;
@@ -69,15 +74,34 @@ function bytesToBase64(bytes: Uint8Array): string {
     const has2 = i + 2 < len;
     const b1 = has1 ? (bytes[i + 1] ?? 0) : 0;
     const b2 = has2 ? (bytes[i + 2] ?? 0) : 0;
-
     const triplet = (b0 << 16) | (b1 << 8) | b2;
-    const c0 = BASE64_ALPHABET[(triplet >>> 18) & 0x3f] ?? "";
-    const c1 = BASE64_ALPHABET[(triplet >>> 12) & 0x3f] ?? "";
-    const c2 = has1 ? (BASE64_ALPHABET[(triplet >>> 6) & 0x3f] ?? "") : "=";
-    const c3 = has2 ? (BASE64_ALPHABET[triplet & 0x3f] ?? "") : "=";
-    chunks.push(c0 + c1 + c2 + c3);
+    codes[outIdx] = BASE64_ALPHABET.charCodeAt((triplet >>> 18) & 0x3f);
+    codes[outIdx + 1] = BASE64_ALPHABET.charCodeAt((triplet >>> 12) & 0x3f);
+    codes[outIdx + 2] = has1 ? BASE64_ALPHABET.charCodeAt((triplet >>> 6) & 0x3f) : 61;
+    codes[outIdx + 3] = has2 ? BASE64_ALPHABET.charCodeAt(triplet & 0x3f) : 61;
+    outIdx += 4;
   }
-  return chunks.join("");
+  return String.fromCharCode(...codes);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (bytes.length === 0) {
+    return "";
+  }
+  const hasBtoa = typeof globalThis.btoa === "function";
+  const parts: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += BASE64_ENCODE_CHUNK_BYTES) {
+    const slice = bytes.subarray(
+      offset,
+      Math.min(offset + BASE64_ENCODE_CHUNK_BYTES, bytes.length),
+    );
+    if (hasBtoa) {
+      parts.push(globalThis.btoa(String.fromCharCode(...slice)));
+    } else {
+      parts.push(bytesToBase64PureChunk(slice));
+    }
+  }
+  return parts.join("");
 }
 
 function decodeBase64ToBytes(rawBase64: string): Uint8Array<ArrayBuffer> | null {
@@ -314,7 +338,7 @@ export async function buildExportEnvelopeWithMedia(
       return bytesRes;
     }
     const bytes = bytesRes.value;
-    const actualSha256 = await computeBytesSha256Hex(bytes);
+    const actualSha256 = await sha256BytesHex(bytes);
     if (actualSha256 !== record.sha256) {
       return err({
         code: "HASH_MISMATCH",
@@ -376,7 +400,7 @@ export async function hydrateImportedMedia(
       continue;
     }
 
-    const actualSha256 = await computeBytesSha256Hex(decoded);
+    const actualSha256 = await sha256BytesHex(decoded);
     if (actualSha256 !== ref.sha256) {
       missingOrMismatchedFloorIds.push(floor.id);
       continue;
@@ -572,7 +596,7 @@ export async function importMediaOnlyFromBackupJson(
       continue;
     }
 
-    const actualSha256 = await computeBytesSha256Hex(decoded);
+    const actualSha256 = await sha256BytesHex(decoded);
     if (actualSha256 !== entry.sha256) {
       skippedInvalidHashCount += 1;
       continue;

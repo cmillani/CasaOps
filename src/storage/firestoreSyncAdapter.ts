@@ -9,6 +9,7 @@ import {
   sanitizeSyncActorLabel,
 } from "../domain/syncState";
 import type { CasaOpsGraph } from "../domain/types";
+import { sha256Hex } from "./checksum";
 import {
   type FirebaseClientConfig,
   type FirebaseRuntimeOptions,
@@ -246,8 +247,13 @@ function readPositiveSafeInt(value: unknown): number | null {
 /**
  * Defense-in-depth guard ensuring no top-level `media` property can ever enter
  * Firestore payload byte-budget checks or `households/{id}/state/current`.
+ * Copies surviving keys onto a null-prototype object via `Object.defineProperty`
+ * so keys like `"__proto__"` cannot trigger prototype pollution.
  */
-function stripTopLevelMediaFromPayloadJson(payloadJson: string): string {
+function stripTopLevelMediaFromPayloadJson(payloadJson: string): {
+  readonly payload_json: string;
+  readonly stripped: boolean;
+} {
   try {
     const parsed: unknown = JSON.parse(payloadJson);
     if (
@@ -256,18 +262,29 @@ function stripTopLevelMediaFromPayloadJson(payloadJson: string): string {
       !Array.isArray(parsed) &&
       Object.hasOwn(parsed, "media")
     ) {
-      const rest: Record<string, unknown> = {};
+      const rest = Object.create(null) as Record<string, unknown>;
       for (const [key, value] of Object.entries(parsed)) {
         if (key !== "media") {
-          rest[key] = value;
+          Object.defineProperty(rest, key, {
+            value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
         }
       }
-      return canonicalStringify(rest);
+      return {
+        payload_json: canonicalStringify(rest),
+        stripped: true,
+      };
     }
   } catch {
     // Non-JSON payload_json strings pass through unchanged for downstream size/error checks.
   }
-  return payloadJson;
+  return {
+    payload_json: payloadJson,
+    stripped: false,
+  };
 }
 
 async function defaultSdkLoader(): Promise<FirebaseSdkModules> {
@@ -610,7 +627,8 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
       exported_at: input.snapshot.exported_at,
       payload: input.snapshot.payload,
     };
-    const sanitizedPayloadJson = stripTopLevelMediaFromPayloadJson(input.payload_json);
+    const { payload_json: sanitizedPayloadJson, stripped: mediaStripped } =
+      stripTopLevelMediaFromPayloadJson(input.payload_json);
 
     const sizeCheck = classifyCloudSyncPayloadSize(sanitizedPayloadJson);
     if (sizeCheck.status === "too_large") {
@@ -622,6 +640,9 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
       });
     }
 
+    const sanitizedPayloadChecksum = mediaStripped
+      ? await sha256Hex(sanitizedPayloadJson)
+      : input.payload_checksum;
     const sanitizedLabel = sanitizeSyncActorLabel(input.updated_by_label);
 
     try {
@@ -697,7 +718,7 @@ class FirestoreSyncAdapter implements SyncAdapter<CasaOpsGraph> {
           schema_version: sanitizedSnapshot.schema_version,
           revision: nextRevision,
           exported_at: sanitizedSnapshot.exported_at,
-          payload_checksum: input.payload_checksum,
+          payload_checksum: sanitizedPayloadChecksum,
           payload_json: sanitizedPayloadJson,
           updated_at: input.updated_at,
           updated_by_uid: input.updated_by_uid,
