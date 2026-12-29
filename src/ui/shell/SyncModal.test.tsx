@@ -848,33 +848,305 @@ describe("SyncModal", () => {
       expect(closeSyncModal).not.toHaveBeenCalled();
     });
 
-    it("clears busy state and surfaces inline role=alert when household_select fails", async () => {
+    it("keeps SyncModal mounted with inline role=alert when household_select transitions through syncing into offline_pending/error (isSyncModalOpen=false), supports retry, and dismisses via X/Escape", async () => {
       const user = userEvent.setup();
-      const selectSyncHousehold = vi.fn(async () => false);
+      const gate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const selectSyncHousehold = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            gate.resolve = resolve;
+          }),
+      );
       const closeSyncModal = vi.fn();
-      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => ({
+      let latestSnapshot: SyncStateSnapshot = {
         ...DEFAULT_UNCONFIGURED_SYNC_STATE,
         status: "household_select",
-        last_error: { code: "NETWORK_ERROR", message: "Connection timed out while linking." },
-      }));
+        available_households: [
+          { household_id: "home_1", name: "North House", member_count: 2 },
+          { household_id: "home_2", name: "Lake Cabin", member_count: 1 },
+        ],
+      };
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => latestSnapshot);
 
-      renderModal(
-        { selectSyncHousehold, closeSyncModal, getLatestSyncSnapshot },
-        {
-          status: "household_select",
-          available_households: [{ household_id: "home_1", name: "North House", member_count: 2 }],
-        },
+      const appCtx = createMockAppContext();
+      const baseSyncCtx: CasaOpsSyncContextValue = {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+        isConfigured: true,
+        isSignedIn: true,
+        isSyncModalOpen: true,
+        syncModalMode: "auto",
+        selectSyncHousehold,
+        closeSyncModal,
+        getLatestSyncSnapshot,
+        sync: latestSnapshot,
+      };
+
+      const { rerender } = render(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
       );
 
       await user.click(screen.getByRole("button", { name: /North House/i }));
+      expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
 
+      // Provider moves to syncing and sets isSyncModalOpen = false (syncModalMode = null)
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: { ...baseSyncCtx.sync, status: "syncing" },
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText("Connecting to North House…")).toBeTruthy();
+
+      // Pull fails/times out -> status settles to offline_pending with isSyncModalOpen still false
+      latestSnapshot = {
+        ...baseSyncCtx.sync,
+        status: "offline_pending",
+        last_error: { code: "NETWORK_ERROR", message: "Connection timed out while linking." },
+      };
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: latestSnapshot,
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      gate.resolve?.(false);
+
+      // Modal stays mounted with aria-busy="false", shows inline role="alert", and allows picking another household
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("Connection timed out while linking.");
       expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
-      expect(
-        (screen.getByRole("button", { name: /North House/i }) as HTMLButtonElement).disabled,
-      ).toBe(false);
+      const cabinBtn = screen.getByRole("button", { name: /Lake Cabin/i }) as HTMLButtonElement;
+      expect(cabinBtn.disabled).toBe(false);
       expect(closeSyncModal).not.toHaveBeenCalled();
+
+      // User can pick another household after failure
+      await user.click(cabinBtn);
+      expect(selectSyncHousehold).toHaveBeenLastCalledWith("home_2");
+      expect(screen.getByText("Connecting to Lake Cabin…")).toBeTruthy();
+
+      // Fail second attempt into error so we can verify X / Escape dismiss cleanly unmounts pinned view
+      latestSnapshot = {
+        ...baseSyncCtx.sync,
+        status: "error",
+        last_error: { code: "NETWORK_ERROR", message: "Lake Cabin unreachable." },
+      };
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: latestSnapshot,
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      gate.resolve?.(false);
+      await screen.findByText(/Lake Cabin unreachable\./i);
+
+      // Dismiss via X clears pinned view and closes cleanly
+      await user.click(screen.getByRole("button", { name: /Close dialog/i }));
+      expect(closeSyncModal).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("keeps SyncModal mounted with inline role=alert when Check Again fails into offline_pending/error (isSyncModalOpen=false) and dismisses on Escape", async () => {
+      const user = userEvent.setup();
+      const gate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const checkSyncAccessAgain = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            gate.resolve = resolve;
+          }),
+      );
+      const closeSyncModal = vi.fn();
+      let latestSnapshot: SyncStateSnapshot = {
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "access_pending",
+        user: {
+          uid: "uid-synthetic-123",
+          display_name: "Jordan Lee",
+          email: "jordan@example.test",
+        },
+      };
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => latestSnapshot);
+
+      const appCtx = createMockAppContext();
+      const baseSyncCtx: CasaOpsSyncContextValue = {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+        isConfigured: true,
+        isSignedIn: true,
+        isSyncModalOpen: true,
+        syncModalMode: "auto",
+        checkSyncAccessAgain,
+        closeSyncModal,
+        getLatestSyncSnapshot,
+        sync: latestSnapshot,
+      };
+
+      const { rerender } = render(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: /Check Again/i }));
+      expect(screen.getByText("Checking household access…")).toBeTruthy();
+
+      // Provider transitions to connecting with isSyncModalOpen=false
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: { ...baseSyncCtx.sync, status: "connecting" },
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+
+      // Check fails into error with isSyncModalOpen still false
+      latestSnapshot = {
+        ...baseSyncCtx.sync,
+        status: "error",
+        last_error: {
+          code: "NETWORK_ERROR",
+          message: "Could not reach Cloud Sync to verify access.",
+        },
+      };
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: latestSnapshot,
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      gate.resolve?.(false);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Could not reach Cloud Sync to verify access.");
+      expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+      expect(screen.queryByText(/Still waiting for access/i)).toBeNull();
+      expect(
+        (screen.getByRole("button", { name: /Check Again/i }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+
+      await user.keyboard("{Escape}");
+      expect(closeSyncModal).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("keeps SyncModal mounted with inline role=alert when resolveSyncWithCloud returns false into error (isSyncModalOpen=false) and dismisses via Decide Later", async () => {
+      const user = userEvent.setup();
+      const gate: { resolve: ((ok: boolean) => void) | null } = { resolve: null };
+      const resolveSyncWithCloud = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            gate.resolve = resolve;
+          }),
+      );
+      const decideLaterSyncConflict = vi.fn();
+      const conflict = makeConflict({ kind: "concurrent_conflict" });
+      let latestSnapshot: SyncStateSnapshot = {
+        ...DEFAULT_UNCONFIGURED_SYNC_STATE,
+        status: "conflict",
+        conflict,
+      };
+      const getLatestSyncSnapshot = vi.fn<() => SyncStateSnapshot>(() => latestSnapshot);
+
+      const appCtx = createMockAppContext();
+      const baseSyncCtx: CasaOpsSyncContextValue = {
+        ...DEFAULT_UNCONFIGURED_SYNC_CONTEXT,
+        isConfigured: true,
+        isSignedIn: true,
+        isSyncModalOpen: true,
+        syncModalMode: "auto",
+        resolveSyncWithCloud,
+        decideLaterSyncConflict,
+        getLatestSyncSnapshot,
+        sync: latestSnapshot,
+      };
+
+      const { rerender } = render(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider value={baseSyncCtx}>
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: /Use Cloud Version/i }));
+      expect(
+        screen.getByText("Saving undo copy in Data & Sync and updating from Cloud…"),
+      ).toBeTruthy();
+
+      latestSnapshot = {
+        ...baseSyncCtx.sync,
+        status: "error",
+        conflict: null,
+        last_error: { code: "NETWORK_ERROR", message: "Failed to download cloud household." },
+      };
+      rerender(
+        <CasaOpsAppContext.Provider value={appCtx}>
+          <CasaOpsSyncContext.Provider
+            value={{
+              ...baseSyncCtx,
+              isSyncModalOpen: false,
+              syncModalMode: null,
+              sync: latestSnapshot,
+            }}
+          >
+            <SyncModal />
+          </CasaOpsSyncContext.Provider>
+        </CasaOpsAppContext.Provider>,
+      );
+      gate.resolve?.(false);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Failed to download cloud household.");
+      expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+
+      await user.click(screen.getByRole("button", { name: /Decide Later/i }));
+      expect(decideLaterSyncConflict).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("renders standardized StageStatusPanel and inline spinner across Check Again, Upload, Compare, and Sign Out actions plus slow-wait hint", async () => {

@@ -908,8 +908,8 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(cancelSignIn).toHaveBeenCalledTimes(1);
     unmount();
 
-    // Case 2: status === "connecting" with activity_phase === "signing_in"
-    renderMenuWithSync(
+    // Case 2: status === "connecting" with activity_phase === "signing_in" and user === null
+    const { unmount: unmountConnectingNoUser } = renderMenuWithSync(
       { cancelSignIn },
       { status: "connecting", activity_phase: "signing_in", user: null },
       { graph },
@@ -919,6 +919,22 @@ describe("DataBackupMenu (Cloud Sync configured)", () => {
     expect(screen.getByText("Waiting for Google sign-in…")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^Cancel$/i }));
     expect(cancelSignIn).toHaveBeenCalledTimes(2);
+    unmountConnectingNoUser();
+
+    // Case 3: when user !== null (already signed in), Cancel is omitted because cancelSignIn() is a no-op
+    renderMenuWithSync(
+      { cancelSignIn, isSignedIn: true },
+      {
+        status: "connecting",
+        activity_phase: "signing_in",
+        user: { uid: "u1", display_name: "Jordan Lee", email: "jordan@example.test" },
+      },
+      { graph },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Waiting for Google sign-in" }));
+    expect(screen.queryByRole("button", { name: /^Cancel$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /Sign Out/i })).toBeTruthy();
   });
 
   it("opens popover programmatically when dataBackupMenuOpenRequestSeq increments past initial mount value", () => {

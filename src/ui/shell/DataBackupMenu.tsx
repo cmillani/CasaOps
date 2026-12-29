@@ -526,13 +526,15 @@ export function DataBackupMenu({
                 message="Waiting for Google sign-in…"
                 detail={slowSyncDetail}
               />
-              <button
-                type="button"
-                className={`${styles.actionButton} ${styles.mutedButton}`}
-                onClick={cancelSignIn}
-              >
-                Cancel
-              </button>
+              {sync.user === null ? (
+                <button
+                  type="button"
+                  className={`${styles.actionButton} ${styles.mutedButton}`}
+                  onClick={cancelSignIn}
+                >
+                  Cancel
+                </button>
+              ) : null}
             </>
           ) : null}
         </section>
@@ -540,6 +542,7 @@ export function DataBackupMenu({
     }
 
     if (sync.status === "connecting") {
+      const canCancelSignIn = isSigningIn && sync.user === null;
       return (
         <section className={styles.syncSection}>
           <p className={styles.sectionLabel}>Cloud Sync</p>
@@ -557,18 +560,16 @@ export function DataBackupMenu({
               </p>
             ) : null}
           </div>
-          {isSigningIn ? (
+          {canCancelSignIn ? (
             <div className={styles.actionGroup}>
-              {sync.user === null ? (
-                <button
-                  type="button"
-                  className={`${styles.actionButton} ${styles.primaryButton}`}
-                  disabled
-                >
-                  <ProgressSpinner size="sm" />
-                  <span>Signing in…</span>
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className={`${styles.actionButton} ${styles.primaryButton}`}
+                disabled
+              >
+                <ProgressSpinner size="sm" />
+                <span>Signing in…</span>
+              </button>
               <button
                 type="button"
                 className={`${styles.actionButton} ${styles.mutedButton}`}
@@ -693,16 +694,6 @@ export function DataBackupMenu({
               <p className={styles.syncStatusLine}>{statusText}</p>
             )}
           </div>
-
-          {sync.status === "syncing" && isSigningIn ? (
-            <button
-              type="button"
-              className={`${styles.actionButton} ${styles.mutedButton}`}
-              onClick={cancelSignIn}
-            >
-              Cancel
-            </button>
-          ) : null}
 
           {sync.payload_size_status === "warning" ? (
             <div className={styles.sizeWarningBox} role="status">

@@ -264,7 +264,7 @@ export function SyncModal({
     ? resolveModalView(syncModalMode, sync.status, sync.conflict)
     : null;
 
-  const resolvedView = computedView ?? (busy ? pinnedView : null);
+  const resolvedView = computedView ?? (busy || actionError !== null ? pinnedView : null);
   const isVisible = resolvedView !== null;
 
   // Reset local dialog form state whenever opening or switching modes
@@ -277,6 +277,25 @@ export function SyncModal({
     setStillPendingNotice(false);
     setActionError(null);
   }, [resolvedMode]);
+
+  // Clear pinned view when computedView takes over or sync settles to an idle/connected state
+  useEffect(() => {
+    if (busy) {
+      return;
+    }
+    if (
+      sync.status === "synced" ||
+      sync.status === "local_only" ||
+      sync.status === "unconfigured"
+    ) {
+      setPinnedView(null);
+      setActionError(null);
+      return;
+    }
+    if (computedView !== null) {
+      setPinnedView(null);
+    }
+  }, [busy, computedView, sync.status]);
 
   // 5-second slow-wait reassurance timer while busy
   useEffect(() => {
@@ -303,16 +322,43 @@ export function SyncModal({
     };
   }, []);
 
+  const handleCloseModal = useCallback(() => {
+    if (busy) {
+      return;
+    }
+    setPinnedView(null);
+    setActionError(null);
+    closeSyncModal();
+  }, [busy, closeSyncModal]);
+
+  const handleDecideLater = useCallback(() => {
+    if (busy) {
+      return;
+    }
+    setPinnedView(null);
+    setActionError(null);
+    decideLaterSyncConflict();
+  }, [busy, decideLaterSyncConflict]);
+
+  const handleOpenSignOut = useCallback(() => {
+    if (busy) {
+      return;
+    }
+    setPinnedView(null);
+    setActionError(null);
+    openSyncModal("sign_out");
+  }, [busy, openSyncModal]);
+
   const handleDismiss = useCallback(() => {
     if (busy || resolvedView === null) {
       return;
     }
     if (resolvedView.mode === "upload" || resolvedView.mode === "compare") {
-      decideLaterSyncConflict();
+      handleDecideLater();
     } else {
-      closeSyncModal();
+      handleCloseModal();
     }
-  }, [busy, resolvedView, decideLaterSyncConflict, closeSyncModal]);
+  }, [busy, resolvedView, handleDecideLater, handleCloseModal]);
 
   // Save opener focus once on open and restore it on close (never overwritten across mode switches)
   useEffect(() => {
@@ -405,9 +451,20 @@ export function SyncModal({
     setBusy(true);
     setActiveAction(nextAction);
     setActionError(null);
+    let keepPinned = false;
     try {
-      await action();
+      const ok = await action();
+      const latest = getLatestSyncSnapshot();
+      if (!ok && latest.status !== "initial_link" && latest.status !== "conflict") {
+        if (latest.status === "error" || latest.status === "offline_pending") {
+          keepPinned = true;
+        }
+        setActionError(
+          latest.last_error?.message ?? "Cloud Sync request failed. Please try again.",
+        );
+      }
     } catch (error) {
+      keepPinned = true;
       setActionError(
         error instanceof Error && error.message.length > 0
           ? error.message
@@ -416,7 +473,9 @@ export function SyncModal({
     } finally {
       setBusy(false);
       setActiveAction(null);
-      setPinnedView(null);
+      if (!keepPinned) {
+        setPinnedView(null);
+      }
     }
   };
 
@@ -428,17 +487,20 @@ export function SyncModal({
     setBusy(true);
     setActiveAction({ kind: "select_household", householdId, householdName });
     setActionError(null);
+    let keepPinned = false;
     try {
       const ok = await selectSyncHousehold(householdId);
       const latest = getLatestSyncSnapshot();
       if (ok && latest.status === "synced") {
         closeSyncModal();
       } else if (!ok && latest.status !== "initial_link" && latest.status !== "conflict") {
+        keepPinned = true;
         setActionError(
           latest.last_error?.message ?? `Could not connect to ${householdName}. Please try again.`,
         );
       }
     } catch (error) {
+      keepPinned = true;
       setActionError(
         error instanceof Error && error.message.length > 0
           ? error.message
@@ -447,7 +509,9 @@ export function SyncModal({
     } finally {
       setBusy(false);
       setActiveAction(null);
-      setPinnedView(null);
+      if (!keepPinned) {
+        setPinnedView(null);
+      }
     }
   };
 
@@ -457,12 +521,31 @@ export function SyncModal({
     setActiveAction({ kind: "check_access" });
     setActionError(null);
     setStillPendingNotice(false);
+    let keepPinned = false;
     try {
       const okRes = await checkSyncAccessAgain();
-      if (okRes) {
+      const latest = getLatestSyncSnapshot();
+      if (
+        okRes &&
+        (latest.status === "access_pending" ||
+          (latest.status === "unconfigured" && sync.status === "access_pending"))
+      ) {
         setStillPendingNotice(true);
+      } else if (okRes && latest.status === "synced") {
+        closeSyncModal();
+      } else if (
+        !okRes &&
+        latest.status !== "household_select" &&
+        latest.status !== "initial_link" &&
+        latest.status !== "conflict"
+      ) {
+        keepPinned = true;
+        setActionError(
+          latest.last_error?.message ?? "Could not check household access. Please try again.",
+        );
       }
     } catch (error) {
+      keepPinned = true;
       setActionError(
         error instanceof Error && error.message.length > 0
           ? error.message
@@ -471,7 +554,9 @@ export function SyncModal({
     } finally {
       setBusy(false);
       setActiveAction(null);
-      setPinnedView(null);
+      if (!keepPinned) {
+        setPinnedView(null);
+      }
     }
   };
 
@@ -624,7 +709,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => closeSyncModal()}
+                  onClick={handleCloseModal}
                 >
                   Cancel
                 </button>
@@ -669,7 +754,7 @@ export function SyncModal({
                 className={styles.closeButton}
                 aria-label="Close dialog"
                 disabled={busy}
-                onClick={() => closeSyncModal()}
+                onClick={handleCloseModal}
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -747,7 +832,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => openSyncModal("sign_out")}
+                  onClick={handleOpenSignOut}
                 >
                   <LogOut size={16} aria-hidden="true" />
                   <span>Sign Out</span>
@@ -756,7 +841,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => closeSyncModal()}
+                  onClick={handleCloseModal}
                 >
                   <span>Use Offline for Now</span>
                 </button>
@@ -791,7 +876,7 @@ export function SyncModal({
                 className={styles.closeButton}
                 aria-label="Close dialog"
                 disabled={busy}
-                onClick={() => closeSyncModal()}
+                onClick={handleCloseModal}
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -844,7 +929,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => closeSyncModal()}
+                  onClick={handleCloseModal}
                 >
                   <span>Use Offline for Now</span>
                 </button>
@@ -852,7 +937,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => openSyncModal("sign_out")}
+                  onClick={handleOpenSignOut}
                 >
                   <LogOut size={16} aria-hidden="true" />
                   <span>Sign Out</span>
@@ -921,7 +1006,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => openSyncModal("sign_out")}
+                  onClick={handleOpenSignOut}
                 >
                   <LogOut size={16} aria-hidden="true" />
                   <span>Sign Out</span>
@@ -930,7 +1015,7 @@ export function SyncModal({
                   type="button"
                   className={styles.button}
                   disabled={busy}
-                  onClick={() => decideLaterSyncConflict()}
+                  onClick={handleDecideLater}
                 >
                   Decide Later
                 </button>
@@ -973,8 +1058,8 @@ export function SyncModal({
             onKeepLocal={() => {
               void runAsync({ kind: "keep_local" }, resolveSyncWithLocal);
             }}
-            onDecideLater={decideLaterSyncConflict}
-            onSignOut={() => openSyncModal("sign_out")}
+            onDecideLater={handleDecideLater}
+            onSignOut={handleOpenSignOut}
             onReloadApp={reloadAppForSync}
           />
         ) : null}
