@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildCalendarViewModel,
   deriveGraphState,
   getFloorUnroomedFixtures,
   getUnmappedOpenItems,
@@ -126,6 +127,38 @@ describe("buildSampleHouseholdGraph", () => {
     expect(graph.edges.targets.length).toBeGreaterThanOrEqual(2);
     expect(getFloorUnroomedFixtures(graph, "sample_floor_ground").length).toBeGreaterThanOrEqual(1);
     expect(getUnmappedOpenItems(graph, derived).length).toBeGreaterThanOrEqual(1);
+
+    // Calendar & Reminders §6 stress scenarios (all relative to today)
+    const calendar = buildCalendarViewModel(graph, derived, {
+      today,
+      window_start: today,
+      filters: { include_completed: true },
+    });
+    expect(calendar.overdue.some((card) => card.primary_kind === "scheduled")).toBe(true);
+    expect(
+      calendar.days[0]?.cards.some(
+        (card) => !card.is_completed && card.primary_kind === "scheduled",
+      ),
+    ).toBe(true);
+    expect(
+      calendar.days[0]?.cards.some(
+        (card) => card.is_completed && card.primary_kind === "scheduled",
+      ),
+    ).toBe(true);
+    expect(
+      calendar.days
+        .slice(1)
+        .some((col) => col.cards.some((card) => !card.is_completed && card.conflict === null)),
+    ).toBe(true);
+    expect(
+      calendar.days.some((col) =>
+        col.cards.some((card) => card.conflict?.kind === "scheduled_before_gate_unlock"),
+      ),
+    ).toBe(true);
+    expect(calendar.further_ahead.count).toBeGreaterThanOrEqual(2);
+    expect(
+      calendar.further_ahead.preview_items.some((item) => item.primary_kind === "scheduled"),
+    ).toBe(true);
   });
 
   it("seeds valid deterministic synthetic PNG media matching Sample Household FloorPlan sha256 hashes", async () => {

@@ -64,6 +64,17 @@ export {
   requestPersistentStorage,
   type StorageEstimateResult,
 } from "./persistentStorage";
+export {
+  clearReminderLedger,
+  DEFAULT_LOCAL_REMINDER_PREFERENCES,
+  REMINDER_LEDGER_STORAGE_KEY,
+  REMINDER_PREFS_STORAGE_KEY,
+  type ReminderDailyLedger,
+  readReminderLedger,
+  readReminderPreferences,
+  writeReminderLedger,
+  writeReminderPreferences,
+} from "./reminderPreferences";
 export type {
   ApplyRemoteSnapshotOptions,
   ApplyRemoteSnapshotResult,

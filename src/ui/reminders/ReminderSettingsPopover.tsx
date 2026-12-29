@@ -1,7 +1,9 @@
 import type React from "react";
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ReminderPreferences } from "../../domain/types";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
+import { useIsDesktop } from "../state/context";
 import styles from "./ReminderSettingsPopover.module.css";
 
 export type BrowserNotificationPermissionState = NotificationPermission | "unsupported";
@@ -16,6 +18,12 @@ export interface ReminderSettingsPopoverProps {
   readonly onToggleBrowserAlerts: (nextEnabled: boolean) => Promise<void>;
   readonly onTestBrowserAlert: () => void;
   readonly statusMessage?: string | null;
+}
+
+interface DesktopPopoverGeometry {
+  readonly top: number;
+  readonly right: number;
+  readonly maxHeight: number;
 }
 
 const DENIED_PERMISSION_NOTE =
@@ -42,6 +50,8 @@ export function ReminderSettingsPopover({
   const leadDaysName = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [isToggling, setIsToggling] = useState(false);
+  const isDesktop = useIsDesktop();
+  const [desktopGeometry, setDesktopGeometry] = useState<DesktopPopoverGeometry | null>(null);
 
   useDismissiblePopover({
     isOpen: open,
@@ -50,6 +60,50 @@ export function ReminderSettingsPopover({
     onDismiss: onClose,
     returnFocusOnEscapeRef: triggerRef,
   });
+
+  const measureDesktopGeometry = useCallback(() => {
+    if (!isDesktop || typeof window === "undefined") {
+      setDesktopGeometry(null);
+      return;
+    }
+    const triggerEl = triggerRef.current;
+    const viewportWidth = window.innerWidth || 1280;
+    const viewportHeight = window.innerHeight || 800;
+    if (triggerEl === null) {
+      setDesktopGeometry({
+        top: 64,
+        right: 16,
+        maxHeight: Math.max(240, viewportHeight - 80),
+      });
+      return;
+    }
+    const rect = triggerEl.getBoundingClientRect();
+    const hasRect = rect.width > 0 || rect.height > 0;
+    const top = hasRect ? Math.max(8, Math.round(rect.bottom + 8)) : 64;
+    const right = hasRect ? Math.max(12, Math.round(viewportWidth - rect.right)) : 16;
+    const maxHeight = Math.max(240, Math.round(viewportHeight - top - 16));
+    setDesktopGeometry({ top, right, maxHeight });
+  }, [isDesktop, triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!open || !isDesktop) {
+      setDesktopGeometry(null);
+      return;
+    }
+    measureDesktopGeometry();
+  }, [open, isDesktop, measureDesktopGeometry]);
+
+  useEffect(() => {
+    if (!open || !isDesktop || typeof window === "undefined") {
+      return;
+    }
+    window.addEventListener("resize", measureDesktopGeometry);
+    window.addEventListener("scroll", measureDesktopGeometry, true);
+    return () => {
+      window.removeEventListener("resize", measureDesktopGeometry);
+      window.removeEventListener("scroll", measureDesktopGeometry, true);
+    };
+  }, [open, isDesktop, measureDesktopGeometry]);
 
   if (!open) {
     return null;
@@ -67,10 +121,25 @@ export function ReminderSettingsPopover({
     });
   };
 
-  return (
+  const panelStyle: React.CSSProperties | undefined =
+    isDesktop && desktopGeometry !== null
+      ? {
+          top: `${desktopGeometry.top}px`,
+          right: `${desktopGeometry.right}px`,
+          maxHeight: `${desktopGeometry.maxHeight}px`,
+        }
+      : undefined;
+
+  const popoverNode = (
     <>
       <div className={styles.backdrop} aria-hidden="true" />
-      <div ref={panelRef} className={styles.panel} role="dialog" aria-labelledby={headingId}>
+      <div
+        ref={panelRef}
+        className={styles.panel}
+        style={panelStyle}
+        role="dialog"
+        aria-labelledby={headingId}
+      >
         <div className={styles.header}>
           <h2 id={headingId} className={styles.title}>
             Reminder settings
@@ -224,4 +293,6 @@ export function ReminderSettingsPopover({
       </div>
     </>
   );
+
+  return typeof document !== "undefined" ? createPortal(popoverNode, document.body) : popoverNode;
 }

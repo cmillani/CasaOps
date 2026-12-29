@@ -15,7 +15,9 @@ describe("hashRouter pure parsing & serialization", () => {
       const parsed = parseHashRoute(raw);
       expect(parsed.route).toEqual({
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -30,7 +32,9 @@ describe("hashRouter pure parsing & serialization", () => {
       const parsedDefault = parseHashRoute(raw);
       expect(parsedDefault.route).toEqual({
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -41,7 +45,9 @@ describe("hashRouter pure parsing & serialization", () => {
       const parsedFallback = parseHashRoute(`${raw}?inspect=bundle_1`, "bundles");
       expect(parsedFallback.route).toEqual({
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "bundles",
         inspectId: "bundle_1",
         graphFocusId: null,
@@ -55,7 +61,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/do-now")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -66,7 +74,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/waiting")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "waiting",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -77,7 +87,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/blocked?inspect=task_123")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "blocked",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "task_123",
         graphFocusId: null,
@@ -89,7 +101,9 @@ describe("hashRouter pure parsing & serialization", () => {
       expect(parseHashRoute(`#/explore/${perspective}`)).toEqual({
         route: {
           pillar: "explore",
+          focusMode: "queues",
           focusSegment: "do-now",
+          calendarStart: null,
           explorePerspective: perspective,
           inspectId: null,
           graphFocusId: null,
@@ -101,7 +115,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/explore/bundles?inspect=bundle_glazing")).toEqual({
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "bundles",
         inspectId: "bundle_glazing",
         graphFocusId: null,
@@ -112,7 +128,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?inspect=gate_9")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "gate_9",
         graphFocusId: null,
@@ -126,7 +144,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -137,7 +157,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?focus=task_glazing_quotes")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: "task_glazing_quotes",
@@ -148,7 +170,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?focus=space_bath_1&mode=canvas")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: "space_bath_1",
@@ -159,7 +183,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?focus=space_bath_1&mode=lineage&inspect=deliv_shower")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_shower",
         graphFocusId: "space_bath_1",
@@ -172,7 +198,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?focus=space_bath_1&mode=map")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: "space_bath_1",
@@ -183,7 +211,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?mode=chain")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -196,7 +226,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/graph?focus=&mode=bogus")).toEqual({
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -209,7 +241,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/do-now?focus=task_1&mode=canvas")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -220,7 +254,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/explore/spaces?focus=space_1&mode=lineage&inspect=space_1")).toEqual({
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "space_1",
         graphFocusId: null,
@@ -234,7 +270,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/waiting?inspect=")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "waiting",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -245,7 +283,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(parseHashRoute("#/focus/do-now?extra=1&inspect=task_1")).toEqual({
       route: {
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "task_1",
         graphFocusId: null,
@@ -259,7 +299,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(
       serializeHashRoute({
         pillar: "focus",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: "task_ignored",
@@ -269,7 +311,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(
       serializeHashRoute({
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "waiting",
+        calendarStart: null,
         explorePerspective: "contacts",
         inspectId: "contact_1",
         graphFocusId: "space_ignored",
@@ -279,7 +323,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(
       serializeHashRoute({
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "blocked",
+        calendarStart: null,
         explorePerspective: "gates",
         inspectId: "task_a b",
         graphFocusId: null,
@@ -289,7 +335,9 @@ describe("hashRouter pure parsing & serialization", () => {
     expect(
       serializeHashRoute({
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_1",
         graphFocusId: "space_bath 1",
@@ -337,7 +385,9 @@ describe("useHashRouter hook", () => {
 
     expect(result.current.route).toEqual({
       pillar: "focus",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: null,
@@ -359,7 +409,9 @@ describe("useHashRouter hook", () => {
 
     expect(result.current.route).toEqual({
       pillar: "explore",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "bundles",
       inspectId: "bundle_glazing",
       graphFocusId: null,
@@ -591,7 +643,9 @@ describe("useHashRouter hook", () => {
     });
     expect(result.current.route).toEqual({
       pillar: "focus",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: null,
@@ -609,7 +663,9 @@ describe("useHashRouter hook", () => {
 
     expect(result.current.route).toEqual({
       pillar: "graph",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: "space_bath_1",
@@ -800,7 +856,9 @@ describe("useHashRouter hook", () => {
     expect(parsedBare.needsNormalization).toBe(false);
     expect(parsedBare.route).toEqual({
       pillar: "explore",
+      focusMode: "queues",
       focusSegment: "do-now",
+      calendarStart: null,
       explorePerspective: "spaces",
       inspectId: null,
       graphFocusId: null,
@@ -846,5 +904,165 @@ describe("useHashRouter hook", () => {
     });
     expect(window.location.hash).toBe("#/explore/spaces");
     expect(result.current.route.spaceViewMode).toBeUndefined();
+  });
+
+  it("parses, serializes, and normalizes #/focus/calendar routes with ?start= and ?inspect= (AC-3)", () => {
+    expect(parseHashRoute("#/focus/calendar")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    expect(parseHashRoute("#/focus/calendar?start=2026-05-12")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: "2026-05-12",
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    expect(parseHashRoute("#/focus/calendar?inspect=task_visit_1")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: "task_visit_1",
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    expect(parseHashRoute("#/focus/calendar?start=2026-05-12&inspect=task_visit_1")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: "2026-05-12",
+        explorePerspective: "spaces",
+        inspectId: "task_visit_1",
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    // Invalid ?start= normalizes cleanly while preserving valid ?inspect=
+    expect(parseHashRoute("#/focus/calendar?start=2026-02-30&inspect=task_visit_1")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: "task_visit_1",
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: true,
+    });
+
+    expect(parseHashRoute("#/focus/calendar?start=not-a-date")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: true,
+    });
+
+    expect(
+      serializeHashRoute({
+        pillar: "focus",
+        focusMode: "calendar",
+        focusSegment: "waiting",
+        calendarStart: "2026-05-18",
+        explorePerspective: "spaces",
+        inspectId: "task_1",
+        graphFocusId: null,
+        graphMode: null,
+      }),
+    ).toBe("#/focus/calendar?start=2026-05-18&inspect=task_1");
+  });
+
+  it("normalizes invalid ?start= via replaceState (not pushState) while preserving ?inspect=, and restores last Focus segment on Calendar -> Queues (AC-3)", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/CasaOps/#/focus/calendar?start=2026-99-99&inspect=task_42",
+    );
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const pushSpy = vi.spyOn(window.history, "pushState");
+
+    const { result, unmount } = renderHook(() => useHashRouter());
+
+    expect(result.current.route.pillar).toBe("focus");
+    expect(result.current.route.focusMode).toBe("calendar");
+    expect(result.current.route.calendarStart).toBeNull();
+    expect(result.current.route.inspectId).toBe("task_42");
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/focus/calendar?inspect=task_42");
+    unmount();
+
+    // Visit Waiting -> switch to Calendar -> change window start -> switch back to Queues restores Waiting
+    window.history.replaceState(null, "", "/CasaOps/#/focus/do-now");
+    const { result: flow } = renderHook(() => useHashRouter());
+
+    act(() => {
+      flow.current.navigateFocusSegment("waiting");
+    });
+    expect(window.location.hash).toBe("#/focus/waiting");
+
+    act(() => {
+      flow.current.navigateFocusCalendar();
+    });
+    expect(flow.current.route.focusMode).toBe("calendar");
+    expect(flow.current.route.focusSegment).toBe("waiting");
+    expect(window.location.hash).toBe("#/focus/calendar");
+
+    act(() => {
+      flow.current.setCalendarStart("2026-05-20", { replace: true });
+    });
+    expect(flow.current.route.calendarStart).toBe("2026-05-20");
+    expect(window.location.hash).toBe("#/focus/calendar?start=2026-05-20");
+
+    act(() => {
+      flow.current.navigateFocusQueues();
+    });
+    expect(flow.current.route.focusMode).toBe("queues");
+    expect(flow.current.route.focusSegment).toBe("waiting");
+    expect(flow.current.route.calendarStart).toBeNull();
+    expect(window.location.hash).toBe("#/focus/waiting");
+
+    // Notification deep-link to Calendar with inspectId
+    act(() => {
+      flow.current.navigateFocusCalendar({ start: null, inspectId: "gate_7" });
+    });
+    expect(flow.current.route.focusMode).toBe("calendar");
+    expect(flow.current.route.inspectId).toBe("gate_7");
+    expect(flow.current.drawerStack).toEqual(["gate_7"]);
+    expect(window.location.hash).toBe("#/focus/calendar?inspect=gate_7");
   });
 });

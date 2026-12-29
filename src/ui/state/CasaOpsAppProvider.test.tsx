@@ -3566,5 +3566,165 @@ describe("CasaOpsAppProvider", () => {
 
       expect(stages).toEqual(["exporting_safety_copy"]);
     });
+
+    it("supports Calendar mutations with atomic Undo, off-week View jump promotion, dated deferral toast, and ledger clear on Clear Local Data (AC-6, AC-7)", async () => {
+      window.localStorage.clear();
+      const adapter = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+
+      let graph = createEmptyGraph();
+      graph = unwrap(
+        createTask(
+          graph,
+          {
+            id: "tk_cal_1",
+            title: "Plumber visit",
+            scheduled_date: FIXED_TODAY,
+            follow_up_date: FIXED_TODAY,
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      graph = unwrap(
+        createTask(
+          graph,
+          {
+            id: "tk_undated_1",
+            title: "Seal grout",
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      graph = unwrap(
+        createGate(
+          graph,
+          {
+            id: "gt_cal_1",
+            title: "Permit Window",
+            unlock_date: FIXED_TODAY,
+            ball_in_court: "none",
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+
+      await seedStorage(adapter, graph);
+
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage: adapter,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+        }),
+      });
+
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // Persist reminder preference & dismiss daily banner in ledger
+      act(() => {
+        result.current.updateReminderPrefs({ scheduled_lead_days: 0 });
+        result.current.dismissDailyReminderBanner();
+      });
+      expect(result.current.reminderPrefs.scheduled_lead_days).toBe(0);
+      expect(result.current.reminderLedger.banner_dismissed).toBe(true);
+
+      // Reschedule coalesced card (target: both) off-week -> includes View <Date> promotion + Undo
+      const fakeTaskCard = {
+        card_id: `tk_cal_1:${FIXED_TODAY}`,
+        entity_id: "tk_cal_1",
+        entity_type: "task" as const,
+        date: FIXED_TODAY,
+        primary_kind: "scheduled" as const,
+        kinds: ["scheduled", "follow_up"] as const,
+        title: "Plumber visit",
+        effective_priority: "P3" as const,
+        is_priority_inherited: false,
+        blast_radius_total: 0,
+        ball_in_court: "me" as const,
+        execution_type: null,
+        is_completed: false,
+        is_blocked: false,
+        is_ready_to_unlock: false,
+        open_child_count: 0,
+        locked_sub_gate_count: 0,
+        is_delegated_gate: false,
+        conflict: null,
+        blocked_context: null,
+        is_overdue: false,
+        is_today: true,
+      };
+
+      expect(
+        await act(async () =>
+          result.current.rescheduleCalendarCard({
+            card: fakeTaskCard,
+            target: "both",
+            nextDate: "2026-04-28",
+          }),
+        ),
+      ).toBe(true);
+      expect(result.current.graph.tasks.tk_cal_1?.scheduled_date).toBe("2026-04-28");
+      expect(result.current.graph.tasks.tk_cal_1?.follow_up_date).toBe("2026-04-28");
+      expect(result.current.refinement?.promotions).toEqual([
+        expect.objectContaining({
+          kind: "jump_calendar_date",
+          calendarDate: "2026-04-28",
+        }),
+      ]);
+
+      // Atomic Undo reverts both fields at once
+      expect(await act(async () => result.current.undoLastAction())).toBe(true);
+      expect(result.current.graph.tasks.tk_cal_1?.scheduled_date).toBe(FIXED_TODAY);
+      expect(result.current.graph.tasks.tk_cal_1?.follow_up_date).toBe(FIXED_TODAY);
+
+      // Clear check-in only (does NOT complete task!)
+      expect(await act(async () => result.current.clearCalendarCheckIn(fakeTaskCard))).toBe(true);
+      expect(result.current.graph.tasks.tk_cal_1?.follow_up_date).toBeNull();
+      expect(result.current.graph.tasks.tk_cal_1?.status).toBe("todo");
+
+      // Schedule existing undated task
+      expect(
+        await act(async () => result.current.scheduleExistingTask("tk_undated_1", FIXED_TODAY)),
+      ).toBe(true);
+      expect(result.current.graph.tasks.tk_undated_1?.scheduled_date).toBe(FIXED_TODAY);
+
+      // Deferring a dated task surfaces the §5.2 Calendar & reminders notice
+      expect(await act(async () => result.current.confirmDeferEntity("tk_cal_1"))).toBe(true);
+      expect(result.current.refinement?.summary).toContain(
+        "Deferred — hidden from Calendar and reminders until resumed.",
+      );
+
+      // Clearing a passive Gate's unlock date keeps Gate locked and notes Passive Watch
+      const fakeGateCard = {
+        ...fakeTaskCard,
+        card_id: `gt_cal_1:${FIXED_TODAY}`,
+        entity_id: "gt_cal_1",
+        entity_type: "gate" as const,
+        primary_kind: "gate_unlock" as const,
+        kinds: ["gate_unlock"] as const,
+        title: "Permit Window",
+        ball_in_court: "none" as const,
+      };
+      expect(
+        await act(async () =>
+          result.current.rescheduleCalendarCard({
+            card: fakeGateCard,
+            target: "primary",
+            nextDate: null,
+          }),
+        ),
+      ).toBe(true);
+      expect(result.current.graph.gates.gt_cal_1?.unlock_date).toBeNull();
+      expect(result.current.graph.gates.gt_cal_1?.status).toBe("locked");
+      expect(result.current.refinement?.summary).toContain("Passive Watch");
+
+      // Clear Local Data resets reminderLedger while preserving reminderPrefs (§3.1)
+      expect(await act(async () => result.current.confirmClearLocalData())).toBe(true);
+      expect(result.current.reminderLedger.banner_dismissed).toBe(false);
+      expect(result.current.reminderLedger.notified_keys).toEqual([]);
+      expect(result.current.reminderPrefs.scheduled_lead_days).toBe(0);
+    });
   });
 });

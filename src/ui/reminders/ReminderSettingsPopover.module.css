@@ -3,9 +3,9 @@
 }
 
 .panel {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  right: 0;
+  position: fixed;
+  top: calc(var(--header-height-desktop) + var(--space-2));
+  right: var(--space-4);
   z-index: var(--z-dropdown);
   width: 23rem;
   max-width: calc(100vw - var(--space-8));

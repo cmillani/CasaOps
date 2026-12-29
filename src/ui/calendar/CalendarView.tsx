@@ -306,7 +306,7 @@ export function CalendarView({
   }, [vm.overdue, vm.days]);
 
   const activeRelated = useMemo(() => {
-    const focus = pinnedFocus ?? hoveredFocus;
+    const focus = openRescheduleCardId !== null ? pinnedFocus : (pinnedFocus ?? hoveredFocus);
     if (focus === null) {
       return null;
     }
@@ -315,7 +315,7 @@ export function CalendarView({
       return null;
     }
     return getRelatedCalendarEntityIds(graph, focus.cardId, focus.entityId, visibleCards);
-  }, [graph, pinnedFocus, hoveredFocus, visibleCards]);
+  }, [graph, openRescheduleCardId, pinnedFocus, hoveredFocus, visibleCards]);
 
   const getCardHighlight = (card: CalendarCard): RelatedCardHighlight => {
     if (activeRelated === null) {

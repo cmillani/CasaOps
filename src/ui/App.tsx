@@ -27,6 +27,7 @@ import { ImpactConfirmDialogs } from "./overlays/ImpactConfirmDialogs";
 import { RefinementBar } from "./overlays/RefinementBar";
 import { RoomSpecsPreviewSheet } from "./overlays/RoomSpecsPreviewSheet";
 import { usePwaUpdate } from "./pwa/usePwaUpdate";
+import { ReminderSettingsPopover } from "./reminders/ReminderSettingsPopover";
 import { AppShell } from "./shell/AppShell";
 import { ImportBackupModal } from "./shell/ImportBackupModal";
 import { QuickSearchModal } from "./shell/QuickSearchModal";
@@ -85,7 +86,20 @@ interface AppContentProps {
 }
 
 function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): React.JSX.Element {
-  const { bootStatus, errorNotice, dismissErrorNotice } = useCasaOpsApp();
+  const {
+    bootStatus,
+    errorNotice,
+    dismissErrorNotice,
+    reminderSettingsOpen,
+    reminderSettingsTriggerRef,
+    closeReminderSettings,
+    reminderPrefs,
+    reminderPermission,
+    reminderStatusMessage,
+    updateReminderPrefs,
+    toggleBrowserAlerts,
+    sendTestBrowserAlert,
+  } = useCasaOpsApp();
   const { needRefresh, offlineReady, applyUpdate, dismiss } = usePwaUpdate();
 
   const pwaBanner = (
@@ -139,6 +153,17 @@ function AppContent({ captureSlot, exploreSlot, graphSlot }: AppContentProps): R
       <ImpactConfirmDialogs />
       <SyncModal />
       <SyncToast />
+      <ReminderSettingsPopover
+        open={reminderSettingsOpen}
+        onClose={closeReminderSettings}
+        triggerRef={reminderSettingsTriggerRef}
+        preferences={reminderPrefs}
+        permission={reminderPermission}
+        onUpdatePreferences={updateReminderPrefs}
+        onToggleBrowserAlerts={toggleBrowserAlerts}
+        onTestBrowserAlert={sendTestBrowserAlert}
+        statusMessage={reminderStatusMessage}
+      />
       {captureSlot ?? <QuickCaptureDrawer />}
       <DiscoveryExpansionDrawer />
       {pwaBanner}

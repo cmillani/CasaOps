@@ -31,6 +31,21 @@ export {
   validateNormalizedPolygon,
 } from "./blueprintGeometry";
 export {
+  type BlockedCardContext,
+  buildCalendarViewModel,
+  type CalendarBoundarySummary,
+  type CalendarCard,
+  type CalendarDayColumn,
+  type CalendarFilters,
+  type CalendarUpcomingPreview,
+  type CalendarViewModel,
+  computeScheduleConflict,
+  createScheduleConflictEvaluator,
+  getRelatedCalendarEntityIds,
+  type RelatedCalendarEntities,
+  type ScheduleDateConflict,
+} from "./calendar";
+export {
   computeAllTaskContactFallbacks,
   computeTaskContactFallback,
   deriveGraphState,
@@ -119,6 +134,11 @@ export {
   updateSpace,
   updateTask,
 } from "./mutations";
+export {
+  buildBrowserNotificationBatch,
+  DEFAULT_REMINDER_PREFERENCES,
+  evaluateReminders,
+} from "./reminders";
 export { err, isErr, isOk, ok, type Result } from "./result";
 export { normalizeCasaOpsSeedPayload } from "./seedNormalization";
 export {

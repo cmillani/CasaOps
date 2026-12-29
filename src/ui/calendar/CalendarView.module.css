@@ -3,6 +3,7 @@
   flex-direction: column;
   gap: var(--space-3);
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   padding-bottom: calc(var(--mobile-bottom-clearance) + var(--touch-target-min) + var(--space-4));
 }
@@ -558,15 +559,19 @@
 
 .gridScrollWrapper {
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
 }
 
 .mobileRail {
+  position: relative;
   display: flex;
   gap: var(--space-3);
   overflow-x: auto;
   scroll-snap-type: x mandatory;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   padding-bottom: var(--space-2);
 }
@@ -585,6 +590,7 @@
 }
 
 .dayColumn {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -790,6 +796,8 @@
 
 .srOnly {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;

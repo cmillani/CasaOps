@@ -139,7 +139,7 @@ describe("Operational Queues UI end-to-end integration", () => {
       expect(screen.getByText(/sample household \(demo\)/i)).toBeInTheDocument();
     });
 
-    const tablist = screen.getByRole("tablist");
+    const tablist = screen.getByRole("tablist", { name: /focus queues/i });
     const doNowTab = within(tablist).getByRole("tab", { name: /do now/i });
     const waitingTab = within(tablist).getByRole("tab", { name: /waiting/i });
     const blockedTab = within(tablist).getByRole("tab", { name: /blocked (?:&|and) parked/i });

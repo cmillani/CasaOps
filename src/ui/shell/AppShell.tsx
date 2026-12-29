@@ -130,6 +130,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     createModal,
     specsPreviewTarget,
     pendingDialog,
+    reminderSettingsOpen,
     refinement,
     isRefinementNoteFocused,
     persistenceMode,
@@ -313,6 +314,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     quickSearchOpen ||
     importModalOpen ||
     isSyncModalOpen ||
+    reminderSettingsOpen ||
     captureContext !== null ||
     discoveryExpansionTaskId !== null ||
     hasLayer4ModalOpen ||
@@ -355,6 +357,9 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     }
 
     if (route.pillar === "focus") {
+      if (route.focusMode === "calendar") {
+        return { sourceView: "focus_calendar" };
+      }
       if (route.focusSegment === "waiting") {
         return { defaultBallInCourt: "external", sourceView: "focus_waiting" };
       }
@@ -366,7 +371,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
       }
     }
     return undefined;
-  }, [drawerStack, graph, route.pillar, route.focusSegment]);
+  }, [drawerStack, graph, route.pillar, route.focusMode, route.focusSegment]);
 
   const exploreCounts: Record<ExplorePerspective, number> = {
     spaces: Object.keys(graph.spaces).length,

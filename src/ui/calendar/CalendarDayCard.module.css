@@ -54,7 +54,9 @@
 }
 
 .highlightDimmed {
-  opacity: 0.45;
+  background: var(--color-surface-subtle);
+  border-style: dashed;
+  box-shadow: none;
 }
 
 .metaRow {

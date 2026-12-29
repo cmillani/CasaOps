@@ -41,6 +41,7 @@ export function RefinementBar(): React.JSX.Element | null {
     openCapture,
     requestCancelEntity,
     inspectEntity,
+    navigateFocusCalendar,
     requestRestorePreImportBackup,
     rejectOtherBundleCandidates,
   } = useCasaOpsApp();
@@ -373,6 +374,11 @@ export function RefinementBar(): React.JSX.Element | null {
             promo.candidateContactIds.length > 0
           ) {
             await rejectOtherBundleCandidates(promo.bundleId, promo.candidateContactIds);
+          }
+          break;
+        case "jump_calendar_date":
+          if (promo.calendarDate !== undefined) {
+            navigateFocusCalendar({ start: promo.calendarDate });
           }
           break;
       }

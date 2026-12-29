@@ -1,3 +1,4 @@
+import type React from "react";
 import { createContext, useContext, useEffect, useState } from "react";
 import type {
   applyMapLink,
@@ -6,6 +7,7 @@ import type {
   BulkWireGateToBundleOutput,
   BundleContactRole,
   BundleKind,
+  CalendarCard,
   CancellationImpact,
   CasaOpsGraph,
   DeferralImpact,
@@ -25,6 +27,8 @@ import type {
   PlannedBlueprintImport,
   Priority,
   RegionKind,
+  ReminderEvaluation,
+  ReminderPreferences,
   Result,
   RoomBindingChoice,
   UmbrellaSpaceChoice,
@@ -43,12 +47,14 @@ import type {
   ImportPreview,
   MediaExportPlan,
   PreImportBackupSummary,
+  ReminderDailyLedger,
   StorageAdapter,
   StorageError,
   SyncAdapter,
   SyncCoordinatorOptions,
 } from "../../storage";
 import type { LoadedPlanImage } from "../blueprint/planMediaLoader";
+import type { CalendarRescheduleRequest } from "../calendar/CalendarReschedulePopover";
 import type {
   CaptureContext,
   CaptureEntityType,
@@ -58,17 +64,26 @@ import type {
 import type { ExploreUiSessionState } from "../explore/sessionState";
 import type { FocusUiSessionState } from "../focus/filters";
 import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
+import type { BrowserNotificationPermissionState } from "../reminders/ReminderSettingsPopover";
 import type {
   AppRoute,
   ExplorePerspective,
+  FocusMode,
   FocusSegment,
   GraphViewMode,
   NavigateToBlueprintMapOptions,
+  NavigateToCalendarOptions,
   NavigateToGraphOptions,
   PrimaryPillar,
 } from "../routing/hashRouter";
 
-export type { CaptureContext, CaptureEntityType, CaptureSourceView, PendingContactDraft };
+export type {
+  CaptureContext,
+  CaptureEntityType,
+  CaptureSourceView,
+  FocusMode,
+  PendingContactDraft,
+};
 
 export type BootStatus =
   | "loading"
@@ -181,11 +196,13 @@ export interface RefinementPromotionAction {
     | "open_entity"
     | "set_gate_turn"
     | "restore_pre_import"
-    | "reject_other_candidates";
+    | "reject_other_candidates"
+    | "jump_calendar_date";
   readonly entityId?: EntityId;
   readonly gateTurn?: GateBallInCourt;
   readonly bundleId?: EntityId;
   readonly candidateContactIds?: readonly EntityId[];
+  readonly calendarDate?: IsoDate;
 }
 
 export interface RefinementState {
@@ -289,6 +306,12 @@ export interface CasaOpsAppContextValue {
   readonly lastLocalDeletedIds: readonly EntityId[];
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
+  readonly navigateFocusQueues: () => void;
+  readonly navigateFocusCalendar: (options?: NavigateToCalendarOptions) => void;
+  readonly setCalendarStart: (
+    start: IsoDate | null,
+    options?: { readonly replace?: boolean },
+  ) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
   readonly navigateToBlueprintMap: (options?: NavigateToBlueprintMapOptions) => void;
   readonly navigateToSpacesList: (options?: { readonly replace?: boolean }) => void;
@@ -708,6 +731,23 @@ export interface CasaOpsAppContextValue {
     readonly isExternalSync?: boolean;
     readonly suppressExternalSyncToast?: boolean;
   }) => Promise<void>;
+  readonly reminderPrefs: ReminderPreferences;
+  readonly reminderLedger: ReminderDailyLedger;
+  readonly reminderEvaluation: ReminderEvaluation;
+  readonly reminderPermission: BrowserNotificationPermissionState;
+  readonly reminderStatusMessage: string | null;
+  readonly reminderSettingsOpen: boolean;
+  readonly reminderSettingsTriggerRef: React.RefObject<HTMLElement | null>;
+  readonly openReminderSettings: (triggerRef?: React.RefObject<HTMLElement | null>) => void;
+  readonly closeReminderSettings: () => void;
+  readonly updateReminderPrefs: (patch: Partial<ReminderPreferences>) => void;
+  readonly toggleBrowserAlerts: (nextEnabled: boolean) => Promise<void>;
+  readonly sendTestBrowserAlert: () => void;
+  readonly dismissDailyReminderBanner: () => void;
+  readonly setInitialSyncLoading: (loading: boolean) => void;
+  readonly rescheduleCalendarCard: (request: CalendarRescheduleRequest) => Promise<boolean>;
+  readonly scheduleExistingTask: (taskId: EntityId, date: IsoDate) => Promise<boolean>;
+  readonly clearCalendarCheckIn: (card: CalendarCard) => Promise<boolean>;
 }
 
 export const CasaOpsAppContext = createContext<CasaOpsAppContextValue | null>(null);

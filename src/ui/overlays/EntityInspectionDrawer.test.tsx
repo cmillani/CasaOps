@@ -1496,7 +1496,9 @@ describe("EntityInspectionDrawer", () => {
       onViewInGraph: undefined,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_1",
         graphFocusId: "space_1",
@@ -1517,7 +1519,9 @@ describe("EntityInspectionDrawer", () => {
       onViewInGraph: undefined,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "deliv_1",
         graphFocusId: "deliv_1",
