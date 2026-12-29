@@ -98,6 +98,17 @@ function createCombinedWrapper(options: {
   };
 }
 
+function createDeferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+} {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 function useAppAndSync() {
   const app = useCasaOpsApp();
   const syncCtx = useCasaOpsSync();
@@ -138,6 +149,9 @@ describe("CasaOpsSyncProvider", () => {
     expect(result.current.syncCtx.sync.status).toBe("unconfigured");
     expect(result.current.syncCtx.isSyncModalOpen).toBe(false);
     expect(await result.current.syncCtx.signInSync()).toBe(false);
+    expect(await result.current.syncCtx.retryInitialSync()).toBe(false);
+    expect(result.current.syncCtx.getLatestSyncSnapshot().status).toBe("unconfigured");
+    result.current.syncCtx.cancelSignIn();
     expect(await result.current.syncCtx.syncNow()).toBe(false);
     storage.close();
   });
@@ -572,6 +586,361 @@ describe("CasaOpsSyncProvider", () => {
     ).toBe(true);
     // SyncCoordinator calls storage.load() once internally to push; AppProvider does not trigger an extra reload
     expect(loadSpy.mock.calls.length).toBeLessThanOrEqual(loadCallsBeforeEdit + 2);
+    storage.close();
+  });
+
+  it("exposes cancelSignIn, retryInitialSync, getLatestSyncSnapshot, and requestOpenDataBackupMenu", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const remoteGraph = makeGraphWithTask("tk_retry_1", "Retryable Cloud Task");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: null,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid],
+          document: makeRemoteDoc("home", remoteGraph, 1),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+
+    const signInDeferred = createDeferred<Awaited<ReturnType<FakeSyncAdapter["signIn"]>>>();
+    vi.spyOn(syncAdapter, "signIn").mockImplementationOnce(() => signInDeferred.promise);
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({ storage, syncAdapter }),
+    });
+    await waitFor(() => expect(result.current.app.bootStatus).toBe("empty"));
+
+    // requestOpenDataBackupMenu increments sequence monotonically
+    expect(result.current.syncCtx.dataBackupMenuOpenRequestSeq).toBe(0);
+    act(() => {
+      result.current.syncCtx.requestOpenDataBackupMenu();
+      result.current.syncCtx.requestOpenDataBackupMenu();
+    });
+    expect(result.current.syncCtx.dataBackupMenuOpenRequestSeq).toBe(2);
+
+    // cancelSignIn delegates to SyncCoordinator
+    let signInPromise: Promise<boolean> | null = null;
+    act(() => {
+      signInPromise = result.current.syncCtx.signInSync();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.activity_phase).toBe("signing_in");
+    });
+    act(() => {
+      result.current.syncCtx.cancelSignIn();
+    });
+    expect(result.current.syncCtx.getLatestSyncSnapshot().status).toBe("local_only");
+    expect(result.current.syncCtx.getLatestSyncSnapshot().activity_phase).toBe("idle");
+    signInDeferred.resolve(ok(USER_ALEX));
+    await act(async () => {
+      await signInPromise;
+    });
+
+    // Stall initial pull -> retryInitialSync recovers cleanly
+    const origPull = syncAdapter.pullRemoteState.bind(syncAdapter);
+    vi.spyOn(syncAdapter, "pullRemoteState")
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementation((id) => origPull(id));
+
+    act(() => {
+      syncAdapter.setSignedInUser(USER_ALEX);
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.activity_phase).toBe("pulling_household");
+      expect(result.current.syncCtx.sync.is_initial_pull_loading).toBe(true);
+    });
+
+    await act(async () => {
+      const okRetry = await result.current.syncCtx.retryInitialSync();
+      expect(okRetry).toBe(true);
+      // getLatestSyncSnapshot reflects synced synchronously even before React flushes
+      expect(result.current.syncCtx.getLatestSyncSnapshot().status).toBe("synced");
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.app.graph.tasks.tk_retry_1?.title).toBe("Retryable Cloud Task");
+    });
+
+    storage.close();
+  });
+
+  it("preserves postImportConflictContext across Decide Later and reopen, and clears it once conflict resolves", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const baseGraph = makeGraphWithTask("tk_base", "Shared Baseline");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: USER_ALEX,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid, "uid_sam_2"],
+          document: makeRemoteDoc("home", baseGraph, 1),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({
+        storage,
+        syncAdapter,
+        coordinatorOptions: { debounceMs: 5000 },
+      }),
+    });
+
+    await waitFor(() => expect(result.current.syncCtx.sync.status).toBe("synced"));
+
+    // Simulate local import overwriting device while remote also moved ahead to rev 2
+    const importedGraph = makeGraphWithTask("tk_imported", "Imported Plan Task");
+    await storage.save(createSnapshotEnvelope(importedGraph, FIXED_NOW), { now: FIXED_NOW });
+    const partnerGraph = makeGraphWithTask("tk_partner", "Partner Cloud Task");
+    syncAdapter.setHousehold({
+      household_id: "home",
+      name: "North House",
+      member_uids: [USER_ALEX.uid, "uid_sam_2"],
+      document: makeRemoteDoc("home", partnerGraph, 2),
+    });
+
+    // Arm postImportConflictContext right before syncNow() (even while prior status is still "synced")
+    await act(async () => {
+      result.current.syncCtx.setPostImportConflictContext(true);
+      await result.current.syncCtx.syncNow();
+    });
+
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("conflict");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+    });
+
+    // Decide Later MUST NOT clear postImportConflictContext while conflict remains
+    act(() => {
+      result.current.syncCtx.decideLaterSyncConflict();
+    });
+    expect(result.current.syncCtx.sync.conflict_dismissed).toBe(true);
+    expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+
+    // Reopening conflict keeps postImportConflictContext intact
+    await act(async () => {
+      await result.current.syncCtx.reopenSyncConflict();
+    });
+    expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+
+    // Resolving conflict transitions to synced -> automatically clears postImportConflictContext
+    await act(async () => {
+      const okRes = await result.current.syncCtx.resolveSyncWithLocal();
+      expect(okRes).toBe(true);
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(false);
+    });
+
+    storage.close();
+  });
+
+  it("handles backgroundImportUploadPending single-fire notices for offline_pending, payload_too_large, error, conflict, and synced recovery", async () => {
+    const storage = createCasaOpsMemoryStorage({
+      clock: () => FIXED_NOW,
+      localDateClock: () => FIXED_TODAY,
+    });
+    Object.defineProperty(storage, "persistence_mode", { value: "persistent", configurable: true });
+    const baseGraph = makeGraphWithTask("tk_base", "Baseline");
+    const syncAdapter = new FakeSyncAdapter({
+      configured: true,
+      initialUser: USER_ALEX,
+      households: [
+        {
+          household_id: "home",
+          name: "North House",
+          member_uids: [USER_ALEX.uid, "uid_sam_2"],
+          document: makeRemoteDoc("home", baseGraph, 1),
+        },
+      ],
+      clock: () => FIXED_NOW,
+    });
+
+    const { result } = renderHook(() => useAppAndSync(), {
+      wrapper: createCombinedWrapper({
+        storage,
+        syncAdapter,
+        coordinatorOptions: { debounceMs: 5000 },
+      }),
+    });
+    await waitFor(() => expect(result.current.syncCtx.sync.status).toBe("synced"));
+
+    // 1. Backgrounded upload fails with TIMEOUT -> offline_pending -> retryable notice
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_1", "Import 1"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    const push1Deferred = createDeferred<Awaited<ReturnType<FakeSyncAdapter["pushRemoteState"]>>>();
+    vi.spyOn(syncAdapter, "pushRemoteState").mockImplementationOnce(() => push1Deferred.promise);
+
+    let uploadPromise1: Promise<boolean> | null = null;
+    act(() => {
+      uploadPromise1 = result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.activity_phase).toBe("uploading_household");
+    });
+
+    act(() => {
+      result.current.syncCtx.markBackgroundImportUpload();
+    });
+    expect(result.current.syncCtx.backgroundImportUploadPending).toBe(true);
+    expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+
+    push1Deferred.resolve(err({ code: "TIMEOUT", message: "Upload timed out." }));
+    await act(async () => {
+      await uploadPromise1;
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("offline_pending");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toEqual({
+        kind: "retryable",
+        errorMessage: "Upload timed out.",
+      });
+    });
+
+    // Dismiss clears notice
+    act(() => {
+      result.current.syncCtx.dismissBackgroundImportUploadNotice();
+    });
+    expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+
+    // 2. Retry Upload from offline_pending -> fails with PAYLOAD_TOO_LARGE_FOR_SYNC -> payload_too_large notice
+    vi.spyOn(syncAdapter, "pushRemoteState").mockResolvedValueOnce(
+      err({
+        code: "PAYLOAD_TOO_LARGE_FOR_SYNC",
+        message: "Exceeds 900 KB Cloud Sync limit.",
+      }),
+    );
+    await act(async () => {
+      result.current.syncCtx.markBackgroundImportUpload();
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("error");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toEqual({
+        kind: "payload_too_large",
+        errorMessage: "Exceeds 900 KB Cloud Sync limit.",
+      });
+    });
+
+    // 3. Backgrounded upload fails with non-retryable PERMISSION_DENIED -> error notice
+    vi.spyOn(syncAdapter, "pushRemoteState").mockResolvedValueOnce(
+      err({
+        code: "PERMISSION_DENIED",
+        message: "Access denied.",
+      }),
+    );
+    await act(async () => {
+      result.current.syncCtx.markBackgroundImportUpload();
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("error");
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toEqual({
+        kind: "error",
+        errorMessage: "Access denied.",
+      });
+    });
+
+    // 4. Backgrounded upload hits conflict -> NO duplicate banner, preserves postImportConflictContext
+    syncAdapter.setHousehold({
+      household_id: "home",
+      name: "North House",
+      member_uids: [USER_ALEX.uid, "uid_sam_2"],
+      document: makeRemoteDoc("home", makeGraphWithTask("tk_cloud_2", "Cloud v2"), 2),
+    });
+    await act(async () => {
+      result.current.syncCtx.markBackgroundImportUpload();
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("conflict");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+      expect(result.current.syncCtx.postImportConflictContext).toBe(true);
+    });
+
+    // Resolve conflict -> synced clears postImportConflictContext
+    await act(async () => {
+      await result.current.syncCtx.resolveSyncWithLocal();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+    });
+
+    // 5. Backgrounded upload succeeding cleanly clears pending & notice
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_2", "Import 2"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    await act(async () => {
+      result.current.syncCtx.markBackgroundImportUpload();
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.backgroundImportUploadPending).toBe(false);
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+    });
+
+    // 6. Existing retryable notice auto-clears when sync later recovers to synced, and disconnect clears postImportConflictContext
+    await storage.save(
+      createSnapshotEnvelope(makeGraphWithTask("tk_imp_3", "Import 3"), FIXED_NOW),
+      { now: FIXED_NOW },
+    );
+    vi.spyOn(syncAdapter, "pushRemoteState").mockResolvedValueOnce(
+      err({ code: "NETWORK_ERROR", message: "Temporary blip." }),
+    );
+    await act(async () => {
+      result.current.syncCtx.markBackgroundImportUpload();
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.backgroundImportUploadNotice?.kind).toBe("retryable");
+    });
+
+    // Automatic recovery via syncNow (without markBackgroundImportUpload) clears the stale notice
+    await act(async () => {
+      await result.current.syncCtx.syncNow();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("synced");
+      expect(result.current.syncCtx.backgroundImportUploadNotice).toBeNull();
+    });
+
+    // Disconnect clears postImportConflictContext cleanly
+    act(() => {
+      result.current.syncCtx.setPostImportConflictContext(true);
+    });
+    await act(async () => {
+      await result.current.syncCtx.disconnectSyncForLocalAction();
+    });
+    await waitFor(() => {
+      expect(result.current.syncCtx.sync.status).toBe("local_only");
+      expect(result.current.syncCtx.postImportConflictContext).toBe(false);
+    });
+
     storage.close();
   });
 });

@@ -58,6 +58,7 @@ export interface SyncCoordinatorOptions {
   ) => Promise<{ readonly acquired: boolean; readonly result?: T }>;
   readonly migrations?: SnapshotMigrationRegistry;
   readonly schemaVersion?: number;
+  readonly nowMs?: () => number;
 }
 
 export interface DualBackupExportPair {
@@ -74,6 +75,31 @@ const NOT_CONFIGURED_ERROR: SyncError = {
   code: "NOT_CONFIGURED",
   message: "Cloud Sync is not configured.",
 };
+
+interface CancelToken {
+  aborted: boolean;
+  readonly listeners: Set<() => void>;
+}
+
+interface InitialLoadBudget {
+  readonly deadlineMs: number;
+  readonly cancelToken: CancelToken;
+}
+
+function createCancelToken(): CancelToken {
+  return { aborted: false, listeners: new Set() };
+}
+
+function abortCancelToken(token: CancelToken | null): void {
+  if (token === null || token.aborted) {
+    return;
+  }
+  token.aborted = true;
+  for (const listener of [...token.listeners]) {
+    listener();
+  }
+  token.listeners.clear();
+}
 
 interface LocalReadState {
   readonly snapshot: SnapshotEnvelope<CasaOpsGraph> | null;
@@ -150,6 +176,7 @@ export class SyncCoordinator {
   private readonly syncAdapter: SyncAdapter<CasaOpsGraph>;
   private readonly clock: () => IsoTimestamp;
   private readonly localDateClock: () => IsoDate;
+  private readonly nowMs: () => number;
   private readonly debounceMs: number;
   private readonly requestTimeoutMs: number;
   private readonly retryBackoffMs: readonly number[];
@@ -175,6 +202,8 @@ export class SyncCoordinator {
   private disposed = false;
   private authEpoch = 0;
   private sessionEpoch = 0;
+  private activeSignInToken = 0;
+  private activeInitialLoadCancel: CancelToken | null = null;
 
   private unsubscribeAuth: (() => void) | null = null;
   private unsubscribeRemote: (() => void) | null = null;
@@ -205,6 +234,7 @@ export class SyncCoordinator {
     this.syncAdapter = options.syncAdapter;
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.localDateClock = options.localDateClock ?? (() => this.clock().slice(0, 10));
+    this.nowMs = options.nowMs ?? (() => Date.now());
     this.debounceMs = Math.max(0, options.debounceMs ?? DEFAULT_DEBOUNCE_MS);
     this.requestTimeoutMs = Math.max(1, options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
     this.retryBackoffMs =
@@ -262,6 +292,9 @@ export class SyncCoordinator {
     this.disposed = true;
     this.authEpoch += 1;
     this.sessionEpoch += 1;
+    this.activeSignInToken += 1;
+    abortCancelToken(this.activeInitialLoadCancel);
+    this.activeInitialLoadCancel = null;
     this.conflictBaseWatermark = null;
 
     this.clearDebounceTimer();
@@ -306,20 +339,64 @@ export class SyncCoordinator {
       return err({ code: "AUTH_FAILED", message: "SyncCoordinator has been disposed." });
     }
 
+    const epoch = this.authEpoch;
+    const signInToken = ++this.activeSignInToken;
     this.setState({
       status: "connecting",
+      activity_phase: "signing_in",
       last_error: null,
     });
 
-    const signInRes = await this.syncAdapter.signIn();
-    if (!signInRes.ok) {
+    let signInRes: Result<SyncUser, SyncError>;
+    try {
+      signInRes = await this.syncAdapter.signIn();
+    } catch (cause: unknown) {
+      if (this.disposed || this.activeSignInToken !== signInToken || epoch !== this.authEpoch) {
+        return ok(undefined);
+      }
+      const syncErr: SyncError = {
+        code: "AUTH_FAILED",
+        message:
+          cause instanceof Error && cause.message.trim().length > 0
+            ? cause.message
+            : "Google sign-in failed.",
+      };
       if (this.state.user === null) {
         this.setState({
           status: "local_only",
+          activity_phase: "idle",
+          is_initial_pull_loading: false,
+          last_error: syncErr,
+        });
+      } else {
+        this.setState({
+          activity_phase: "idle",
+          last_error: syncErr,
+        });
+      }
+      return err(syncErr);
+    }
+
+    if (this.disposed || this.activeSignInToken !== signInToken) {
+      return ok(undefined);
+    }
+
+    if (!signInRes.ok) {
+      if (epoch !== this.authEpoch) {
+        return ok(undefined);
+      }
+      if (this.state.user === null) {
+        this.setState({
+          status: "local_only",
+          activity_phase: "idle",
+          is_initial_pull_loading: false,
           last_error: signInRes.error,
         });
       } else {
-        this.setState({ last_error: signInRes.error });
+        this.setState({
+          activity_phase: "idle",
+          last_error: signInRes.error,
+        });
       }
       return err(signInRes.error);
     }
@@ -333,7 +410,79 @@ export class SyncCoordinator {
       return this.inFlightDiscovery.promise;
     }
 
+    if (epoch !== this.authEpoch && this.state.user?.uid === user.uid) {
+      return ok(undefined);
+    }
+
     return this.discoverHouseholdsForUser(user, this.authEpoch);
+  }
+
+  cancelSignIn(): void {
+    if (
+      !this.configured ||
+      this.disposed ||
+      this.state.activity_phase !== "signing_in" ||
+      this.state.user !== null
+    ) {
+      return;
+    }
+    this.authEpoch += 1;
+    this.activeSignInToken += 1;
+    this.setState({
+      status: "local_only",
+      activity_phase: "idle",
+      is_initial_pull_loading: false,
+      last_error: null,
+    });
+  }
+
+  async retryInitialSync(): Promise<Result<void, SyncError>> {
+    if (!this.configured) {
+      return err(NOT_CONFIGURED_ERROR);
+    }
+    if (this.disposed) {
+      return err({ code: "NETWORK_ERROR", message: "SyncCoordinator has been disposed." });
+    }
+    const user = this.state.user;
+    if (user === null || !this.state.is_initial_pull_loading) {
+      return ok(undefined);
+    }
+
+    abortCancelToken(this.activeInitialLoadCancel);
+    this.activeInitialLoadCancel = null;
+    this.clearDebounceTimer();
+    this.resetRetryBackoff();
+    this.resyncRequested = false;
+
+    this.authEpoch += 1;
+    const freshBudget: InitialLoadBudget = {
+      deadlineMs: this.nowMs() + this.requestTimeoutMs,
+      cancelToken: createCancelToken(),
+    };
+    this.activeInitialLoadCancel = freshBudget.cancelToken;
+
+    if (this.state.active_household !== null) {
+      this.sessionEpoch += 1;
+      this.inFlightDiscovery = null;
+      this.inFlightPromise = null;
+      this.queuedResyncPromise = null;
+      this.setState({
+        status: "syncing",
+        activity_phase: "pulling_household",
+        is_initial_pull_loading: true,
+        last_error: null,
+      });
+      return this.runSyncPass({ manual: true, initialLoadBudget: freshBudget });
+    }
+
+    this.inFlightDiscovery = null;
+    this.setState({
+      status: "connecting",
+      activity_phase: "checking_access",
+      is_initial_pull_loading: true,
+      last_error: null,
+    });
+    return this.discoverHouseholdsForUser(user, this.authEpoch, freshBudget);
   }
 
   async signOut(options?: { readonly eraseLocal?: boolean }): Promise<Result<void, SyncError>> {
@@ -343,6 +492,9 @@ export class SyncCoordinator {
 
     this.authEpoch += 1;
     this.sessionEpoch += 1;
+    this.activeSignInToken += 1;
+    abortCancelToken(this.activeInitialLoadCancel);
+    this.activeInitialLoadCancel = null;
     this.conflictBaseWatermark = null;
     this.clearDebounceTimer();
     this.clearRetryTimer();
@@ -359,13 +511,21 @@ export class SyncCoordinator {
       const clearWmRes = await this.storage.updateSyncWatermark(null);
       if (!clearWmRes.ok) {
         const syncErr = mapStorageErrorToSyncError(clearWmRes.error);
-        this.setState({ last_error: syncErr });
+        this.setState({
+          activity_phase: "idle",
+          is_initial_pull_loading: false,
+          last_error: syncErr,
+        });
         return err(syncErr);
       }
       const clearRes = await this.storage.clear();
       if (!clearRes.ok) {
         const syncErr = mapStorageErrorToSyncError(clearRes.error);
-        this.setState({ last_error: syncErr });
+        this.setState({
+          activity_phase: "idle",
+          is_initial_pull_loading: false,
+          last_error: syncErr,
+        });
         return err(syncErr);
       }
       this.setState({
@@ -377,6 +537,7 @@ export class SyncCoordinator {
         conflict: null,
         conflict_dismissed: false,
         is_initial_pull_loading: false,
+        activity_phase: "idle",
         payload_size_status: "ok",
         payload_byte_size: 0,
         last_error: signOutRes.ok ? null : signOutRes.error,
@@ -387,7 +548,11 @@ export class SyncCoordinator {
     const clearWmRes = await this.storage.updateSyncWatermark(null);
     if (!clearWmRes.ok) {
       const syncErr = mapStorageErrorToSyncError(clearWmRes.error);
-      this.setState({ last_error: syncErr });
+      this.setState({
+        activity_phase: "idle",
+        is_initial_pull_loading: false,
+        last_error: syncErr,
+      });
       return err(syncErr);
     }
     this.onStorageMutated?.("sync_watermark_updated");
@@ -401,6 +566,7 @@ export class SyncCoordinator {
       conflict: null,
       conflict_dismissed: false,
       is_initial_pull_loading: false,
+      activity_phase: "idle",
       last_error: signOutRes.ok ? null : signOutRes.error,
     });
 
@@ -629,6 +795,7 @@ export class SyncCoordinator {
         }
 
         const now = this.clock();
+        this.setState({ activity_phase: "applying_local" });
         const applyRes = await this.storage.applyRemoteSnapshot(
           outcome.validatedRemote,
           {
@@ -736,6 +903,7 @@ export class SyncCoordinator {
               this.state.conflict !== null
                 ? { ...this.state.conflict, remote_schema_unsupported: true }
                 : null,
+            activity_phase: "idle",
             last_error: downgradeErr,
           });
           return err(downgradeErr);
@@ -785,7 +953,7 @@ export class SyncCoordinator {
             code: "LOCAL_STORAGE_ERROR",
             message: "No local snapshot is available to push.",
           };
-          this.setState({ last_error: noLocalErr });
+          this.setState({ activity_phase: "idle", last_error: noLocalErr });
           return err(noLocalErr);
         }
 
@@ -798,6 +966,7 @@ export class SyncCoordinator {
           };
           this.setState({
             conflict: outcome.conflict ?? this.state.conflict,
+            activity_phase: "idle",
             last_error: sizeErr,
             payload_size_status: "too_large",
             payload_byte_size: outcome.local.size.byte_size,
@@ -828,6 +997,7 @@ export class SyncCoordinator {
           : 0;
 
         this.activePushChecksum = outcome.local.checksum;
+        this.setState({ activity_phase: "uploading_household" });
         let pushRes: Result<
           { readonly remote_revision: number; readonly updated_at: IsoTimestamp },
           SyncError
@@ -869,6 +1039,7 @@ export class SyncCoordinator {
                 this.state.conflict !== null
                   ? { ...this.state.conflict, remote_schema_unsupported: true }
                   : null,
+              activity_phase: "idle",
               last_error: pushRes.error,
             });
             return err(pushRes.error);
@@ -876,6 +1047,7 @@ export class SyncCoordinator {
 
           this.setState({
             conflict: outcome.conflict ?? this.state.conflict,
+            activity_phase: "idle",
             last_error: pushRes.error,
           });
           return err(pushRes.error);
@@ -994,6 +1166,8 @@ export class SyncCoordinator {
       status,
       conflict,
       conflict_dismissed: false,
+      activity_phase: "idle",
+      is_initial_pull_loading: false,
       last_error: lastError,
     });
   }
@@ -1006,8 +1180,13 @@ export class SyncCoordinator {
   }
 
   private setState(partial: Partial<SyncStateSnapshot>): void {
+    const isTerminalStatus =
+      partial.status !== undefined &&
+      partial.status !== "connecting" &&
+      partial.status !== "syncing";
     const next: SyncStateSnapshot = {
       ...this.state,
+      ...(isTerminalStatus ? { activity_phase: "idle", is_initial_pull_loading: false } : {}),
       ...partial,
     };
     this.state = next;
@@ -1093,11 +1272,14 @@ export class SyncCoordinator {
 
     if (user === null || previousUid !== nextUid) {
       this.sessionEpoch += 1;
+      abortCancelToken(this.activeInitialLoadCancel);
+      this.activeInitialLoadCancel = null;
       this.conflictBaseWatermark = null;
       this.resyncRequested = false;
     }
 
     if (user === null) {
+      this.activeSignInToken += 1;
       this.clearDebounceTimer();
       this.clearRetryTimer();
       this.retryAttempt = 0;
@@ -1112,6 +1294,7 @@ export class SyncCoordinator {
         conflict: null,
         conflict_dismissed: false,
         is_initial_pull_loading: false,
+        activity_phase: "idle",
         last_error: null,
       });
       return;
@@ -1123,8 +1306,10 @@ export class SyncCoordinator {
   private discoverHouseholdsForUser(
     user: SyncUser,
     epoch: number,
+    initialBudget?: InitialLoadBudget,
   ): Promise<Result<void, SyncError>> {
     if (
+      initialBudget === undefined &&
       this.inFlightDiscovery !== null &&
       this.inFlightDiscovery.uid === user.uid &&
       this.inFlightDiscovery.epoch === epoch
@@ -1132,7 +1317,7 @@ export class SyncCoordinator {
       return this.inFlightDiscovery.promise;
     }
 
-    const promise = this.executeDiscoverHouseholds(user, epoch).finally(() => {
+    const promise = this.executeDiscoverHouseholds(user, epoch, initialBudget).finally(() => {
       if (this.inFlightDiscovery?.promise === promise) {
         this.inFlightDiscovery = null;
       }
@@ -1145,6 +1330,7 @@ export class SyncCoordinator {
   private async executeDiscoverHouseholds(
     user: SyncUser,
     epoch: number,
+    initialBudget?: InitialLoadBudget,
   ): Promise<Result<void, SyncError>> {
     if (this.disposed || epoch !== this.authEpoch) {
       return ok(undefined);
@@ -1152,22 +1338,67 @@ export class SyncCoordinator {
 
     this.setState({
       status: "connecting",
+      activity_phase: "checking_access",
       user,
+      ...(initialBudget !== undefined ? { is_initial_pull_loading: true } : {}),
       last_error: null,
     });
 
-    const wmRes = await this.storage.getSyncWatermark();
+    const [loadRes, wmRes] = await Promise.all([
+      this.storage.load(),
+      this.storage.getSyncWatermark(),
+    ]);
     if (this.disposed || epoch !== this.authEpoch) {
       return ok(undefined);
     }
     const storedWatermark = wmRes.ok ? wmRes.value : null;
+    const hasSnapshot = loadRes.ok && loadRes.value.snapshot !== null;
+    const isUnmodifiedDemo = hasSnapshot && this.getIsUnmodifiedDemo?.() === true;
+    const localHasData = hasSnapshot && !isUnmodifiedDemo;
+    const isInitialLoad =
+      initialBudget !== undefined ||
+      (this.state.active_household === null && (!localHasData || isUnmodifiedDemo));
 
-    const listRes = await this.withTimeout(this.syncAdapter.listAuthorizedHouseholds(user.uid));
+    let budget: InitialLoadBudget | undefined;
+    if (isInitialLoad) {
+      budget = initialBudget ?? {
+        deadlineMs: this.nowMs() + this.requestTimeoutMs,
+        cancelToken: createCancelToken(),
+      };
+      this.activeInitialLoadCancel = budget.cancelToken;
+      this.setState({
+        status: "connecting",
+        activity_phase: "checking_access",
+        user,
+        is_initial_pull_loading: true,
+        last_error: null,
+      });
+    } else {
+      this.setState({
+        status: "connecting",
+        activity_phase: "checking_access",
+        user,
+        is_initial_pull_loading: false,
+        last_error: null,
+      });
+    }
+
+    const listRes =
+      budget !== undefined
+        ? await this.withTimeout(
+            this.syncAdapter.listAuthorizedHouseholds(user.uid),
+            Math.max(1, budget.deadlineMs - this.nowMs()),
+            budget.cancelToken,
+          )
+        : await this.withTimeout(this.syncAdapter.listAuthorizedHouseholds(user.uid));
     if (this.disposed || epoch !== this.authEpoch) {
       return ok(undefined);
     }
 
     if (!listRes.ok) {
+      if (budget !== undefined && this.activeInitialLoadCancel === budget.cancelToken) {
+        this.activeInitialLoadCancel = null;
+      }
       this.handleRemoteFailure(listRes.error);
       return err(listRes.error);
     }
@@ -1180,12 +1411,17 @@ export class SyncCoordinator {
     });
 
     if (households.length === 0) {
+      if (budget !== undefined && this.activeInitialLoadCancel === budget.cancelToken) {
+        this.activeInitialLoadCancel = null;
+      }
       this.unsubscribeRemoteState();
       this.setState({
         status: "access_pending",
         active_household: null,
         conflict: null,
         conflict_dismissed: false,
+        activity_phase: "idle",
+        is_initial_pull_loading: false,
         last_error: null,
       });
       return ok(undefined);
@@ -1194,7 +1430,7 @@ export class SyncCoordinator {
     if (households.length === 1) {
       const onlyHousehold = households[0];
       if (onlyHousehold !== undefined) {
-        await this.activateHousehold(onlyHousehold);
+        return this.activateHousehold(onlyHousehold, budget);
       }
       return ok(undefined);
     }
@@ -1202,23 +1438,30 @@ export class SyncCoordinator {
     if (storedWatermark !== null) {
       const matched = households.find((h) => h.household_id === storedWatermark.household_id);
       if (matched !== undefined) {
-        await this.activateHousehold(matched);
-        return ok(undefined);
+        return this.activateHousehold(matched, budget);
       }
     }
 
+    if (budget !== undefined && this.activeInitialLoadCancel === budget.cancelToken) {
+      this.activeInitialLoadCancel = null;
+    }
     this.unsubscribeRemoteState();
     this.setState({
       status: "household_select",
       active_household: null,
       conflict: null,
       conflict_dismissed: false,
+      activity_phase: "idle",
+      is_initial_pull_loading: false,
       last_error: null,
     });
     return ok(undefined);
   }
 
-  private async activateHousehold(household: HouseholdAccess): Promise<Result<void, SyncError>> {
+  private async activateHousehold(
+    household: HouseholdAccess,
+    initialLoadBudget?: InitialLoadBudget,
+  ): Promise<Result<void, SyncError>> {
     this.unsubscribeRemoteState();
     this.setState({
       active_household: household,
@@ -1232,7 +1475,7 @@ export class SyncCoordinator {
       },
     );
 
-    return this.runSyncPass({ manual: false });
+    return this.runSyncPass({ manual: false, initialLoadBudget });
   }
 
   private unsubscribeRemoteState(): void {
@@ -1392,7 +1635,10 @@ export class SyncCoordinator {
     }
   }
 
-  private runSyncPass(options: { readonly manual: boolean }): Promise<Result<void, SyncError>> {
+  private runSyncPass(options: {
+    readonly manual: boolean;
+    readonly initialLoadBudget?: InitialLoadBudget;
+  }): Promise<Result<void, SyncError>> {
     if (this.disposed) {
       return Promise.resolve(ok(undefined));
     }
@@ -1432,10 +1678,15 @@ export class SyncCoordinator {
       return this.queuedResyncPromise;
     }
 
-    const runPromise = this.runSerializedWithLock(() => this.executeSyncCore(epoch), {
-      explicit: false,
-    }).finally(() => {
-      this.inFlightPromise = null;
+    const runPromise = this.runSerializedWithLock(
+      () => this.executeSyncCore(epoch, options.initialLoadBudget),
+      {
+        explicit: false,
+      },
+    ).finally(() => {
+      if (this.inFlightPromise === runPromise) {
+        this.inFlightPromise = null;
+      }
       if (
         this.resyncRequested &&
         this.queuedResyncPromise === null &&
@@ -1493,7 +1744,10 @@ export class SyncCoordinator {
     })();
   }
 
-  private async executeSyncCore(epoch: number): Promise<Result<void, SyncError>> {
+  private async executeSyncCore(
+    epoch: number,
+    initialLoadBudget?: InitialLoadBudget,
+  ): Promise<Result<void, SyncError>> {
     const activeHousehold = this.state.active_household;
     const user = this.state.user;
     if (this.isSessionStale(epoch) || activeHousehold === null || user === null) {
@@ -1511,11 +1765,26 @@ export class SyncCoordinator {
     const local = localRes.value;
 
     const isInitialPull =
-      (local.watermark === null || local.watermark.household_id !== activeHousehold.household_id) &&
-      !local.has_data;
+      initialLoadBudget !== undefined ||
+      ((local.watermark === null ||
+        local.watermark.household_id !== activeHousehold.household_id) &&
+        !local.has_data);
+
+    const budget: InitialLoadBudget | undefined =
+      initialLoadBudget ??
+      (isInitialPull
+        ? {
+            deadlineMs: this.nowMs() + this.requestTimeoutMs,
+            cancelToken: createCancelToken(),
+          }
+        : undefined);
+    if (budget !== undefined) {
+      this.activeInitialLoadCancel = budget.cancelToken;
+    }
 
     this.setState({
       status: "syncing",
+      activity_phase: "pulling_household",
       watermark: local.watermark,
       is_initial_pull_loading: isInitialPull,
       payload_size_status: local.size.status,
@@ -1524,9 +1793,14 @@ export class SyncCoordinator {
     });
 
     try {
-      const pullRes = await this.withTimeout(
-        this.syncAdapter.pullRemoteState(activeHousehold.household_id),
-      );
+      const pullRes =
+        budget !== undefined
+          ? await this.withTimeout(
+              this.syncAdapter.pullRemoteState(activeHousehold.household_id),
+              Math.max(1, budget.deadlineMs - this.nowMs()),
+              budget.cancelToken,
+            )
+          : await this.withTimeout(this.syncAdapter.pullRemoteState(activeHousehold.household_id));
       if (this.isSessionStale(epoch)) {
         return ok(undefined);
       }
@@ -1597,6 +1871,9 @@ export class SyncCoordinator {
         epoch,
       );
     } finally {
+      if (budget !== undefined && this.activeInitialLoadCancel === budget.cancelToken) {
+        this.activeInitialLoadCancel = null;
+      }
       if (!this.isSessionStale(epoch) && this.state.is_initial_pull_loading) {
         this.setState({ is_initial_pull_loading: false });
       }
@@ -1715,6 +1992,7 @@ export class SyncCoordinator {
         }
 
         const now = this.clock();
+        this.setState({ activity_phase: "applying_local" });
         const applyRes = await this.storage.applyRemoteSnapshot(
           validatedRemote,
           {
@@ -1803,6 +2081,10 @@ export class SyncCoordinator {
         const now = this.clock();
         const actorLabel = sanitizeSyncActorLabel(user.display_name ?? user.email);
         this.activePushChecksum = local.checksum;
+        this.setState({
+          status: "syncing",
+          activity_phase: "uploading_household",
+        });
         let pushRes: Result<
           { readonly remote_revision: number; readonly updated_at: IsoTimestamp },
           SyncError
@@ -2359,6 +2641,7 @@ export class SyncCoordinator {
       this.offlinePendingFlag = true;
       this.setState({
         status: "offline_pending",
+        activity_phase: "idle",
         is_initial_pull_loading: false,
         last_error: error,
       });
@@ -2368,6 +2651,7 @@ export class SyncCoordinator {
 
     this.setState({
       status: "error",
+      activity_phase: "idle",
       is_initial_pull_loading: false,
       last_error: error,
     });
@@ -2410,33 +2694,77 @@ export class SyncCoordinator {
     }
   }
 
-  private withTimeout<T>(promise: Promise<Result<T, SyncError>>): Promise<Result<T, SyncError>> {
+  private withTimeout<T>(
+    promise: Promise<Result<T, SyncError>>,
+    timeoutMs: number = this.requestTimeoutMs,
+    cancelToken?: CancelToken,
+  ): Promise<Result<T, SyncError>> {
+    const effectiveTimeoutMs = Math.max(1, timeoutMs);
+    if (cancelToken?.aborted === true) {
+      return Promise.resolve(
+        err({
+          code: "TIMEOUT",
+          message: "Cloud Sync request was superseded.",
+        }),
+      );
+    }
+
     return new Promise<Result<T, SyncError>>((resolve) => {
       let settled = false;
+      let removeCancelListener: (() => void) | null = null;
+
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        if (removeCancelListener !== null) {
+          removeCancelListener();
+          removeCancelListener = null;
+        }
+      };
+
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
+          cleanup();
           resolve(
             err({
               code: "TIMEOUT",
-              message: `Cloud Sync request timed out after ${this.requestTimeoutMs} ms.`,
+              message: `Cloud Sync request timed out after ${effectiveTimeoutMs} ms.`,
             }),
           );
         }
-      }, this.requestTimeoutMs);
+      }, effectiveTimeoutMs);
+
+      if (cancelToken !== undefined) {
+        const onAbort = (): void => {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            resolve(
+              err({
+                code: "TIMEOUT",
+                message: "Cloud Sync request was superseded.",
+              }),
+            );
+          }
+        };
+        cancelToken.listeners.add(onAbort);
+        removeCancelListener = () => {
+          cancelToken.listeners.delete(onAbort);
+        };
+      }
 
       promise
         .then((result) => {
           if (!settled) {
             settled = true;
-            clearTimeout(timer);
+            cleanup();
             resolve(result);
           }
         })
         .catch((cause: unknown) => {
           if (!settled) {
             settled = true;
-            clearTimeout(timer);
+            cleanup();
             resolve(
               err({
                 code: "NETWORK_ERROR",
