@@ -1,7 +1,8 @@
-import type {
-  NormalizationContext,
-  NormalizedPayloadResult,
-  SnapshotValidationIssue,
+import {
+  type NormalizationContext,
+  type NormalizedPayloadResult,
+  SCHEMA_VERSION,
+  type SnapshotValidationIssue,
 } from "./snapshot";
 import { validateIsoTimestamp } from "./temporal";
 
@@ -252,6 +253,7 @@ const ENTITY_MAP_CONFIGS_V1: readonly EntityMapConfig[] = [
       "priority",
       "ball_in_court",
       "follow_up_date",
+      "scheduled_date",
       "created_at",
       "updated_at",
     ]),
@@ -260,6 +262,7 @@ const ENTITY_MAP_CONFIGS_V1: readonly EntityMapConfig[] = [
       parent_id: null,
       execution_type: null,
       follow_up_date: null,
+      scheduled_date: null,
     },
   },
   {
@@ -651,16 +654,21 @@ function normalizeCancellationReviews(
 }
 
 /**
- * Normalizes a raw v1 or v2 CasaOps snapshot payload in a single non-short-circuiting pass.
- * Strips unknown keys (recording `UNKNOWN_FIELD` diagnostics with sorted allowed field lists)
- * and fills safe omitted defaults strictly when `=== undefined` so downstream migration and
- * `validateGraph` can report all structural, semantic, and cycle issues together.
+ * Normalizes a raw supported (v1..SCHEMA_VERSION) CasaOps snapshot payload in a single
+ * non-short-circuiting pass. Strips unknown keys (recording `UNKNOWN_FIELD` diagnostics with
+ * sorted allowed field lists) and fills safe omitted defaults strictly when `=== undefined` so
+ * downstream migration and `validateGraph` can report all structural, semantic, and cycle issues together.
  */
 export function normalizeCasaOpsSeedPayload(
   rawPayload: unknown,
   ctx: NormalizationContext,
 ): NormalizedPayloadResult {
-  if ((ctx.source_version !== 1 && ctx.source_version !== 2) || !isPlainObject(rawPayload)) {
+  if (
+    !Number.isSafeInteger(ctx.source_version) ||
+    ctx.source_version < 1 ||
+    ctx.source_version > SCHEMA_VERSION ||
+    !isPlainObject(rawPayload)
+  ) {
     return {
       payload: rawPayload,
       defaults_applied: false,
@@ -668,7 +676,7 @@ export function normalizeCasaOpsSeedPayload(
     };
   }
 
-  const isV2 = ctx.source_version === 2;
+  const isV2 = ctx.source_version >= 2;
   const payloadAllowlist = isV2 ? PAYLOAD_ALLOWLIST_V2 : PAYLOAD_ALLOWLIST_V1;
   const edgesAllowlist = isV2 ? EDGES_ALLOWLIST_V2 : EDGES_ALLOWLIST_V1;
   const entityMapConfigs = isV2 ? ENTITY_MAP_CONFIGS_V2 : ENTITY_MAP_CONFIGS_V1;

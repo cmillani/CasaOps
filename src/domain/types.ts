@@ -102,6 +102,7 @@ export interface Task {
   readonly priority: Priority;
   readonly ball_in_court: TaskBallInCourt;
   readonly follow_up_date: IsoDate | null;
+  readonly scheduled_date: IsoDate | null;
   readonly created_at: IsoTimestamp;
   readonly updated_at: IsoTimestamp;
 }
@@ -776,6 +777,7 @@ export interface CreateTaskInput {
   readonly priority?: Priority;
   readonly ball_in_court?: TaskBallInCourt;
   readonly follow_up_date?: IsoDate | null;
+  readonly scheduled_date?: IsoDate | null;
 }
 
 export interface UpdateTaskPatch {
@@ -784,6 +786,7 @@ export interface UpdateTaskPatch {
   readonly execution_type?: ExecutionType | null;
   readonly priority?: Priority;
   readonly follow_up_date?: IsoDate | null;
+  readonly scheduled_date?: IsoDate | null;
 }
 
 export interface CreateBundleInput {
@@ -876,6 +879,7 @@ export interface DiscoverySpawnTaskDraft {
   readonly priority?: Priority;
   readonly ball_in_court?: TaskBallInCourt;
   readonly follow_up_date?: IsoDate | null;
+  readonly scheduled_date?: IsoDate | null;
   readonly space_ids?: readonly EntityId[];
   readonly bundle_ids?: readonly EntityId[];
   readonly contact_ids?: readonly EntityId[];
@@ -976,4 +980,59 @@ export interface DomainError {
   readonly cycle?: CycleDiagnostic;
   readonly cycle_node_ids?: readonly EntityId[];
   readonly expansion_reason?: DiscoveryExpansionReason;
+}
+
+// ============================================================================
+// 9. Calendar & Reminders Shared Contracts
+// ============================================================================
+
+export type CalendarEntryKind = "scheduled" | "follow_up" | "gate_unlock";
+
+export interface ReminderPreferences {
+  readonly browser_notifications_enabled: boolean;
+  readonly notify_scheduled: boolean;
+  readonly notify_follow_ups: boolean;
+  readonly notify_gate_unlocks: boolean;
+  readonly scheduled_lead_days: 0 | 1;
+}
+
+export type ReminderUrgency = "overdue" | "today" | "tomorrow";
+
+export interface ReminderItem {
+  readonly dedupe_key: string;
+  readonly entity_id: EntityId;
+  readonly entity_type: "task" | "gate";
+  readonly primary_kind: CalendarEntryKind;
+  readonly kinds: readonly CalendarEntryKind[];
+  readonly target_date: IsoDate;
+  readonly urgency: ReminderUrgency;
+  readonly title: string;
+  readonly effective_priority: Priority;
+  readonly has_schedule_conflict: boolean;
+}
+
+export interface CalendarToggleBadge {
+  readonly text: string;
+  readonly tone: "overdue" | "nudge" | "calendar";
+  readonly count: number;
+}
+
+export interface BrowserNotificationBatch {
+  readonly mode: "none" | "individual" | "summary";
+  readonly items: readonly ReminderItem[];
+  readonly summary_title: string | null;
+  readonly summary_body: string | null;
+}
+
+export interface ReminderEvaluation {
+  readonly today: IsoDate;
+  readonly in_app_items: readonly ReminderItem[];
+  readonly browser_notification_items: readonly ReminderItem[];
+  readonly overdue_count: number;
+  readonly due_today_count: number;
+  readonly tomorrow_scheduled_count: number;
+  readonly schedule_conflict_count: number;
+  readonly app_badge_count: number;
+  readonly calendar_toggle_badge: CalendarToggleBadge | null;
+  readonly digest_headline: string | null;
 }

@@ -117,6 +117,7 @@ interface NormalizedTaskDraft {
   readonly priority: Priority;
   readonly ballInCourt: TaskBallInCourt;
   readonly followUpDate: IsoDate | null;
+  readonly scheduledDate: IsoDate | null;
   readonly spaceIds: readonly EntityId[];
   readonly bundleIds: readonly EntityId[];
   readonly contactIds: readonly EntityId[];
@@ -397,6 +398,15 @@ export function expandDiscoveryTask(
         followUpDate = validatedFollowUp.value;
       }
 
+      let scheduledDate: IsoDate | null = null;
+      if (draft.scheduled_date !== undefined && draft.scheduled_date !== null) {
+        const validatedScheduledDate = validateIsoDate(draft.scheduled_date);
+        if (!validatedScheduledDate.ok) {
+          return validatedScheduledDate;
+        }
+        scheduledDate = validatedScheduledDate.value;
+      }
+
       const contactIds = deduplicateIds(draft.contact_ids);
       for (const contactId of contactIds) {
         const target = getEntity(graph, contactId);
@@ -466,6 +476,7 @@ export function expandDiscoveryTask(
         priority,
         ballInCourt,
         followUpDate,
+        scheduledDate,
         spaceIds,
         bundleIds,
         contactIds,
@@ -629,6 +640,7 @@ export function expandDiscoveryTask(
         priority: item.priority,
         ball_in_court: item.ballInCourt,
         follow_up_date: item.followUpDate,
+        scheduled_date: item.scheduledDate,
         created_at: validatedNow.value,
         updated_at: validatedNow.value,
       };

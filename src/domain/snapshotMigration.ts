@@ -71,11 +71,63 @@ function migrateV1ToV2Payload(payload: unknown): Result<unknown, SnapshotMigrati
   return ok(nextPayload);
 }
 
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function clonePlainObject(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    setOwnProperty(copy, key, raw[key]);
+  }
+  return copy;
+}
+
+function migrateV2ToV3Payload(payload: unknown): Result<unknown, SnapshotMigrationStepError> {
+  if (!isPlainObject(payload)) {
+    return ok(payload);
+  }
+
+  const nextPayload = clonePlainObject(payload);
+  const rawTasks = Object.hasOwn(payload, "tasks") ? payload.tasks : undefined;
+  if (!isPlainObject(rawTasks)) {
+    return ok(nextPayload);
+  }
+
+  const nextTasks: Record<string, unknown> = {};
+  for (const key of Object.keys(rawTasks)) {
+    const rawTask = rawTasks[key];
+    if (!isPlainObject(rawTask)) {
+      setOwnProperty(nextTasks, key, rawTask);
+      continue;
+    }
+
+    const nextTask = clonePlainObject(rawTask);
+    if (!Object.hasOwn(nextTask, "scheduled_date") || nextTask.scheduled_date === undefined) {
+      setOwnProperty(nextTask, "scheduled_date", null);
+    }
+    setOwnProperty(nextTasks, key, nextTask);
+  }
+
+  setOwnProperty(nextPayload, "tasks", nextTasks);
+  return ok(nextPayload);
+}
+
 export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [
   {
     from_version: 1,
     to_version: 2,
     migrate: (payload) => migrateV1ToV2Payload(payload),
+  },
+  {
+    from_version: 2,
+    to_version: 3,
+    migrate: (payload) => migrateV2ToV3Payload(payload),
   },
 ];
 

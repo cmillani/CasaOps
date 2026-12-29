@@ -655,6 +655,11 @@ export function createTask(
     return followUpRes;
   }
 
+  const scheduledDateRes = validateNullableIsoDateField(input.scheduled_date, "scheduled_date");
+  if (!scheduledDateRes.ok) {
+    return scheduledDateRes;
+  }
+
   const parentId = input.parent_id ?? null;
   const parentRes = validateNewParent(graph, input.id, "task", parentId);
   if (!parentRes.ok) {
@@ -689,6 +694,7 @@ export function createTask(
     priority: priorityRes.value,
     ball_in_court: ballRes.value,
     follow_up_date: followUpRes.value,
+    scheduled_date: scheduledDateRes.value,
     created_at: nowRes.value,
     updated_at: nowRes.value,
   };
@@ -748,6 +754,15 @@ export function updateTask(
     return followUpRes;
   }
 
+  const scheduledDateRes = validateNullableIsoDateField(
+    patch.scheduled_date,
+    "scheduled_date",
+    existing.scheduled_date,
+  );
+  if (!scheduledDateRes.ok) {
+    return scheduledDateRes;
+  }
+
   const entity: Task = {
     id: existing.id,
     title: titleRes.value,
@@ -758,6 +773,7 @@ export function updateTask(
     priority: priorityRes.value,
     ball_in_court: existing.ball_in_court,
     follow_up_date: followUpRes.value,
+    scheduled_date: scheduledDateRes.value,
     created_at: existing.created_at,
     updated_at: now,
   };

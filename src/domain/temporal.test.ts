@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addIsoDays,
   compareIsoDates,
   compareTimestamps,
   validateHttpUrl,
@@ -143,6 +144,51 @@ describe("temporal and URL validators", () => {
         0,
       );
       expect(compareTimestamps("2026-04-01T12:00:00Z", "2026-04-01T09:00:00-03:00")).toBe(0);
+    });
+  });
+
+  describe("addIsoDays", () => {
+    it("handles zero, positive, and negative offsets across month, year, leap-year, and DST boundaries", () => {
+      expect(addIsoDays("2026-04-15", 0)).toBe("2026-04-15");
+      expect(addIsoDays("2026-04-15", 1)).toBe("2026-04-16");
+      expect(addIsoDays("2026-04-15", -1)).toBe("2026-04-14");
+      // Month boundary (30-day & 31-day)
+      expect(addIsoDays("2026-04-30", 1)).toBe("2026-05-01");
+      expect(addIsoDays("2026-05-01", -1)).toBe("2026-04-30");
+      // Non-leap February
+      expect(addIsoDays("2026-02-28", 1)).toBe("2026-03-01");
+      expect(addIsoDays("2026-03-01", -1)).toBe("2026-02-28");
+      // Leap year February
+      expect(addIsoDays("2028-02-28", 1)).toBe("2028-02-29");
+      expect(addIsoDays("2028-02-29", 1)).toBe("2028-03-01");
+      expect(addIsoDays("2028-03-01", -1)).toBe("2028-02-29");
+      // Year boundary
+      expect(addIsoDays("2026-12-31", 1)).toBe("2027-01-01");
+      expect(addIsoDays("2026-01-01", -1)).toBe("2025-12-31");
+      // Multi-week & multi-year offsets crossing DST transitions (March / November)
+      expect(addIsoDays("2026-03-07", 7)).toBe("2026-03-14");
+      expect(addIsoDays("2026-10-31", 7)).toBe("2026-11-07");
+      expect(addIsoDays("2026-01-01", 365)).toBe("2027-01-01");
+      expect(addIsoDays("2028-01-01", 366)).toBe("2029-01-01");
+      expect(addIsoDays("2029-01-01", -366)).toBe("2028-01-01");
+    });
+
+    it("throws RangeError on invalid ISO dates or non-finite/non-integer day offsets", () => {
+      for (const badDate of ["2026-02-29", "2026-04-31", "not-a-date", ""]) {
+        expect(() => addIsoDays(badDate, 1)).toThrow(RangeError);
+      }
+      for (const badDays of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        1.5,
+        -0.1,
+        Number.MAX_SAFE_INTEGER + 1,
+      ]) {
+        expect(() => addIsoDays("2026-04-15", badDays)).toThrow(RangeError);
+      }
+      expect(() => addIsoDays("9999-12-31", 1)).toThrow(RangeError);
+      expect(() => addIsoDays("0000-01-01", -1)).toThrow(RangeError);
     });
   });
 });

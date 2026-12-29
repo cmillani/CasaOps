@@ -64,6 +64,7 @@ function buildFilterGraph(): CasaOpsGraph {
         ball_in_court: "external",
         parent_id: null,
         follow_up_date: null,
+        scheduled_date: null,
         description: "",
         created_at: ts,
         updated_at: ts,

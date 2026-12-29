@@ -13,6 +13,7 @@ import {
   makeTask,
 } from "../../test/domainFixtures";
 import { deriveGraphState } from "../derive";
+import { buildPrecedenceGraph } from "../gprec";
 import { createEmptyGraph } from "../graph";
 import type {
   BundleKind,
@@ -604,6 +605,7 @@ describe("Entity CRUD mutations", () => {
         priority: "P2",
         ball_in_court: "me",
         follow_up_date: null,
+        scheduled_date: null,
         created_at: DEFAULT_NOW,
         updated_at: DEFAULT_NOW,
       });
@@ -695,6 +697,32 @@ describe("Entity CRUD mutations", () => {
       );
 
       expect(
+        createTask(
+          graph,
+          { id: "T1", title: "Task", scheduled_date: "2026-02-29" },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_DATE" }),
+        }),
+      );
+
+      expect(
+        createTask(
+          graph,
+          { id: "T1", title: "Task", scheduled_date: 20260514 as unknown as string },
+          { now: DEFAULT_NOW },
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_DATE" }),
+        }),
+      );
+
+      expect(
         createTask(graph, { id: "T1", title: "Task", parent_id: "T1" }, { now: DEFAULT_NOW }),
       ).toEqual(
         expect.objectContaining({
@@ -737,6 +765,7 @@ describe("Entity CRUD mutations", () => {
             execution_type: "vendor",
             priority: "P2",
             follow_up_date: "2026-04-20",
+            scheduled_date: "2026-04-25",
           }),
         ],
       });
@@ -747,6 +776,7 @@ describe("Entity CRUD mutations", () => {
         execution_type: null,
         priority: "P1" as const,
         follow_up_date: null,
+        scheduled_date: "2026-05-01",
         status: "done",
         parent_id: null,
         ball_in_court: "me",
@@ -768,9 +798,32 @@ describe("Entity CRUD mutations", () => {
         priority: "P1",
         ball_in_court: "external",
         follow_up_date: null,
+        scheduled_date: "2026-05-01",
         created_at: DEFAULT_NOW,
         updated_at: LATER_NOW,
       });
+      // Updating scheduled_date must not emit noisy timeline entries
+      expect(result.value.graph.timeline).toEqual(graph.timeline);
+
+      // Clearing scheduled_date to null succeeds without timeline emission
+      const cleared = updateTask(
+        result.value.graph,
+        "T1",
+        { scheduled_date: null },
+        { now: LATER_NOW },
+      );
+      expect(cleared.ok).toBe(true);
+      if (cleared.ok) {
+        expect(cleared.value.entity.scheduled_date).toBeNull();
+        expect(cleared.value.graph.timeline).toEqual(graph.timeline);
+      }
+
+      expect(updateTask(graph, "T1", { scheduled_date: "2026-02-29" }, { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_DATE" }),
+        }),
+      );
 
       expect(
         updateTask(
@@ -792,6 +845,125 @@ describe("Entity CRUD mutations", () => {
           error: expect.objectContaining({ code: "ENTITY_NOT_FOUND" }),
         }),
       );
+    });
+
+    it("AC-1: allows scheduled_date on any Task, preserves it across done/canceled/deferred, and never alters G_prec, blocking, priority, or §5.6 queues", () => {
+      const baseGraph = buildTestGraph({
+        gates: [makeGate("G_LOCKED", { status: "locked", unlock_date: "2026-05-20" })],
+        tasks: [
+          makeTask("T_ME_FUTURE", {
+            execution_type: null,
+            ball_in_court: "me",
+            priority: "P2",
+            scheduled_date: null,
+          }),
+          makeTask("T_EXT_FUTURE", {
+            execution_type: "vendor",
+            ball_in_court: "external",
+            priority: "P1",
+            follow_up_date: "2026-05-12",
+            scheduled_date: null,
+          }),
+          makeTask("T_BLOCKED_PARENT", {
+            execution_type: "coordination",
+            ball_in_court: "me",
+            priority: "P2",
+            scheduled_date: null,
+          }),
+          makeTask("T_CHILD", {
+            parent_id: "T_BLOCKED_PARENT",
+            execution_type: "diy",
+            ball_in_court: "me",
+            priority: "P2",
+            scheduled_date: null,
+          }),
+        ],
+        edges: {
+          depends_on: [{ from_id: "T_BLOCKED_PARENT", to_id: "G_LOCKED" }],
+        },
+      });
+
+      const derivedBefore = deriveGraphState(baseGraph, DEFAULT_TODAY);
+      expect(derivedBefore.ok).toBe(true);
+      if (!derivedBefore.ok) return;
+      const gprecBefore = buildPrecedenceGraph(baseGraph);
+
+      // Set future scheduled_date on all tasks (TBD execution_type, external, blocked parent, child)
+      const r1 = updateTask(
+        baseGraph,
+        "T_ME_FUTURE",
+        { scheduled_date: "2026-05-14" },
+        { now: LATER_NOW },
+      );
+      expect(r1.ok).toBe(true);
+      if (!r1.ok) return;
+
+      const r2 = updateTask(
+        r1.value.graph,
+        "T_EXT_FUTURE",
+        { scheduled_date: "2026-05-14" },
+        { now: LATER_NOW },
+      );
+      expect(r2.ok).toBe(true);
+      if (!r2.ok) return;
+
+      const r3 = updateTask(
+        r2.value.graph,
+        "T_BLOCKED_PARENT",
+        { scheduled_date: "2026-05-10" },
+        { now: LATER_NOW },
+      );
+      expect(r3.ok).toBe(true);
+      if (!r3.ok) return;
+
+      const scheduledGraph = r3.value.graph;
+      const derivedAfter = deriveGraphState(scheduledGraph, DEFAULT_TODAY);
+      expect(derivedAfter.ok).toBe(true);
+      if (!derivedAfter.ok) return;
+      const gprecAfter = buildPrecedenceGraph(scheduledGraph);
+
+      // G_prec edges & nodes are 100% unchanged
+      expect(gprecAfter).toEqual(gprecBefore);
+
+      // Blocking state, blocking_reasons, effective_priority, and §5.6 queues are 100% unchanged
+      expect(derivedAfter.value.tasks.T_ME_FUTURE?.is_blocked).toBe(false);
+      expect(derivedAfter.value.tasks.T_ME_FUTURE?.blocking_reasons).toEqual([]);
+      expect(derivedAfter.value.tasks).toEqual(derivedBefore.value.tasks);
+      expect(derivedAfter.value.queues).toEqual(derivedBefore.value.queues);
+      expect(derivedAfter.value.queues.actionable_now).toContain("T_ME_FUTURE");
+      expect(derivedAfter.value.queues.waiting_on_third_parties).toContain("T_EXT_FUTURE");
+      expect(derivedAfter.value.queues.blocked).toContain("T_BLOCKED_PARENT");
+
+      // Early completion before future scheduled_date is allowed and preserves scheduled_date
+      const ctx = createTestContext(LATER_NOW, "tl");
+      const doneRes = transitionStatus(scheduledGraph, "T_ME_FUTURE", "done", ctx, DEFAULT_TODAY);
+      expect(doneRes.ok).toBe(true);
+      if (!doneRes.ok) return;
+      expect(doneRes.value.graph.tasks.T_ME_FUTURE?.scheduled_date).toBe("2026-05-14");
+
+      // Deferring preserves scheduled_date
+      const deferredRes = transitionStatus(
+        doneRes.value.graph,
+        "T_EXT_FUTURE",
+        "deferred",
+        ctx,
+        DEFAULT_TODAY,
+      );
+      expect(deferredRes.ok).toBe(true);
+      if (!deferredRes.ok) return;
+      expect(deferredRes.value.graph.tasks.T_EXT_FUTURE?.scheduled_date).toBe("2026-05-14");
+
+      // Canceling preserves scheduled_date
+      const canceledRes = transitionStatus(
+        deferredRes.value.graph,
+        "T_BLOCKED_PARENT",
+        "canceled",
+        ctx,
+        DEFAULT_TODAY,
+      );
+      expect(canceledRes.ok).toBe(true);
+      if (!canceledRes.ok) return;
+      expect(canceledRes.value.graph.tasks.T_BLOCKED_PARENT?.scheduled_date).toBe("2026-05-10");
     });
   });
 

@@ -74,6 +74,7 @@ function makeTask(id: string, title: string, parentId: string | null = null): Ta
     priority: "P2",
     ball_in_court: "me",
     follow_up_date: null,
+    scheduled_date: null,
     created_at: T0,
     updated_at: T0,
   };
