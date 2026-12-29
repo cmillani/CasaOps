@@ -1,0 +1,298 @@
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.primaryRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  width: 100%;
+}
+
+.popoverAnchor {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.floorTriggerAnchor {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 auto;
+  max-width: 220px;
+}
+
+.toolbarButton {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.toolbarButton:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.toolbarButtonActive {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.floorTriggerButton {
+  width: 100%;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.truncatedText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--color-ink-muted);
+}
+
+.modeTablist {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-subtle);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.modeTab {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-ink-muted);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.modeTabSelected {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.reviewButton {
+  background-color: var(--color-status-nudge-bg);
+  border-color: var(--color-status-nudge-border);
+  color: var(--color-status-nudge-ink);
+}
+
+.overviewButton {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.overviewButton:hover {
+  background-color: var(--color-accent-strong);
+}
+
+.desktopOnlyAction {
+  display: inline-flex;
+}
+
+.desktopSecondary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mobileOverflowWrap {
+  display: none;
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.overflowBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-status-nudge-bg);
+  border: 1px solid var(--color-status-nudge-border);
+  color: var(--color-status-nudge-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+@media (max-width: 639px) {
+  .desktopSecondary,
+  .desktopOnlyAction {
+    display: none;
+  }
+
+  .mobileOverflowWrap {
+    display: inline-flex;
+  }
+
+  .floorTriggerAnchor {
+    max-width: none;
+    flex: 1 1 0%;
+  }
+}
+
+.dropdownMenu {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: var(--z-dropdown);
+  min-width: 210px;
+  max-width: calc(100vw - var(--space-6));
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dropdownMenuRight {
+  left: auto;
+  right: 0;
+}
+
+.menuSectionLabel {
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--color-ink-muted);
+}
+
+.menuDivider {
+  border: none;
+  height: 1px;
+  background-color: var(--color-border);
+  margin: var(--space-1) 0;
+}
+
+.menuItem {
+  min-height: var(--touch-target-min);
+  padding: var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.menuItem:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.menuItemActive {
+  font-weight: 700;
+  color: var(--color-accent);
+}
+
+.menuItemDanger {
+  color: var(--color-danger-ink);
+}
+
+.layerOption {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.layerOption:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.otherFloorStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.otherFloorChip {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.otherFloorChip:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.toolbarButton:focus-visible,
+.modeTab:focus-visible,
+.menuItem:focus-visible,
+.otherFloorChip:focus-visible {
+  outline: 2px solid var(--color-map-focus-ring);
+  outline-offset: 2px;
+}
