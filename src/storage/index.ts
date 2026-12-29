@@ -24,7 +24,7 @@ export {
   createCasaOpsMemoryStorage,
   summarizeCasaOpsGraph,
 } from "./casaOpsStorage";
-export { sha256Hex, sha256HexSync } from "./checksum";
+export { sha256BytesHex, sha256Hex, sha256HexSync } from "./checksum";
 export {
   FakeSyncAdapter,
   type FakeSyncHouseholdSeed,
