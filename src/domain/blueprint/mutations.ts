@@ -35,13 +35,18 @@ const VALID_MEDIA_MIMES: ReadonlySet<MediaMimeType> = new Set<MediaMimeType>([
   "image/webp",
 ]);
 
-function validateMediaRef(media: MediaRef): Result<MediaRef, DomainError> {
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+
+export function validateMediaRef(media: MediaRef): Result<MediaRef, DomainError> {
   const idCheck = validateEntityId(media.id);
   if (!idCheck.ok) {
     return err({ code: "INVALID_ENTITY_ID", message: idCheck.error.message });
   }
-  if (typeof media.sha256 !== "string" || media.sha256.trim().length === 0) {
-    return err({ code: "INVALID_FIELD", message: "Media sha256 must be a non-empty string." });
+  if (typeof media.sha256 !== "string" || !SHA256_HEX_REGEX.test(media.sha256)) {
+    return err({
+      code: "INVALID_FIELD",
+      message: "Media sha256 must be a 64-character lowercase hex string.",
+    });
   }
   if (!VALID_MEDIA_MIMES.has(media.mime)) {
     return err({ code: "INVALID_FIELD", message: `Unsupported media MIME type "${media.mime}".` });
@@ -54,6 +59,20 @@ function validateMediaRef(media: MediaRef): Result<MediaRef, DomainError> {
   }
   if (!Number.isSafeInteger(media.byte_size) || media.byte_size <= 0) {
     return err({ code: "INVALID_FIELD", message: "Media byte_size must be a positive integer." });
+  }
+  if (media.remote !== undefined) {
+    if (media.remote.provider !== "firebase_storage") {
+      return err({
+        code: "INVALID_FIELD",
+        message: 'Media remote provider must be "firebase_storage".',
+      });
+    }
+    if (typeof media.remote.path !== "string" || media.remote.path.trim().length === 0) {
+      return err({
+        code: "INVALID_FIELD",
+        message: "Media remote path must be a non-empty string.",
+      });
+    }
   }
   return ok(media);
 }
@@ -129,6 +148,12 @@ export function addFloorPlan(
       return err({
         code: "INVALID_FIELD",
         message: "Floor plan order must be a non-negative integer.",
+      });
+    }
+    if (graph.floor_plans.some((f) => f.order === input.order)) {
+      return err({
+        code: "INVALID_FIELD",
+        message: `Floor plan order ${input.order} is already in use.`,
       });
     }
     order = input.order;
@@ -649,6 +674,16 @@ export function confirmRegion(
     region.bound_entity_id !== undefined &&
     getOwnRecordValue(graph.fixtures, region.bound_entity_id) !== undefined
   ) {
+    const bindErr = validateRegionBinding(
+      graph,
+      region.floor_id,
+      "component",
+      region.bound_entity_id,
+      region.id,
+    );
+    if (bindErr !== null) {
+      return err(bindErr);
+    }
     return ok({
       graph: {
         ...graph,

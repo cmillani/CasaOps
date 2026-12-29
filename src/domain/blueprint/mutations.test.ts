@@ -8,6 +8,7 @@ import {
   transitionStatus,
 } from "../mutations";
 import type { CasaOpsGraph, MediaRef, NormalizedPoint } from "../types";
+import { validateGraph } from "../validate";
 import {
   ASPECT_RATIO_REVIEW_THRESHOLD,
   acceptAllReviewRegions,
@@ -37,7 +38,15 @@ function makeCtx() {
   };
 }
 
-function makeMedia(id: string, width = 2000, height = 1000, sha256 = `sha-${id}`): MediaRef {
+function hexSha(seed: string): string {
+  let hex = "";
+  for (let i = 0; i < seed.length; i += 1) {
+    hex += seed.charCodeAt(i).toString(16).padStart(2, "0");
+  }
+  return hex.padEnd(64, "0").slice(0, 64);
+}
+
+function makeMedia(id: string, width = 2000, height = 1000, sha256 = hexSha(id)): MediaRef {
   return {
     id,
     sha256,
@@ -117,6 +126,7 @@ describe("floor plan lifecycle & media replacement (AC-13)", () => {
     expect(del.graph.floor_plans.map((f) => f.id)).toEqual(["fl-2"]);
     expect(del.graph.regions).toEqual([]);
     expect(del.graph.spaces["s-ground"]).toBeDefined();
+    expect(validateGraph(del.graph).ok).toBe(true);
   });
 
   it("flags needs_review on replaceFloorPlanMedia ONLY when aspect ratio changes by > 2% and is no-op on same sha256", () => {
@@ -126,7 +136,7 @@ describe("floor plan lifecycle & media replacement (AC-13)", () => {
     g = unwrap(
       addFloorPlan(
         g,
-        { id: "fl-1", label: "Ground", media: makeMedia("m-1", 2000, 1000, "sha-same") },
+        { id: "fl-1", label: "Ground", media: makeMedia("m-1", 2000, 1000, hexSha("same")) },
         ctx,
       ),
     ).graph;
@@ -143,10 +153,11 @@ describe("floor plan lifecycle & media replacement (AC-13)", () => {
         ctx,
       ),
     ).graph;
+    expect(validateGraph(g).ok).toBe(true);
 
     // 1. Same sha256 -> no graph mutation, nothing flagged
     const sameRes = unwrap(
-      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-reupload", 2000, 1000, "sha-same"), ctx),
+      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-reupload", 2000, 1000, hexSha("same")), ctx),
     );
     expect(sameRes.flagged_for_review).toBe(false);
     expect(sameRes.flagged_region_count).toBe(0);
@@ -154,22 +165,24 @@ describe("floor plan lifecycle & media replacement (AC-13)", () => {
 
     // 2. Ratio delta = exactly 2% (2040/1000 vs 2000/1000 -> |2.04 - 2.0| / 2.0 = 0.02, NOT > 0.02) -> nothing flagged
     const withinRes = unwrap(
-      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-2", 2040, 1000, "sha-2"), ctx),
+      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-2", 2040, 1000, hexSha("m-2")), ctx),
     );
     expect(withinRes.flagged_for_review).toBe(false);
     expect(withinRes.flagged_region_count).toBe(0);
     expect(withinRes.graph.floor_plans[0]?.replaced_at).toBe(NOW);
     expect(withinRes.graph.regions[0]?.needs_review).toBeUndefined();
+    expect(validateGraph(withinRes.graph).ok).toBe(true);
 
     // 3. Ratio delta > 2% (2100/1000 vs 2000/1000 -> 5% change) -> flags all regions and captures inverse patch data
     const overRes = unwrap(
-      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-3", 2100, 1000, "sha-3"), ctx),
+      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-3", 2100, 1000, hexSha("m-3")), ctx),
     );
     expect(overRes.flagged_for_review).toBe(true);
     expect(overRes.flagged_region_count).toBe(1);
     expect(overRes.previous_media.id).toBe("m-1");
     expect(overRes.previous_needs_review_by_region).toEqual({ "r-1": undefined });
     expect(overRes.graph.regions[0]?.needs_review).toBe(true);
+    expect(validateGraph(overRes.graph).ok).toBe(true);
   });
 });
 
@@ -200,6 +213,7 @@ describe("edit mode & region mutations (AC-12)", () => {
     expect(created.region.status).toBe("confirmed");
     expect(created.region.confidence).toBeUndefined();
     g = created.graph;
+    expect(validateGraph(g).ok).toBe(true);
 
     // Duplicate space binding on same floor rejected
     const dup = createRegion(
@@ -219,13 +233,14 @@ describe("edit mode & region mutations (AC-12)", () => {
 
     // Flag needs_review via media replacement, then updateRegionGeometry clears needs_review
     g = unwrap(
-      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-wide", 3000, 1000, "sha-wide"), ctx),
+      replaceFloorPlanMedia(g, "fl-1", makeMedia("m-wide", 3000, 1000, hexSha("wide")), ctx),
     ).graph;
     expect(g.regions[0]?.needs_review).toBe(true);
 
     g = unwrap(updateRegionGeometry(g, "reg-1", rect(0.12, 0.12, 0.45, 0.45))).graph;
     expect(g.regions[0]?.needs_review).toBeUndefined();
     expect(g.regions[0]?.polygon).toEqual(rect(0.12, 0.12, 0.45, 0.45));
+    expect(validateGraph(g).ok).toBe(true);
 
     // Update metadata: rename & rebind, then unbind, then change kind
     g = unwrap(
@@ -233,15 +248,18 @@ describe("edit mode & region mutations (AC-12)", () => {
     ).graph;
     expect(g.regions[0]?.label).toBe("Dining Room");
     expect(g.regions[0]?.bound_entity_id).toBe("s-dining");
+    expect(validateGraph(g).ok).toBe(true);
 
     g = unwrap(updateRegionMetadata(g, "reg-1", { kind: "component" })).graph;
     expect(g.regions[0]?.kind).toBe("component");
     expect(g.regions[0]?.bound_entity_id).toBeUndefined();
+    expect(validateGraph(g).ok).toBe(true);
 
     // Delete region keeps Space intact
     g = unwrap(deleteRegion(g, "reg-1")).graph;
     expect(g.regions).toEqual([]);
     expect(g.spaces["s-dining"]).toBeDefined();
+    expect(validateGraph(g).ok).toBe(true);
   });
 });
 
@@ -340,6 +358,7 @@ describe("detection review mutations (AC-11)", () => {
     expect(acceptAll.graph.regions.find((r) => r.id === "reg-orphan-sug")?.status).toBe(
       "suggested",
     );
+    expect(validateGraph(acceptAll.graph).ok).toBe(true);
   });
 });
 
@@ -360,6 +379,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     // Move fixture to Kitchen
     g = unwrap(moveFixtureToSpace(g, "f-fridge", "s-kitchen", ctx)).graph;
     expect(g.fixtures["f-fridge"]?.space_id).toBe("s-kitchen");
+    expect(validateGraph(g).ok).toBe(true);
 
     // 1. Add work with no deliverable_id -> creates new deliverable + TARGETS + task + FULFILLS
     const work1 = unwrap(
@@ -378,6 +398,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
         (e) => e.task_id === work1.task_id && e.deliverable_id === work1.deliverable_id,
       ),
     ).toBe(true);
+    expect(validateGraph(work1.graph).ok).toBe(true);
 
     // 2. Add work reusing existing open deliverable -> does not create new deliverable
     const work2 = unwrap(
@@ -398,6 +419,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
         (e) => e.task_id === work2.task_id && e.deliverable_id === work1.deliverable_id,
       ),
     ).toBe(true);
+    expect(validateGraph(work2.graph).ok).toBe(true);
 
     // 3. Reject adding work to a done deliverable (atomic failure)
     let gDone = unwrap(createDeliverable(g, { id: "d-done", title: "Old repair" }, ctx)).graph;
@@ -470,8 +492,11 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     g = unwrap(
       createFixture(g, { id: "f-1", title: "Lamp", kind: "lighting", space_id: "s-1" }, ctx),
     ).graph;
+    g = unwrap(
+      createFixture(g, { id: "f-2", title: "Sconce", kind: "lighting", space_id: "s-1" }, ctx),
+    ).graph;
 
-    // addFloorPlan guards
+    // addFloorPlan guards (including strict 64-char lowercase hex sha256 & remote validation)
     expect(addFloorPlan(g, { label: "  ", media: makeMedia("m-1") }, ctx).ok).toBe(false);
     expect(
       addFloorPlan(g, { label: "Ground", space_id: "s-missing", media: makeMedia("m-1") }, ctx).ok,
@@ -481,6 +506,30 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     );
     expect(
       addFloorPlan(g, { label: "Ground", media: { ...makeMedia("m-1"), sha256: "" } }, ctx).ok,
+    ).toBe(false);
+    expect(
+      addFloorPlan(
+        g,
+        { label: "Ground", media: { ...makeMedia("m-1"), sha256: "not-64-hex" } },
+        ctx,
+      ).ok,
+    ).toBe(false);
+    expect(
+      addFloorPlan(
+        g,
+        { label: "Ground", media: { ...makeMedia("m-1"), sha256: "A".repeat(64) } },
+        ctx,
+      ).ok,
+    ).toBe(false);
+    expect(
+      addFloorPlan(
+        g,
+        {
+          label: "Ground",
+          media: { ...makeMedia("m-1"), remote: { provider: "firebase_storage", path: "   " } },
+        },
+        ctx,
+      ).ok,
     ).toBe(false);
     expect(
       addFloorPlan(g, { label: "Ground", media: { ...makeMedia("m-1"), width: 0 } }, ctx).ok,
@@ -495,8 +544,21 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
       false,
     ); // missing nextId
 
-    const fl1 = unwrap(addFloorPlan(g, { label: "Ground", media: makeMedia("m-1") }, ctx));
+    const fl1 = unwrap(
+      addFloorPlan(
+        g,
+        {
+          label: "Ground",
+          media: {
+            ...makeMedia("m-1"),
+            remote: { provider: "firebase_storage", path: "households/h1/media/m-1.png" },
+          },
+        },
+        ctx,
+      ),
+    );
     g = fl1.graph;
+    expect(validateGraph(g).ok).toBe(true);
     const fl2 = unwrap(
       addFloorPlan(g, { id: "fl-2", label: "Upper", media: makeMedia("m-2") }, ctx),
     );
@@ -504,6 +566,14 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     expect(addFloorPlan(g, { id: "fl-2", label: "Dup", media: makeMedia("m-3") }, ctx).ok).toBe(
       false,
     );
+    // Duplicate FloorPlan.order rejected
+    const dupOrderRes = addFloorPlan(
+      g,
+      { id: "fl-3", label: "Attic", order: 0, media: makeMedia("m-3") },
+      ctx,
+    );
+    expect(dupOrderRes.ok).toBe(false);
+    if (!dupOrderRes.ok) expect(dupOrderRes.error.code).toBe("INVALID_FIELD");
 
     // rename / reorder / delete / replace guards
     expect(renameFloorPlan(g, "fl-missing", "New").ok).toBe(false);
@@ -514,6 +584,9 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     expect(deleteFloorPlan(g, "fl-missing").ok).toBe(false);
     expect(replaceFloorPlanMedia(g, "fl-missing", makeMedia("m-3"), ctx).ok).toBe(false);
     expect(replaceFloorPlanMedia(g, "fl-2", makeMedia("m-3"), { now: "bad-ts" }).ok).toBe(false);
+    expect(replaceFloorPlanMedia(g, "fl-2", { ...makeMedia("m-3"), sha256: "short" }, ctx).ok).toBe(
+      false,
+    );
 
     // createRegion / duplicate fixture across floors / geometry / metadata / delete guards
     expect(
@@ -607,7 +680,34 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     expect(keepReviewedRegion(g, "reg-missing").ok).toBe(false);
     expect(acceptAllReviewRegions(g, "fl-missing", ctx).ok).toBe(false);
 
-    // Confirming a suggested component already bound to a fixture + acceptAll across all floors
+    // Pre-bound suggested component referencing already-bound fixture f-1 must be rejected
+    const withDuplicatePrebound: CasaOpsGraph = {
+      ...g,
+      regions: [
+        ...g.regions,
+        {
+          id: "reg-sug-dup-comp",
+          floor_id: "fl-2",
+          kind: "component",
+          polygon: rect(0.2, 0.2, 0.3, 0.3),
+          label: "Dup Lamp",
+          status: "suggested",
+          bound_entity_id: "f-1",
+        },
+      ],
+    };
+    const dupPreboundConfirm = confirmRegion(
+      withDuplicatePrebound,
+      "reg-sug-dup-comp",
+      undefined,
+      ctx,
+    );
+    expect(dupPreboundConfirm.ok).toBe(false);
+    if (!dupPreboundConfirm.ok) {
+      expect(dupPreboundConfirm.error.code).toBe("DUPLICATE_FIXTURE_REGION_BINDING");
+    }
+
+    // Confirming a suggested component pre-bound to distinct fixture f-2 + acceptAll across all floors
     const withSuggestedBound: CasaOpsGraph = {
       ...g,
       regions: [
@@ -628,7 +728,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
           polygon: rect(0.2, 0.2, 0.3, 0.3),
           label: "Prebound",
           status: "suggested",
-          bound_entity_id: "f-1",
+          bound_entity_id: "f-2",
         },
       ],
     };
@@ -638,5 +738,6 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     const acceptAll = unwrap(acceptAllReviewRegions(withSuggestedBound, undefined, ctx));
     expect(acceptAll.confirmed_count).toBe(2);
     expect(acceptAll.skipped_needs_space_region_ids).toEqual([]);
+    expect(validateGraph(acceptAll.graph).ok).toBe(true);
   });
 });

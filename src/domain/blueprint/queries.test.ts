@@ -37,10 +37,18 @@ function makeCtx() {
   };
 }
 
+function hexSha(seed: string): string {
+  let hex = "";
+  for (let i = 0; i < seed.length; i += 1) {
+    hex += seed.charCodeAt(i).toString(16).padStart(2, "0");
+  }
+  return hex.padEnd(64, "0").slice(0, 64);
+}
+
 function makeMedia(id: string, width = 2000, height = 1000): MediaRef {
   return {
     id,
-    sha256: `sha-${id}`,
+    sha256: hexSha(id),
     mime: "image/png",
     width,
     height,
@@ -567,13 +575,13 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
     expect([...ids]).toEqual(["media-a", "media-b"]);
   });
 
-  it("sorts regions deterministically in top-to-bottom, left-to-right reading order without mutating input", () => {
+  it("sorts regions deterministically by polygon centroid (y then x, id tie-breaker) without mutating input", () => {
     const regions: readonly Region[] = [
       {
         id: "r-bottom-right",
         floor_id: "fl-1",
         kind: "room",
-        polygon: rect(0.6, 0.6, 0.9, 0.9),
+        polygon: rect(0.6, 0.6, 0.9, 0.9), // centroid (0.75, 0.75)
         label: "BR",
         status: "confirmed",
       },
@@ -581,7 +589,7 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
         id: "r-top-right",
         floor_id: "fl-1",
         kind: "room",
-        polygon: rect(0.6, 0.1, 0.9, 0.4),
+        polygon: rect(0.6, 0.1, 0.9, 0.4), // centroid (0.75, 0.25)
         label: "TR",
         status: "confirmed",
       },
@@ -589,7 +597,7 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
         id: "r-comp-in-tl",
         floor_id: "fl-1",
         kind: "component",
-        polygon: rect(0.15, 0.15, 0.25, 0.25),
+        polygon: rect(0.15, 0.15, 0.25, 0.25), // centroid (0.20, 0.20)
         label: "Comp",
         status: "confirmed",
       },
@@ -597,7 +605,7 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
         id: "r-top-left",
         floor_id: "fl-1",
         kind: "room",
-        polygon: rect(0.1, 0.1, 0.4, 0.4),
+        polygon: rect(0.1, 0.1, 0.4, 0.4), // centroid (0.25, 0.25)
         label: "TL",
         status: "confirmed",
       },
@@ -605,21 +613,55 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
         id: "r-bottom-left",
         floor_id: "fl-1",
         kind: "room",
-        polygon: rect(0.1, 0.6, 0.4, 0.9),
+        polygon: rect(0.1, 0.6, 0.4, 0.9), // centroid (0.25, 0.75)
         label: "BL",
         status: "confirmed",
       },
     ];
     const sorted = sortRegionsReadingOrder(regions);
     expect(sorted.map((r) => r.id)).toEqual([
+      "r-comp-in-tl",
       "r-top-left",
       "r-top-right",
-      "r-comp-in-tl",
       "r-bottom-left",
       "r-bottom-right",
     ]);
     // Input array was not mutated
     expect(regions[0]?.id).toBe("r-bottom-right");
+
+    // Centroid order differs from bounding-box min_y order for bottom-heavy L-shape vs offset box:
+    // L-shape has min_y = 0.05 (smaller bbox min_y), but its bulk sits at y in [0.5, 0.8] -> centroid y > 0.5
+    // Small offset box sits at y in [0.2, 0.3] (larger bbox min_y = 0.2), centroid y = 0.25 -> must sort FIRST
+    const lShapeBottomHeavy: readonly NormalizedPoint[] = [
+      [0.1, 0.05],
+      [0.2, 0.05],
+      [0.2, 0.5],
+      [0.6, 0.5],
+      [0.6, 0.8],
+      [0.1, 0.8],
+    ];
+    const offsetRegions: readonly Region[] = [
+      {
+        id: "r-l-shape",
+        floor_id: "fl-1",
+        kind: "room",
+        polygon: lShapeBottomHeavy,
+        label: "Hall L",
+        status: "confirmed",
+      },
+      {
+        id: "r-upper-nook",
+        floor_id: "fl-1",
+        kind: "room",
+        polygon: rect(0.7, 0.2, 0.9, 0.3),
+        label: "Upper Nook",
+        status: "confirmed",
+      },
+    ];
+    expect(sortRegionsReadingOrder(offsetRegions).map((r) => r.id)).toEqual([
+      "r-upper-nook",
+      "r-l-shape",
+    ]);
   });
 
   it("handles collinear vertices, equal-area/overlap tie-breakers, partial overlap rooming, and empty/dangling rollups", () => {

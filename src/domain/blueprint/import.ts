@@ -18,6 +18,7 @@ import type {
   RegionStatus,
   Space,
 } from "../types";
+import { validateMediaRef } from "./mutations";
 import { resolveFixtureSpace } from "./queries";
 
 export const ROOM_CONFIRM_THRESHOLD = 0.85;
@@ -798,26 +799,63 @@ export function planBlueprintImport(
         (existingFloor.space_id !== undefined
           ? { mode: "bind_existing", space_id: existingFloor.space_id }
           : { mode: "none" });
+      const targetOrder = floorChoice?.order ?? existingFloor.order;
+      const otherOrders = new Set<number>(
+        graph.floor_plans.filter((f) => f.id !== existingFloor.id).map((f) => f.order),
+      );
+      if (!Number.isSafeInteger(targetOrder) || targetOrder < 0) {
+        blockingErrors.push(
+          `Invalid order ${targetOrder} for floor "${floorChoice?.label?.trim() || existingFloor.label}": must be a non-negative integer.`,
+        );
+      } else if (otherOrders.has(targetOrder)) {
+        blockingErrors.push(
+          `Duplicate order ${targetOrder} for floor "${floorChoice?.label?.trim() || existingFloor.label}": already used by another floor.`,
+        );
+      }
 
       const plannedFloor = planSingleFloor(
         graph,
         importFloor,
         floorChoice,
         umbrellaSpace,
-        floorChoice?.order ?? existingFloor.order,
+        targetOrder,
         existingFloor,
         blockingErrors,
       );
       plannedFloors.push(plannedFloor);
     }
   } else {
-    const baseOrder =
+    const usedOrders = new Set<number>(graph.floor_plans.map((f) => f.order));
+    let nextAutoOrder =
       graph.floor_plans.length === 0 ? 0 : Math.max(...graph.floor_plans.map((f) => f.order)) + 1;
 
-    for (const [idx, importFloor] of doc.floors.entries()) {
+    for (const importFloor of doc.floors) {
       const floorChoice = choices?.floors?.[importFloor.key];
       const umbrellaSpace: UmbrellaSpaceChoice = floorChoice?.umbrella_space ?? { mode: "none" };
-      const order = floorChoice?.order ?? baseOrder + idx;
+      let order: number;
+      if (floorChoice?.order !== undefined) {
+        order = floorChoice.order;
+      } else {
+        while (usedOrders.has(nextAutoOrder)) {
+          nextAutoOrder += 1;
+        }
+        order = nextAutoOrder;
+        nextAutoOrder += 1;
+      }
+
+      const displayLabel = floorChoice?.label?.trim() || importFloor.label;
+      if (!Number.isSafeInteger(order) || order < 0) {
+        blockingErrors.push(
+          `Invalid order ${order} for floor "${displayLabel}": must be a non-negative integer.`,
+        );
+      } else if (usedOrders.has(order)) {
+        blockingErrors.push(
+          `Duplicate order ${order} for floor "${displayLabel}": already used by another floor.`,
+        );
+      } else {
+        usedOrders.add(order);
+      }
+
       const plannedFloor = planSingleFloor(
         graph,
         importFloor,
@@ -1292,7 +1330,7 @@ export function commitBlueprintImport(
     const joined = plan.blocking_errors.join(" ");
     const code = plan.blocking_errors.some((msg) => msg.includes("Duplicate Space binding"))
       ? "DUPLICATE_SPACE_REGION_BINDING"
-      : plan.blocking_errors.some((msg) => msg.includes("Floor plan"))
+      : plan.blocking_errors.some((msg) => msg.includes("was not found"))
         ? "FLOOR_PLAN_NOT_FOUND"
         : "INVALID_FIELD";
     return err({ code, message: joined || "Blueprint import plan cannot be committed." });
@@ -1334,12 +1372,29 @@ export function commitBlueprintImport(
     }
 
     // 2. Create or update FloorPlan
+    if (!Number.isSafeInteger(plannedFloor.order) || plannedFloor.order < 0) {
+      return err({
+        code: "INVALID_FIELD",
+        message: `Floor "${plannedFloor.label}" order must be a non-negative integer.`,
+      });
+    }
+
     let floorId: EntityId;
     if (plan.mode === "new_floors") {
       if (plannedFloor.media === undefined) {
         return err({
           code: "INVALID_FIELD",
           message: `Floor "${plannedFloor.label}" requires a MediaRef before committing.`,
+        });
+      }
+      const mediaRes = validateMediaRef(plannedFloor.media);
+      if (!mediaRes.ok) {
+        return mediaRes;
+      }
+      if (nextGraph.floor_plans.some((f) => f.order === plannedFloor.order)) {
+        return err({
+          code: "INVALID_FIELD",
+          message: `Floor plan order ${plannedFloor.order} is already in use.`,
         });
       }
       const idRes = allocateId(floorIds, ctx, "floor plan");
@@ -1368,6 +1423,14 @@ export function commitBlueprintImport(
         return err({
           code: "FLOOR_PLAN_NOT_FOUND",
           message: `Floor plan "${targetId ?? ""}" was not found.`,
+        });
+      }
+      if (
+        nextGraph.floor_plans.some((f) => f.id !== existing.id && f.order === plannedFloor.order)
+      ) {
+        return err({
+          code: "INVALID_FIELD",
+          message: `Floor plan order ${plannedFloor.order} is already in use.`,
         });
       }
       floorId = existing.id;
@@ -1426,7 +1489,7 @@ export function commitBlueprintImport(
             if (existing.id !== matchId) {
               return existing;
             }
-            const nextBound = boundSpaceId ?? existing.bound_entity_id;
+            const nextBound = boundSpaceId;
             return {
               id: existing.id,
               floor_id: existing.floor_id,

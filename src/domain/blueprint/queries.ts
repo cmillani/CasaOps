@@ -800,19 +800,14 @@ export function referencedMediaIds(graph: CasaOpsGraph): ReadonlySet<EntityId> {
 export function sortRegionsReadingOrder(regions: readonly Region[]): readonly Region[] {
   const entries = regions.map((region) => ({
     region,
-    box: polygonBoundingBox(region.polygon),
+    centroid: polygonCentroid(region.polygon),
   }));
 
   entries.sort((a, b) => {
-    const yDiff = a.box.min_y - b.box.min_y;
+    const yDiff = a.centroid[1] - b.centroid[1];
     if (Math.abs(yDiff) > EPS) return yDiff;
-    const xDiff = a.box.min_x - b.box.min_x;
+    const xDiff = a.centroid[0] - b.centroid[0];
     if (Math.abs(xDiff) > EPS) return xDiff;
-    if (a.region.kind !== b.region.kind) {
-      return a.region.kind === "room" ? -1 : 1;
-    }
-    const labelDiff = compareStringsDeterministic(a.region.label, b.region.label);
-    if (labelDiff !== 0) return labelDiff;
     return compareIds(a.region.id, b.region.id);
   });
 

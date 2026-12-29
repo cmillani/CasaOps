@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createEmptyGraph } from "../graph";
 import { createFixture, createSpace } from "../mutations";
 import type { CasaOpsGraph, MediaRef, NormalizedPoint } from "../types";
+import { validateGraph } from "../validate";
 import {
   type BlueprintImportDocument,
   COMPONENT_CONFIRM_THRESHOLD,
@@ -21,10 +22,18 @@ function makeCtx() {
   };
 }
 
+function hexSha(seed: string): string {
+  let hex = "";
+  for (let i = 0; i < seed.length; i += 1) {
+    hex += seed.charCodeAt(i).toString(16).padStart(2, "0");
+  }
+  return hex.padEnd(64, "0").slice(0, 64);
+}
+
 function makeMedia(id: string): MediaRef {
   return {
     id,
-    sha256: `sha-${id}`,
+    sha256: hexSha(id),
     mime: "image/png",
     width: 2550,
     height: 1650,
@@ -319,6 +328,7 @@ describe("planBlueprintImport & commitBlueprintImport (AC-4)", () => {
     const createdBath = Object.values(committed.graph.spaces).find((s) => s.title === "Bath");
     expect(createdBath?.parent_id).toBe("s-ground");
     expect(fixtures.find((f) => f.title === "Vanity")?.space_id).toBe(createdBath?.id);
+    expect(validateGraph(committed.graph).ok).toBe(true);
   });
 
   it("blocks commit when two rooms on the same floor bind the same Space", () => {
@@ -472,6 +482,25 @@ describe("re-apply import to an existing floor (§3.4, AC-13)", () => {
       (r) => r.label.trim().toLowerCase() === "dishwasher",
     );
     expect(dwRegion?.bound_entity_id).toBe("f-dw");
+    expect(validateGraph(committed.graph).ok).toBe(true);
+
+    // Explicit { mode: "unbound" } on a matched room during re-apply must clear its binding
+    const unbindPlan = planBlueprintImport(existingGraph, reapplyDoc, {
+      floorId: "fl-1",
+      floors: {
+        ground: {
+          floor_key: "ground",
+          room_choices: {
+            "r-k": { mode: "unbound" },
+          },
+        },
+      },
+    });
+    expect(unbindPlan.can_commit).toBe(true);
+    const committedUnbind = unwrap(commitBlueprintImport(existingGraph, unbindPlan, ctx));
+    const unboundKitchen = committedUnbind.graph.regions.find((r) => r.id === "reg-kitchen");
+    expect(unboundKitchen?.bound_entity_id).toBeUndefined();
+    expect(validateGraph(committedUnbind.graph).ok).toBe(true);
   });
 
   it("handles comprehensive validation edge cases, umbrella space creation, and re-apply conflict/error guards", () => {
@@ -539,7 +568,10 @@ describe("re-apply import to an existing floor (§3.4, AC-13)", () => {
 
     const withFloor: CasaOpsGraph = {
       ...g,
-      floor_plans: [{ id: "fl-1", label: "Ground", order: 0, media: makeMedia("m-1") }],
+      floor_plans: [
+        { id: "fl-1", label: "Ground", order: 0, media: makeMedia("m-1") },
+        { id: "fl-2", label: "Upper", order: 1, media: makeMedia("m-2") },
+      ],
       regions: [
         {
           id: "reg-kept",
@@ -562,6 +594,34 @@ describe("re-apply import to an existing floor (§3.4, AC-13)", () => {
       ],
     };
     expect(planBlueprintImport(withFloor, twoFloorDoc, { floorId: "fl-1" }).can_commit).toBe(false);
+
+    // Duplicate & negative FloorPlan.order rejected in both new_floors and reapply_floor
+    const dupOrderNew = planBlueprintImport(withFloor, VALID_SAMPLE_DOC, {
+      floors: { ground: { floor_key: "ground", order: 0, media: makeMedia("m-dup") } },
+    });
+    expect(dupOrderNew.can_commit).toBe(false);
+    const dupOrderCommit = commitBlueprintImport(withFloor, dupOrderNew, ctx);
+    expect(dupOrderCommit.ok).toBe(false);
+    if (!dupOrderCommit.ok) expect(dupOrderCommit.error.code).toBe("INVALID_FIELD");
+
+    const dupOrderAcrossPlanned = planBlueprintImport(g, twoFloorDoc, {
+      floors: {
+        ground: { floor_key: "ground", order: 3, media: makeMedia("m-a") },
+        upper: { floor_key: "upper", order: 3, media: makeMedia("m-b") },
+      },
+    });
+    expect(dupOrderAcrossPlanned.can_commit).toBe(false);
+
+    const negOrderNew = planBlueprintImport(g, VALID_SAMPLE_DOC, {
+      floors: { ground: { floor_key: "ground", order: -1, media: makeMedia("m-neg") } },
+    });
+    expect(negOrderNew.can_commit).toBe(false);
+
+    const dupOrderReapply = planBlueprintImport(withFloor, VALID_SAMPLE_DOC, {
+      floorId: "fl-1",
+      floors: { ground: { floor_key: "ground", order: 1 } },
+    });
+    expect(dupOrderReapply.can_commit).toBe(false);
 
     // Re-apply conflict: new room manually bound to same Space as unmatched existing room -> blocked
     const conflictPlan = planBlueprintImport(withFloor, VALID_SAMPLE_DOC, {
@@ -612,6 +672,7 @@ describe("re-apply import to an existing floor (§3.4, AC-13)", () => {
     expect(umbrellaPlan.floors[0]?.components[0]?.needs_space).toBe(false);
 
     const committedUmbrella = unwrap(commitBlueprintImport(g, umbrellaPlan, ctx));
+    expect(validateGraph(committedUmbrella.graph).ok).toBe(true);
     const atticSpace = Object.values(committedUmbrella.graph.spaces).find(
       (s) => s.title === "Attic Space",
     );
@@ -621,7 +682,29 @@ describe("re-apply import to an existing floor (§3.4, AC-13)", () => {
     expect(atticSpace).toBeDefined();
     expect(fanFixture?.space_id).toBe(atticSpace?.id);
 
-    // Commit guards: missing media on new_floors, invalid timestamp, missing nextId
+    // Commit guards: invalid MediaRef sha256/remote, missing media on new_floors, invalid timestamp, missing nextId
+    const badMediaPlan = planBlueprintImport(g, umbrellaDoc, {
+      floors: {
+        attic: {
+          floor_key: "attic",
+          media: { ...makeMedia("m-bad"), sha256: "not-hex-64" },
+        },
+      },
+    });
+    expect(commitBlueprintImport(g, badMediaPlan, ctx).ok).toBe(false);
+    const badRemotePlan = planBlueprintImport(g, umbrellaDoc, {
+      floors: {
+        attic: {
+          floor_key: "attic",
+          media: {
+            ...makeMedia("m-bad-rem"),
+            remote: { provider: "firebase_storage", path: "  " },
+          },
+        },
+      },
+    });
+    expect(commitBlueprintImport(g, badRemotePlan, ctx).ok).toBe(false);
+
     const noMediaPlan = planBlueprintImport(g, umbrellaDoc);
     expect(commitBlueprintImport(g, noMediaPlan, ctx).ok).toBe(false);
     expect(commitBlueprintImport(g, umbrellaPlan, { now: "bad-ts", nextId: ctx.nextId }).ok).toBe(

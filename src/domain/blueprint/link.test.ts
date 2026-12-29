@@ -24,10 +24,18 @@ function makeCtx() {
   };
 }
 
+function hexSha(seed: string): string {
+  let hex = "";
+  for (let i = 0; i < seed.length; i += 1) {
+    hex += seed.charCodeAt(i).toString(16).padStart(2, "0");
+  }
+  return hex.padEnd(64, "0").slice(0, 64);
+}
+
 function makeMedia(id: string): MediaRef {
   return {
     id,
-    sha256: `sha-${id}`,
+    sha256: hexSha(id),
     mime: "image/png",
     width: 1000,
     height: 800,
