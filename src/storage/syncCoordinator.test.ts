@@ -2304,4 +2304,822 @@ describe("SyncCoordinator", () => {
       coordinator.dispose();
     });
   });
+
+  describe("Progress Indicators AC-2: Activity phases, cancelSignIn, bounded 15s initial sync & retryInitialSync", () => {
+    function createDeferred<T>(): {
+      readonly promise: Promise<T>;
+      readonly resolve: (value: T) => void;
+      readonly reject: (reason: Error) => void;
+    } {
+      let resolve!: (value: T) => void;
+      let reject!: (reason: Error) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it("transitions activity_phase deterministically across signing_in -> checking_access -> pulling_household -> applying_local -> idle and uploading_household -> idle", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_cloud", "Inspect furnace")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: null,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Birch House",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+      adapter.setNextSignInOutcome(ok(MEMBER_A));
+      adapter.setNetworkDelayMs(100);
+
+      const phases: string[] = [];
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.subscribe((snap) => {
+        if (phases[phases.length - 1] !== snap.activity_phase) {
+          phases.push(snap.activity_phase);
+        }
+      });
+      coordinator.start();
+
+      const signInPromise = coordinator.signIn();
+      expect(coordinator.getSnapshot().status).toBe("connecting");
+      expect(coordinator.getSnapshot().activity_phase).toBe("signing_in");
+
+      // Complete signIn delay -> checking_access
+      await vi.advanceTimersByTimeAsync(100);
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "checking_access");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Complete listAuthorizedHouseholds delay -> pulling_household
+      await vi.advanceTimersByTimeAsync(100);
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Complete pullRemoteState delay -> applying_local -> synced/idle
+      await vi.advanceTimersByTimeAsync(100);
+      const signInRes = await signInPromise;
+      expect(signInRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+      expect(phases).toEqual([
+        "idle",
+        "signing_in",
+        "checking_access",
+        "pulling_household",
+        "applying_local",
+        "idle",
+      ]);
+
+      // Local edit -> push transitions through pulling_household -> uploading_household -> idle
+      const pushPhases: string[] = [];
+      const unsubPush = coordinator.subscribe((snap) => {
+        if (pushPhases[pushPhases.length - 1] !== snap.activity_phase) {
+          pushPhases.push(snap.activity_phase);
+        }
+      });
+      await storage.save(
+        makeEnvelope(
+          makeGraphWithTasks([
+            makeTask("t_cloud", "Inspect furnace"),
+            makeTask("t_local", "Order filters"),
+          ]),
+        ),
+      );
+      const pushPromise = coordinator.syncNow();
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "pulling_household");
+      await vi.advanceTimersByTimeAsync(100); // pullRemoteState
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "uploading_household");
+      expect(coordinator.getSnapshot().status).toBe("syncing");
+      await vi.advanceTimersByTimeAsync(100); // pushRemoteState
+      const pushRes = await pushPromise;
+      expect(pushRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(pushPhases).toEqual(["pulling_household", "uploading_household", "idle"]);
+
+      unsubPush();
+      coordinator.dispose();
+    });
+
+    it("supports cancelSignIn() while signing_in, ignores late signIn resolution/rejection, and keeps subscribeAuth authoritative", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_bg", "Background auth task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: null,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Willow House",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      const signIn1 = createDeferred<Awaited<ReturnType<FakeSyncAdapter["signIn"]>>>();
+      vi.spyOn(adapter, "signIn").mockImplementationOnce(() => signIn1.promise);
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+
+      // cancelSignIn while idle is a safe no-op
+      coordinator.cancelSignIn();
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+
+      // Start sign-in -> enters signing_in
+      const signInPromise = coordinator.signIn();
+      expect(coordinator.getSnapshot().status).toBe("connecting");
+      expect(coordinator.getSnapshot().activity_phase).toBe("signing_in");
+
+      // Cancel sign-in -> resets immediately to local_only / idle
+      coordinator.cancelSignIn();
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // Late error from cancelled signIn exits silently without setting last_error
+      signIn1.resolve(err({ code: "AUTH_POPUP_BLOCKED", message: "Popup blocked" }));
+      await signInPromise;
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // Also test late rejected promise from a second cancelled signIn
+      const signIn2 = createDeferred<Awaited<ReturnType<FakeSyncAdapter["signIn"]>>>();
+      vi.spyOn(adapter, "signIn").mockImplementationOnce(() => signIn2.promise);
+      const secondSignIn = coordinator.signIn();
+      expect(coordinator.getSnapshot().activity_phase).toBe("signing_in");
+      coordinator.cancelSignIn();
+      signIn2.reject(new Error("Popup crashed"));
+      await secondSignIn;
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // Also test late ok(user) resolution without subscribeAuth -> exits silently
+      const signIn3 = createDeferred<Awaited<ReturnType<FakeSyncAdapter["signIn"]>>>();
+      vi.spyOn(adapter, "signIn").mockImplementationOnce(() => signIn3.promise);
+      const thirdSignIn = coordinator.signIn();
+      coordinator.cancelSignIn();
+      signIn3.resolve(ok(MEMBER_A));
+      await thirdSignIn;
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().user).toBeNull();
+
+      // If user finishes signing in inside a background window later, subscribeAuth stays authoritative
+      adapter.setSignedInUser(MEMBER_A);
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().user?.uid).toBe(MEMBER_A.uid);
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+
+      // cancelSignIn while signed in is a no-op
+      coordinator.cancelSignIn();
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().user?.uid).toBe(MEMBER_A.uid);
+
+      coordinator.dispose();
+    });
+
+    it("sets is_initial_pull_loading immediately during checking_access on empty or unmodified-demo devices, but keeps it false on returning devices with data", async () => {
+      // 1. Unmodified demo device -> is_initial_pull_loading true during checking_access
+      const demoStorage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      await demoStorage.save(makeEnvelope(makeGraphWithTasks([makeTask("t_demo", "Demo task")])));
+      const demoAdapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Demo Test Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_real", "Real task")]), {
+              remote_revision: 1,
+            }),
+          },
+        ],
+      });
+      demoAdapter.setNetworkDelayMs(500);
+
+      const demoCoord = new SyncCoordinator({
+        storage: demoStorage,
+        syncAdapter: demoAdapter,
+        clock: () => BASE_TIME,
+        getIsUnmodifiedDemo: () => true,
+      });
+      demoCoord.start();
+      await waitFor(
+        () =>
+          demoCoord.getSnapshot().activity_phase === "checking_access" &&
+          demoCoord.getSnapshot().is_initial_pull_loading === true,
+      );
+      expect(demoCoord.getSnapshot().status).toBe("connecting");
+      expect(demoCoord.getSnapshot().activity_phase).toBe("checking_access");
+      expect(demoCoord.getSnapshot().is_initial_pull_loading).toBe(true);
+      demoCoord.dispose();
+
+      // 2. Returning device with real data -> checking_access with is_initial_pull_loading: false
+      const returningStorage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      await returningStorage.save(
+        makeEnvelope(makeGraphWithTasks([makeTask("t_existing", "Existing user task")])),
+      );
+      const returningAdapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Returning Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc(
+              "hh_1",
+              makeGraphWithTasks([makeTask("t_existing", "Existing user task")]),
+              { remote_revision: 1 },
+            ),
+          },
+        ],
+      });
+      returningAdapter.setNetworkDelayMs(500);
+
+      const seenLoading: boolean[] = [];
+      const returningCoord = new SyncCoordinator({
+        storage: returningStorage,
+        syncAdapter: returningAdapter,
+        clock: () => BASE_TIME,
+        getIsUnmodifiedDemo: () => false,
+      });
+      returningCoord.subscribe((snap) => {
+        seenLoading.push(snap.is_initial_pull_loading);
+      });
+      returningCoord.start();
+      await flushAsync();
+      expect(returningCoord.getSnapshot().status).toBe("connecting");
+      expect(returningCoord.getSnapshot().activity_phase).toBe("checking_access");
+      expect(returningCoord.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(500); // list finishes
+      await flushAsync();
+      await vi.advanceTimersByTimeAsync(500); // pull finishes
+      await waitUntilSettled(returningCoord);
+      expect(seenLoading).not.toContain(true);
+      returningCoord.dispose();
+    });
+
+    it("enforces ONE shared 15,000 ms deadline across checking_access + pulling_household using injectable nowMs", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_1", "Slow cloud task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Slow Network Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      let fakeNowMs = 1_000;
+      const origList = adapter.listAuthorizedHouseholds.bind(adapter);
+      const origPull = adapter.pullRemoteState.bind(adapter);
+
+      // listAuthorizedHouseholds takes 9,000 ms
+      vi.spyOn(adapter, "listAuthorizedHouseholds").mockImplementation(async (uid) => {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 9_000);
+        });
+        return origList(uid);
+      });
+      // pullRemoteState takes 8,000 ms (total 17,000 ms > 15,000 ms budget!)
+      vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (householdId) => {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 8_000);
+        });
+        return origPull(householdId);
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        nowMs: () => fakeNowMs,
+        requestTimeoutMs: 15_000,
+      });
+      coordinator.start();
+
+      await waitFor(
+        () =>
+          coordinator.getSnapshot().activity_phase === "checking_access" &&
+          coordinator.getSnapshot().is_initial_pull_loading === true,
+      );
+
+      // Advance 9,000 ms -> list completes, enters pulling_household with 6,000 ms remaining
+      fakeNowMs += 9_000;
+      await vi.advanceTimersByTimeAsync(9_000);
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Advance 5,999 ms (14,999 ms total) -> still pulling
+      fakeNowMs += 5_999;
+      await vi.advanceTimersByTimeAsync(5_999);
+      await flushAsync();
+      expect(coordinator.getSnapshot().status).toBe("syncing");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Advance final 1 ms (15,000 ms total) -> times out immediately, NOT at 24,000 ms!
+      fakeNowMs += 1;
+      await vi.advanceTimersByTimeAsync(1);
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+      expect(coordinator.getSnapshot().last_error?.code).toBe("TIMEOUT");
+
+      coordinator.dispose();
+    });
+
+    it("retryInitialSync() immediately supersedes stalled checking_access discovery with a fresh 15s deadline and ignores late completion", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_retry", "Recovered task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Retry Discovery Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      let fakeNowMs = 1_000;
+      const firstListDeferred =
+        createDeferred<Awaited<ReturnType<FakeSyncAdapter["listAuthorizedHouseholds"]>>>();
+      const origList = adapter.listAuthorizedHouseholds.bind(adapter);
+      const listSpy = vi
+        .spyOn(adapter, "listAuthorizedHouseholds")
+        .mockImplementationOnce(() => firstListDeferred.promise)
+        .mockImplementation(async (uid) => {
+          // Second attempt takes 12,000 ms (past original 15s deadline at t=16,000, within fresh deadline t=21,000!)
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 12_000);
+          });
+          return origList(uid);
+        });
+
+      const loadingHistory: boolean[] = [];
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        nowMs: () => fakeNowMs,
+        requestTimeoutMs: 15_000,
+      });
+      coordinator.subscribe((snap) => {
+        loadingHistory.push(snap.is_initial_pull_loading);
+      });
+      coordinator.start();
+
+      await waitFor(
+        () =>
+          coordinator.getSnapshot().activity_phase === "checking_access" &&
+          coordinator.getSnapshot().is_initial_pull_loading === true,
+      );
+
+      // Wait 5,000 ms (still stalled on attempt 1) -> user clicks Try Again
+      fakeNowMs += 5_000;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      const retryPromise = coordinator.retryInitialSync();
+      await waitFor(() => listSpy.mock.calls.length === 2);
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+      expect(coordinator.getSnapshot().activity_phase).toBe("checking_access");
+
+      // Advance 11,000 ms (past attempt 1's 15s deadline, total 16s from start, 11s into attempt 2) -> still loading!
+      fakeNowMs += 11_000;
+      await vi.advanceTimersByTimeAsync(11_000);
+      await flushAsync();
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Advance 1,000 ms (12s into attempt 2) -> succeeds!
+      fakeNowMs += 1_000;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const retryRes = await retryPromise;
+      expect(retryRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      // Late error from superseded attempt 1 is silently ignored
+      firstListDeferred.resolve(err({ code: "NETWORK_ERROR", message: "Stale failure" }));
+      await flushAsync();
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // Verify is_initial_pull_loading never flickered false before final synced transition
+      const firstTrueIdx = loadingHistory.indexOf(true);
+      const lastTrueIdx = loadingHistory.lastIndexOf(true);
+      expect(firstTrueIdx).toBeGreaterThanOrEqual(0);
+      expect(loadingHistory.slice(firstTrueIdx, lastTrueIdx + 1).every((v) => v === true)).toBe(
+        true,
+      );
+
+      coordinator.dispose();
+    });
+
+    it("retryInitialSync() immediately aborts stalled pulling_household, releases lock, and starts fresh pull without re-running discovery", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_pull_retry", "Pulled after retry")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Retry Pull Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      let fakeNowMs = 1_000;
+      let activeLocks = 0;
+      let maxConcurrentLocks = 0;
+      const listSpy = vi.spyOn(adapter, "listAuthorizedHouseholds");
+      const firstPullDeferred =
+        createDeferred<Awaited<ReturnType<FakeSyncAdapter["pullRemoteState"]>>>();
+      const origPull = adapter.pullRemoteState.bind(adapter);
+      const pullSpy = vi
+        .spyOn(adapter, "pullRemoteState")
+        .mockImplementationOnce(() => firstPullDeferred.promise)
+        .mockImplementation(async (householdId) => {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 200);
+          });
+          return origPull(householdId);
+        });
+
+      const loadingHistory: boolean[] = [];
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        nowMs: () => fakeNowMs,
+        requestTimeoutMs: 15_000,
+        lockProvider: async (_name, fn) => {
+          activeLocks += 1;
+          maxConcurrentLocks = Math.max(maxConcurrentLocks, activeLocks);
+          try {
+            const result = await fn();
+            return { acquired: true, result };
+          } finally {
+            activeLocks -= 1;
+          }
+        },
+      });
+      coordinator.subscribe((snap) => {
+        loadingHistory.push(snap.is_initial_pull_loading);
+      });
+      coordinator.start();
+
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+      expect(pullSpy).toHaveBeenCalledTimes(1);
+
+      // Advance 5,000 ms (attempt 1 still hung on pull) -> retryInitialSync()
+      fakeNowMs += 5_000;
+      await vi.advanceTimersByTimeAsync(5_000);
+      const retryPromise = coordinator.retryInitialSync();
+
+      // Must start attempt 2 pull immediately (without waiting out remaining 10,000 ms!) and NOT re-run discovery
+      await waitFor(() => pullSpy.mock.calls.length === 2);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+      expect(maxConcurrentLocks).toBe(1);
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Complete attempt 2 pull (200 ms)
+      fakeNowMs += 200;
+      await vi.advanceTimersByTimeAsync(200);
+      const retryRes = await retryPromise;
+      expect(retryRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      // Late rejection/error from superseded attempt 1 pull is silently ignored
+      firstPullDeferred.resolve(err({ code: "NETWORK_ERROR", message: "Stale pull failure" }));
+      await flushAsync();
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().last_error).toBeNull();
+
+      // is_initial_pull_loading stayed continuously true until completion
+      const firstTrueIdx = loadingHistory.indexOf(true);
+      const lastTrueIdx = loadingHistory.lastIndexOf(true);
+      expect(firstTrueIdx).toBeGreaterThanOrEqual(0);
+      expect(loadingHistory.slice(firstTrueIdx, lastTrueIdx + 1).every((v) => v === true)).toBe(
+        true,
+      );
+
+      // retryInitialSync when not initial-pull-loading is a safe no-op returning ok(undefined)
+      const noopRes = await coordinator.retryInitialSync();
+      expect(noopRes.ok).toBe(true);
+
+      coordinator.dispose();
+    });
+
+    it("resets activity_phase and is_initial_pull_loading cleanly on signOut mid-pull and ignores stale completion", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_1", "Stale task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "SignOut Race Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      const pullDeferred =
+        createDeferred<Awaited<ReturnType<FakeSyncAdapter["pullRemoteState"]>>>();
+      vi.spyOn(adapter, "pullRemoteState").mockImplementationOnce(() => pullDeferred.promise);
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+
+      await waitFor(() => coordinator.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      const signOutRes = await coordinator.signOut();
+      expect(signOutRes.ok).toBe(true);
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      // Late completion of superseded pull does not mutate state or leave is_initial_pull_loading true
+      pullDeferred.resolve(ok(makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 })));
+      await flushAsync();
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      coordinator.dispose();
+    });
+
+    it("handles non-cancelled signIn rejection, unconfigured/disposed retryInitialSync guards, and terminal resets for access_pending and household_select", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const unconfigured = new SyncCoordinator({
+        storage,
+        syncAdapter: new FakeSyncAdapter({ configured: false }),
+      });
+      const unconfiguredRetry = await unconfigured.retryInitialSync();
+      expect(unconfiguredRetry.ok).toBe(false);
+      if (!unconfiguredRetry.ok) {
+        expect(unconfiguredRetry.error.code).toBe("NOT_CONFIGURED");
+      }
+      unconfigured.dispose();
+
+      // Non-cancelled signIn rejection resets to local_only / idle with AUTH_FAILED
+      const adapter = new FakeSyncAdapter({
+        initialUser: null,
+        households: [],
+      });
+      vi.spyOn(adapter, "signIn").mockRejectedValueOnce(new Error("Auth provider unavailable"));
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+      });
+      coordinator.start();
+
+      const rejectedRes = await coordinator.signIn();
+      expect(rejectedRes.ok).toBe(false);
+      if (!rejectedRes.ok) {
+        expect(rejectedRes.error.code).toBe("AUTH_FAILED");
+      }
+      expect(coordinator.getSnapshot().status).toBe("local_only");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      // 0 households -> access_pending resets activity_phase & is_initial_pull_loading
+      adapter.setNextSignInOutcome(ok(MEMBER_A));
+      await coordinator.signIn();
+      expect(coordinator.getSnapshot().status).toBe("access_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      // 2 households -> household_select resets activity_phase & is_initial_pull_loading
+      adapter.setHousehold({ household_id: "hh_1", name: "Home 1", member_uids: [MEMBER_A.uid] });
+      adapter.setHousehold({ household_id: "hh_2", name: "Home 2", member_uids: [MEMBER_A.uid] });
+      await coordinator.checkAccessAgain();
+      expect(coordinator.getSnapshot().status).toBe("household_select");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      coordinator.dispose();
+      const disposedRetry = await coordinator.retryInitialSync();
+      expect(disposedRetry.ok).toBe(false);
+    });
+
+    it("Finding 1: exits active initial-load state cleanly when cross-tab lock returns acquired: false during initial discovery or retryInitialSync", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const cloudGraph = makeGraphWithTasks([makeTask("t_lock", "Lock recovery task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Lock Contention Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", cloudGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      let lockBusy = true;
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        retryBackoffMs: [5_000],
+        lockProvider: async (_name, fn) => {
+          if (lockBusy) {
+            return { acquired: false };
+          }
+          const result = await fn();
+          return { acquired: true, result };
+        },
+      });
+      coordinator.start();
+
+      // Discovery completes -> activateHousehold -> runSyncPass fails to acquire lock -> must NOT stay stuck!
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().is_initial_pull_loading).toBe(false);
+      expect(coordinator.getSnapshot().last_error?.code).toBe("NETWORK_ERROR");
+
+      // Once lock frees and retry backoff fires, sync recovers cleanly
+      lockBusy = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      coordinator.dispose();
+
+      // Also test lock contention during retryInitialSync() after active_household is confirmed
+      const storage2 = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      let retryLockBusy = false;
+      const pullDeferred =
+        createDeferred<Awaited<ReturnType<FakeSyncAdapter["pullRemoteState"]>>>();
+      vi.spyOn(adapter, "pullRemoteState").mockImplementationOnce(() => pullDeferred.promise);
+
+      const coordinator2 = new SyncCoordinator({
+        storage: storage2,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        lockProvider: async (_name, fn) => {
+          if (retryLockBusy) {
+            return { acquired: false };
+          }
+          const result = await fn();
+          return { acquired: true, result };
+        },
+      });
+      coordinator2.start();
+      await waitFor(() => coordinator2.getSnapshot().activity_phase === "pulling_household");
+      expect(coordinator2.getSnapshot().is_initial_pull_loading).toBe(true);
+
+      // Lock becomes held by another tab right as user clicks Try Again
+      retryLockBusy = true;
+      const retryRes = await coordinator2.retryInitialSync();
+      expect(retryRes.ok).toBe(false);
+      if (!retryRes.ok) {
+        expect(retryRes.error.code).toBe("NETWORK_ERROR");
+      }
+      expect(coordinator2.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator2.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator2.getSnapshot().is_initial_pull_loading).toBe(false);
+
+      coordinator2.dispose();
+    });
+
+    it("Finding 2: resets status and activity_phase cleanly when REMOTE_CONFLICT re-entry refresh pull fails in push_local and resolveWithLocal", async () => {
+      const storage = createCasaOpsMemoryStorage({ clock: () => BASE_TIME });
+      const baseGraph = makeGraphWithTasks([makeTask("t_base", "Base task")]);
+      const adapter = new FakeSyncAdapter({
+        initialUser: MEMBER_A,
+        households: [
+          {
+            household_id: "hh_1",
+            name: "Conflict Refresh Home",
+            member_uids: [MEMBER_A.uid],
+            document: makeRemoteDoc("hh_1", baseGraph, { remote_revision: 1 }),
+          },
+        ],
+      });
+
+      const coordinator = new SyncCoordinator({
+        storage,
+        syncAdapter: adapter,
+        clock: () => BASE_TIME,
+        debounceMs: 5_000,
+      });
+      coordinator.start();
+      await waitUntilSettled(coordinator);
+      expect(coordinator.getSnapshot().status).toBe("synced");
+
+      // 1. push_local receives REMOTE_CONFLICT, then refreshConflictState pull fails with NETWORK_ERROR
+      await storage.save(
+        makeEnvelope(
+          makeGraphWithTasks([makeTask("t_base", "Base"), makeTask("t_local", "Local")]),
+        ),
+      );
+      vi.spyOn(adapter, "pushRemoteState").mockResolvedValueOnce(
+        err({
+          code: "REMOTE_CONFLICT",
+          message: "Remote changed.",
+          remote_revision: 2,
+          expected_remote_revision: 1,
+        }),
+      );
+      const origPull = adapter.pullRemoteState.bind(adapter);
+      let pullCount = 0;
+      vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (id) => {
+        pullCount += 1;
+        // 1st pull is normal executeSyncCore pull (returns rev 1); 2nd pull is refreshConflictState (fails!)
+        if (pullCount === 2) {
+          return err({ code: "NETWORK_ERROR", message: "Refresh pull failed." });
+        }
+        return origPull(id);
+      });
+
+      const syncRes = await coordinator.syncNow();
+      expect(syncRes.ok).toBe(false);
+      expect(coordinator.getSnapshot().status).toBe("offline_pending");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().last_error?.code).toBe("NETWORK_ERROR");
+
+      // 2. Now enter real conflict and trigger resolveWithLocal -> REMOTE_CONFLICT -> failing refresh pull
+      vi.restoreAllMocks();
+      adapter.setRemoteDocument(
+        "hh_1",
+        makeRemoteDoc("hh_1", makeGraphWithTasks([makeTask("t_remote", "Remote rev 2")]), {
+          remote_revision: 2,
+        }),
+      );
+      await waitFor(() => coordinator.getSnapshot().status === "conflict");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+
+      vi.spyOn(adapter, "pushRemoteState").mockResolvedValueOnce(
+        err({
+          code: "REMOTE_CONFLICT",
+          message: "Remote moved to rev 3.",
+          remote_revision: 3,
+          expected_remote_revision: 2,
+        }),
+      );
+      const origPull2 = adapter.pullRemoteState.bind(adapter);
+      let resolvePullCount = 0;
+      vi.spyOn(adapter, "pullRemoteState").mockImplementation(async (id) => {
+        resolvePullCount += 1;
+        // 1st pull is initial refreshConflictState in resolveWithLocal; 2nd is re-entry refresh after REMOTE_CONFLICT
+        if (resolvePullCount === 2) {
+          return err({ code: "TIMEOUT", message: "Re-entry pull timed out." });
+        }
+        return origPull2(id);
+      });
+
+      const resolveRes = await coordinator.resolveWithLocal();
+      expect(resolveRes.ok).toBe(false);
+      expect(coordinator.getSnapshot().status).toBe("conflict");
+      expect(coordinator.getSnapshot().activity_phase).toBe("idle");
+      expect(coordinator.getSnapshot().last_error?.code).toBe("TIMEOUT");
+
+      coordinator.dispose();
+    });
+  });
 });
