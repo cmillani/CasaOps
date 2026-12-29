@@ -204,6 +204,13 @@ export function BlueprintImportModal({
   const openPdfFile = useCallback(
     async (file: File, initialPage: number) => {
       if (file.size > MAX_PLAN_FILE_BYTES) {
+        invalidateAsyncMediaRequests();
+        disposePdfHandle();
+        setLoadingMedia(false);
+        setLoadedImage(null);
+        setPdfFile(null);
+        setPdfPageCount(0);
+        setPdfThumbnails({});
         setMediaError("Plan file exceeds the 15 MB limit. Choose a smaller image or PDF.");
         return;
       }
@@ -263,7 +270,7 @@ export function BlueprintImportModal({
         setLoadingMedia(false);
       }
     },
-    [disposePdfHandle, pdfRasterizer, selectPdfPage],
+    [disposePdfHandle, invalidateAsyncMediaRequests, pdfRasterizer, selectPdfPage],
   );
 
   // Escape dismissal when modal is open

@@ -85,7 +85,6 @@
 .regionPolygon {
   fill: var(--color-map-wash);
   stroke: var(--color-map-region-stroke);
-  stroke-width: 2;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -93,7 +92,6 @@
 .regionPolygonSelected {
   fill: var(--color-map-wash);
   stroke: var(--color-map-focus-ring);
-  stroke-width: 3;
   cursor: move;
   pointer-events: auto;
 }
@@ -101,15 +99,12 @@
 .draftPolyline {
   fill: var(--color-map-wash);
   stroke: var(--color-map-focus-ring);
-  stroke-width: 2.5;
-  stroke-dasharray: 6 4;
   pointer-events: none;
 }
 
 .vertexHandle {
   fill: var(--color-map-handle-bg);
   stroke: var(--color-map-handle-stroke);
-  stroke-width: 2.5;
   cursor: grab;
   pointer-events: none;
 }
