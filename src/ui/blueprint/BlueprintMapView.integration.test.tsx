@@ -93,7 +93,9 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
       isEmpty: false,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -119,7 +121,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     const { mediaStore } = renderFullApp();
     const loadBtn = await screen.findByRole("button", { name: /Load Sample Household/i });
     await user.click(loadBtn);
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     // Verify Sample Household seeded deterministic PNG media into BlueprintMediaStore
     const assets = getSampleBlueprintAssets();
@@ -292,7 +294,9 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
       drawerStack: ["sample_space_kitchen"],
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "sample_space_kitchen",
         graphFocusId: null,
@@ -324,7 +328,9 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
       drawerStack: ["sample_deliv_fridge_trim"],
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "deliverables",
         inspectId: "sample_deliv_fridge_trim",
         graphFocusId: null,
@@ -353,7 +359,9 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
       drawerStack: ["sample_fixture_fridge"],
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: "sample_fixture_fridge",
         graphFocusId: null,
@@ -555,7 +563,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
 
     const loadBtn = await screen.findByRole("button", { name: /Load Sample Household/i });
     await user.click(loadBtn);
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     const assets = getSampleBlueprintAssets();
     const oldMediaId = assets.ground.media.id;
@@ -602,7 +610,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
 
     const loadBtn = await screen.findByRole("button", { name: /Load Sample Household/i });
     await user.click(loadBtn);
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     // Navigate to Explore -> Space -> Map
     await user.click(screen.getByRole("button", { name: /^Explore$/i }));
@@ -610,9 +618,11 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     await user.click(within(spacesTablist).getByRole("tab", { name: "Map" }));
     await screen.findByTestId("blueprint-map-view");
 
-    // Open Unmapped tab -> click "Link on map" on the unmapped task
+    // Open Unmapped tab -> click "Link on map" on the first unmapped task
     await user.click(screen.getByRole("tab", { name: /Not on the map yet/i }));
-    const linkBtn = await screen.findByRole("button", { name: /Link on map/i });
+    const linkBtns = await screen.findAllByRole("button", { name: /Link on map/i });
+    const linkBtn = linkBtns[0];
+    if (!linkBtn) throw new Error("Expected at least one Link on map button");
     await user.click(linkBtn);
 
     // Pick mode banner visible -> click Primary Bath room region to link IN_SPACE
@@ -685,7 +695,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /Load Sample Household/i }));
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     // Delete ground floor media locally to simulate synced device without local image
     const assets = getSampleBlueprintAssets();
@@ -723,7 +733,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     const { downloads } = renderFullApp();
 
     await user.click(await screen.findByRole("button", { name: /Load Sample Household/i }));
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     // Open Backup menu and export with floor plans included (default checked)
     await user.click(screen.getByRole("button", { name: /Backup/i }));
@@ -805,7 +815,7 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: /Load Sample Household/i }));
-    await screen.findByRole("tablist");
+    await screen.findByRole("tablist", { name: "Focus queues" });
 
     // Navigate to mismatched deep link: ground floor + upper-floor region (sample_region_main_loft)
     window.location.hash =

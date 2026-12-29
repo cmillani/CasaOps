@@ -62,7 +62,7 @@ async function bootActiveSyncUploading(page: Page, viewport: { width: number; he
       "active_sync_uploading";
   });
   await page.goto("/");
-  await page.getByRole("tablist").waitFor({ state: "visible" });
+  await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
   await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
     timeout: 5_000,
   });

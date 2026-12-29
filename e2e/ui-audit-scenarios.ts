@@ -267,7 +267,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       });
     },
     navigate: async (page) => {
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
       await expect(page.getByRole("button", { name: /Cloud sync up to date/i })).toBeVisible({
         timeout: 5_000,
       });
@@ -315,7 +315,7 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       });
     },
     navigate: async (page) => {
-      await page.getByRole("tablist").waitFor({ state: "visible" });
+      await page.getByRole("tablist", { name: "Focus queues" }).waitFor({ state: "visible" });
       const syncTrigger = page.getByRole("button", { name: /Cloud sync up to date/i });
       await expect(syncTrigger).toBeVisible({ timeout: 5_000 });
       await syncTrigger.click();

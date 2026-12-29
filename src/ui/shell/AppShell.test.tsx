@@ -849,7 +849,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -883,7 +885,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "graph",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,
@@ -975,7 +979,9 @@ describe("AppShell", () => {
       isEmpty: true,
       route: {
         pillar: "explore",
+        focusMode: "queues",
         focusSegment: "do-now",
+        calendarStart: null,
         explorePerspective: "spaces",
         inspectId: null,
         graphFocusId: null,

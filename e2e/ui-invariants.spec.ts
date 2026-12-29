@@ -1045,7 +1045,7 @@ test.describe("UI Invariants: Blueprint Map Mobile Non-Occlusion & Pan/Zoom", ()
     await page.goto("/");
 
     await page.getByRole("button", { name: /Load Sample Household/i }).click();
-    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Focus queues" })).toBeVisible();
 
     await page.getByRole("button", { name: /^Explore$/i }).click();
     const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });

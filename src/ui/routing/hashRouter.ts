@@ -1005,7 +1005,9 @@ export function useHashRouter(): UseHashRouterResult {
       }
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: perspective,
         inspectId: current.route.inspectId,
         graphFocusId: current.route.graphFocusId,
@@ -1036,7 +1038,9 @@ export function useHashRouter(): UseHashRouterResult {
 
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: "spaces",
         inspectId: nextInspectId,
         graphFocusId: current.route.graphFocusId,
@@ -1071,7 +1075,9 @@ export function useHashRouter(): UseHashRouterResult {
       writeSpaceViewMode("list");
       const nextRoute: AppRoute = {
         pillar: "explore",
+        focusMode: current.route.focusMode,
         focusSegment: current.route.focusSegment,
+        calendarStart: current.route.calendarStart,
         explorePerspective: "spaces",
         inspectId: current.route.inspectId,
         graphFocusId: current.route.graphFocusId,
