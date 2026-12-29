@@ -81,10 +81,14 @@ export type SyncActivityPhase =
    - `signIn()` captures `const epoch = this.authEpoch` before awaiting `this.syncAdapter.signIn()` and sets `{ status: "connecting", activity_phase: "signing_in", last_error: null }`.
    - `cancelSignIn()` (valid only while `activity_phase === "signing_in"` and `user === null`) increments `this.authEpoch += 1` and immediately resets `{ status: "local_only", activity_phase: "idle", is_initial_pull_loading: false, last_error: null }`.
    - Any late resolution or rejection from the cancelled `syncAdapter.signIn()` promise checks `if (this.disposed || epoch !== this.authEpoch) return` and exits silently. If the user actually finishes signing in inside a backgrounded browser window later, Firebase's `subscribeAuth` listener remains authoritative and cleanly initiates `discoverHouseholdsForUser()`.
-2. **Early `is_initial_pull_loading` & Bounded Total `15_000 ms` Initial-Sync Budget:**
+2. **Early `is_initial_pull_loading`, Bounded Total `15_000 ms` Budget & `SyncCoordinator.retryInitialSync()`:**
    - When `executeDiscoverHouseholds()` begins on an empty or untouched-demo device (`!local.has_data || is_unmodified_demo` with no active household loaded yet), set `{ status: "connecting", activity_phase: "checking_access", is_initial_pull_loading: true, last_error: null }` **immediately**—eliminating any empty-workspace flash between Google sign-in and household download.
    - Compute a single shared deadline `deadlineMs = this.nowMs() + this.requestTimeoutMs` (`15_000 ms` total) and pass it from `executeDiscoverHouseholds()` → `activateHousehold()` → `executeSyncCore()` whenever `is_initial_pull_loading === true`.
-   - Each remote await inside that initial-load chain calls `this.withTimeout(promise, Math.max(1, deadlineMs - this.nowMs()))`, guaranteeing the entire initial household load (`checking_access` + `pulling_household`) is bounded to **one `15_000 ms` budget** rather than chaining into a `30_000 ms+` hang.
+   - Each remote await inside that initial-load chain calls a cancellable `this.withTimeout(promise, Math.max(1, deadlineMs - this.nowMs()), cancelSignal)` handle, guaranteeing the entire initial household load (`checking_access` + `pulling_household`) is bounded to **one `15_000 ms` budget** rather than chaining into a `30_000 ms+` hang.
+   - **`retryInitialSync(): Promise<Result<void, SyncError>>`:** Required so the `5_000 ms` **`Try Again`** button supersedes an in-flight stalled discovery/pull instead of deduplicating behind `inFlightDiscovery` or queuing behind `inFlightPromise` / `exclusiveTail` / Web Lock `casaops-cloud-sync`. When called while `this.state.user !== null` and `this.state.is_initial_pull_loading === true`, `retryInitialSync()`:
+     1. Aborts the active initial-load `withTimeout` cancellation handle so the stalled remote await settles immediately (releasing `inFlightDiscovery`, `inFlightPromise`, `exclusiveTail`, and the Web Lock without waiting out the remaining timeout window),
+     2. Increments `this.authEpoch += 1` (and `this.sessionEpoch += 1` if a household session was already activated) so any late resolution/rejection from the superseded attempt is ignored silently, and
+     3. Immediately starts a fresh `discoverHouseholdsForUser(user, this.authEpoch)` (or `executeSyncCore` when `active_household` is already confirmed) with a **brand-new `15_000 ms` deadline** while keeping `is_initial_pull_loading: true`.
 3. **Pull, Local Apply & Push Phases:**
    - Before `pullRemoteState(...)`: `status: "syncing"`, `activity_phase: "pulling_household"`.
    - Before validating/migrating/writing remote snapshot via `storage.applyRemoteSnapshot(...)`: `activity_phase: "applying_local"`.
@@ -110,8 +114,9 @@ export type ImportProgressStage =
 - **Stage Callback on `commitImportJson` (`CasaOpsAppProvider`):** Accept optional `onStageChange?: (stage: "exporting_safety_copy" | "saving_local") => void` so `ImportBackupModal` transitions honestly between safety-copy download and local save.
 - **Main-Thread Paint Yield:** Before CPU-bound JSON parsing / 4-phase graph validation in `previewImportJson` or `commitImportJson`, set the stage state and yield one paint tick (`requestAnimationFrame` with `setTimeout(..., 0)` fallback in non-browser tests) so the browser paints the progress indicator before main-thread parsing runs.
 - **UI-Only Sync Context Extensions (`CasaOpsSyncContext`, zero `src/domain/` changes):**
-  1. `getLatestSyncSnapshot(): SyncStateSnapshot` — reads `coordinatorRef.current?.getSnapshot() ?? syncRef.current` so `ImportBackupModal` **never** reads a stale closed-over React `sync` value after `await syncNow()`.
-  2. `postImportConflictContext: boolean` + `setPostImportConflictContext(active: boolean)` — armed when `sync_all` local commit succeeds (and re-armed whenever `markBackgroundImportUpload()` is called on **`Retry Upload`**); **never cleared by `Decide Later` / closing `SyncModal`** while `sync.conflict !== null`. Cleared automatically **only** when:
+  1. `cancelSignIn(): void` and `retryInitialSync(): Promise<boolean>` — delegate directly to `SyncCoordinator.cancelSignIn()` and `SyncCoordinator.retryInitialSync()`.
+  2. `getLatestSyncSnapshot(): SyncStateSnapshot` — reads `coordinatorRef.current?.getSnapshot() ?? syncRef.current` so `ImportBackupModal` **never** reads a stale closed-over React `sync` value after `await syncNow()`.
+  3. `postImportConflictContext: boolean` + `setPostImportConflictContext(active: boolean)` — armed at the start of `runPostImportCloudUpload(seq)` (covering **both** the initial `sync_all` upload AND in-modal **`Retry Cloud Upload`**) and whenever `markBackgroundImportUpload()` is called on **`Continue in Background`** or **`Retry Upload`**; **never cleared by `Decide Later` / closing `SyncModal`** while `sync.conflict !== null`. Cleared automatically **only** when:
      ```ts
      sync.status === "synced" ||
      sync.status === "local_only" ||
@@ -121,12 +126,12 @@ export type ImportProgressStage =
        sync.status !== "syncing" &&
        sync.status !== "connecting")
      ```
-     This guarantees `SyncModal` identifies `"This Device"` as the newly imported household even after clicking `Continue in Background`, tapping `Retry Upload`, or dismissing and reopening `Two Versions Found`.
-  3. `backgroundImportUploadPending: boolean`, `backgroundImportUploadNotice`, `markBackgroundImportUpload()`, and `dismissBackgroundImportUploadNotice()` — armed only when the user clicks **`Continue in Background`** during `uploading_cloud` (or **`Retry Upload`** from the resulting banner, which also re-arms `postImportConflictContext`). One reactive `useEffect` watches `sync.status`, ignores `"connecting"` / `"syncing"`, and clears `backgroundImportUploadPending = false` on the **first** terminal status (preventing double-firing):
+     Because `runPostImportCloudUpload(seq)` explicitly re-arms `setPostImportConflictContext(true)` before every `await syncNow()`, `SyncModal` always identifies `"This Device"` as the newly imported household—even after in-modal `Retry Cloud Upload`, clicking `Continue in Background`, tapping `Retry Upload`, or dismissing and reopening `Two Versions Found`.
+  4. `backgroundImportUploadPending: boolean`, `backgroundImportUploadNotice`, `markBackgroundImportUpload()`, and `dismissBackgroundImportUploadNotice()` — armed only when the user clicks **`Continue in Background`** during `uploading_cloud` (or **`Retry Upload`** from the resulting banner, which also re-arms `postImportConflictContext`). One reactive `useEffect` watches `sync.status`, ignores `"connecting"` / `"syncing"`, and clears `backgroundImportUploadPending = false` on the **first** terminal status (preventing double-firing):
      - `"conflict"` / `"initial_link"` → defers to `SyncModal` (with `postImportConflictContext` intact) with no duplicate banner.
      - `"offline_pending"` / `"error"` (including `PAYLOAD_TOO_LARGE_FOR_SYNC`) → sets `backgroundImportUploadNotice` so `AppShell` renders an actionable dismissible banner (see §4.1).
      - `"synced"` / `"local_only"` / `"unconfigured"` → clears cleanly.
-  4. `requestOpenDataBackupMenu()` (or shared UI callback) — lets a non-retryable background-upload notice (such as the 900 KB limit) open the `Data & Sync` popover directly in one tap.
+  5. `requestOpenDataBackupMenu()` (or shared UI callback) — lets a non-retryable background-upload notice (such as the 900 KB limit) open the `Data & Sync` popover directly in one tap.
 - **Sequence Guard (`opSeqRef`):** Track an incrementing `opSeqRef` inside `ImportBackupModal`; cancelling `reading_file`, clicking `Continue in Background`, or unmounting increments `opSeqRef.current` so late async callbacks inside the modal are discarded cleanly.
 
 ---
@@ -181,7 +186,7 @@ If the user clicked **`Continue in Background`** and the in-flight upload settle
   - Actions (`>= 44px`): **`Open Data & Sync`** + **`Dismiss`**.
 
 #### Unified In-Modal Post-Import Cloud Upload Outcome Handler (`runPostImportCloudUpload`)
-Both the initial `mode === "sync_all"` commit and **`Retry Cloud Upload`** execute the exact same `runPostImportCloudUpload(seq)` helper, which awaits `syncNow()` (or inspects an already-open conflict), checks `seq === opSeqRef.current`, and reads **`getLatestSyncSnapshot()`**:
+Both the initial `mode === "sync_all"` commit and **`Retry Cloud Upload`** execute the exact same `runPostImportCloudUpload(seq)` helper, which **first re-arms `setPostImportConflictContext(true)`**, enters `stage = "uploading_cloud"`, awaits `syncNow()` (or inspects an already-open conflict), checks `seq === opSeqRef.current`, and reads **`getLatestSyncSnapshot()`**:
 
 1. **Cloud Upload Succeeded (`latest.status === "synced"`):**
    - Closes `ImportBackupModal` cleanly (`postImportConflictContext` clears automatically via reactive invariant).
@@ -200,7 +205,7 @@ Both the initial `mode === "sync_all"` commit and **`Retry Cloud Upload`** execu
      - **Undo reassurance (shown whenever `preImportBackupSaved === true`):** `"Need to undo? Your previous household is still available in Data & Sync → Restore Previous Data."`
      - Footer actions (`>= 44px`):
        - **`Done`** (closes modal; `"Backup imported"` notice with `"Restore Previous Data"` stays active when `preImportBackupSaved === true`).
-       - **`Retry Cloud Upload`** (shown when error is retryable, e.g., `offline_pending` / `TIMEOUT` / `NETWORK_ERROR`; calls `runPostImportCloudUpload(seq)`).
+       - **`Retry Cloud Upload`** (shown when error is retryable, e.g., `offline_pending` / `TIMEOUT` / `NETWORK_ERROR`; calls `runPostImportCloudUpload(seq)`, which re-arms `setPostImportConflictContext(true)` before retrying).
    - `Escape`, `X`, and backdrop click are re-enabled in this state and act identically to **`Done`**.
 4. **Local `REVISION_CONFLICT` during `saving_local`:**
    - Clears `stage`, refreshes preview via `reloadFromStorage()` + `previewImportJson(rawJson)`, and displays the existing `"Data changed in another window — preview refreshed. Review and confirm again."` warning.
@@ -215,7 +220,7 @@ Both the initial `mode === "sync_all"` commit and **`Retry Cloud Upload`** execu
   - If the popup is blocked, closed, or returns an auth error: immediately returns to `local_only` / `activity_phase = "idle"` and surfaces the existing visible recovery alert below the CTA.
 
 #### Full-Canvas Initial Sync Card (`InitialSyncLoadingCard`) — Cross-Pillar in `AppShell`
-- **Ownership:** Rendered by `AppShell.renderMainContent()` (covering `Focus`, `Explore`, and `Graph` routes identically) whenever `bootStatus !== "loading"` AND `sync.is_initial_pull_loading === true` AND `(isEmptyState || isDemoActive)`.
+- **Ownership:** Rendered by `AppShell.renderMainContent()` (covering `Focus`, `Explore`, and `Graph` routes identically) whenever `bootStatus !== "loading"` AND `sync.is_initial_pull_loading === true` AND `(isEmptyState || isDemoActive)` AND `!initialSyncDismissedForAttempt`.
 - **Single-Focus Visual Rule:** While `InitialSyncLoadingCard` is mounted, suppress the sticky header's `3px` hairline bar and header trigger spinner (rendering the calm info cloud icon without competing motion) so mobile users see **one** clear loading indicator instead of three simultaneous animations.
 - **Visual Layout:** Centered card (`max-width: 520px`, `--color-surface`, `--color-border`, `--radius-lg`):
   - Heading (`<h1>`): `"Loading your household"`
@@ -227,11 +232,11 @@ Both the initial `mode === "sync_all"` commit and **`Retry Cloud Upload`** execu
   - Baseline subcopy: `"This usually takes a few seconds."`
 - **5-Second Slow-Connection Stall Actions (Configurable threshold, default `5_000 ms`):**
   - If `InitialSyncLoadingCard` remains mounted for `5_000 ms`, update detail copy to `"Still connecting — waiting for a response on this connection…"` and reveal calm action buttons (`>= 44px`) without implying an account error:
-    - **`Try Again`** (primary — retries discovery/pull cleanly with a fresh `15_000 ms` budget)
-    - **`Use Offline for Now`** (secondary — dismisses into local household with helper reassurance `"Work here for now — your Cloud household won't be overwritten."`)
+    - **`Try Again`** (primary — calls `retryInitialSync()`, which cancels the stalled `withTimeout` handle, releases `inFlightDiscovery`/`inFlightPromise`/`exclusiveTail`, restarts with a fresh `15_000 ms` budget, and resets the `5_000 ms` stall UI timer)
+    - **`Use Offline for Now`** (secondary — sets a UI-only `initialSyncDismissedForAttempt = true` latch and reveals the local household immediately with helper reassurance `"Work here for now — your Cloud household won't be overwritten."`; cleared only on explicit `Try Again`, `Sync Now`, or sign-out/sign-in so a later `15_000 ms` timeout on that same background attempt never re-pops **Initial Sync Paused**)
     - **`Sign Out`** (tertiary/muted — for switching accounts if needed)
 - **15-Second Bounded Timeout / Network Failure Recovery (Empty/Demo Device, Cross-Pillar in `AppShell`):**
-  - When `is_initial_pull_loading` transitions `true → false` into `error` or `offline_pending` while the device is still empty/demo and signed in, `AppShell` latches a UI-only `initialSyncPaused` notice and renders an **Initial Sync Paused** alert card above the active pillar content (covering `Focus`, `Explore`, and `Graph` identically):
+  - When `is_initial_pull_loading` transitions `true → false` into `error` or `offline_pending` while the device is still empty/demo, signed in, and `!initialSyncDismissedForAttempt`, `AppShell` latches a UI-only `initialSyncPaused` notice and renders an **Initial Sync Paused** alert card above the active pillar content (covering `Focus`, `Explore`, and `Graph` identically):
     - Lead: `"Couldn't finish loading your household from Cloud Sync."` + concise reason (`"The connection timed out."` or `"You appear to be offline."`).
     - Reassurance: `"Work here for now — your Cloud household won't be overwritten, and Cloud Sync will check again automatically when you're back online."`
     - Actions (`>= 44px`): **`Try Again`** (`checkAccessAgain()` if `active_household === null`, otherwise `syncNow()`), **`Use Offline for Now`** (clears the UI-only notice without mutating cloud data), and **`Sign Out`**.
@@ -361,8 +366,8 @@ Per [docs/design-system.md](../design-system.md) Section 5.1:
 ```text
 src/storage/
 ├── syncAdapter.ts                 # + SyncActivityPhase & activity_phase on SyncStateSnapshot
-├── syncCoordinator.ts             # activity_phase, cancelSignIn(), bounded 15s initial-sync deadline, injectable nowMs
-└── syncCoordinator.test.ts        # Unit tests: phase transitions, cancelSignIn epoch safety, bounded 15s budget
+├── syncCoordinator.ts             # activity_phase, cancelSignIn(), retryInitialSync() with cancellable withTimeout, bounded 15s initial-sync deadline, injectable nowMs
+└── syncCoordinator.test.ts        # Unit tests: phase transitions, cancelSignIn & retryInitialSync epoch safety, bounded 15s budget
 
 src/ui/
 ├── components/
@@ -370,7 +375,7 @@ src/ui/
 │   ├── ProgressIndicator.module.css
 │   └── ProgressIndicator.test.tsx # Indeterminate ARIA semantics, reduced-motion partial-segment & motif rules
 ├── shell/
-│   ├── AppShell.tsx               # Header hairline bar (suppressed during initial card), InitialSyncLoadingCard, Initial Sync Paused, background-upload & returning-device reconnect banners, boot loading + 3s hint
+│   ├── AppShell.tsx               # Header hairline bar (suppressed during initial card), InitialSyncLoadingCard + 5s offline-dismiss latch, Initial Sync Paused, background-upload & returning-device reconnect banners, boot loading + 3s hint
 │   ├── DataBackupMenu.tsx         # Distinct mobile trigger (spinner vs reduced-motion Cloud+badge), 5s slow-sync cue, cancelable signing_in, programmatic open hook
 │   ├── ImportBackupModal.tsx      # Cancelable reading_file, staged validation/commit, paint yield, 0ms saved reassurance + Continue in Background, unified runPostImportCloudUpload + Local Saved/Cloud Pending with undo note
 │   ├── SyncModal.tsx              # Post-import conflict context banner (preserved across Decide Later), household_select busy handoff, per-action StageStatusPanel + 5s slow hint + button spinners
@@ -379,7 +384,7 @@ src/ui/
 │   └── FocusView.tsx              # Sign-in CTA spinner + cancelable waiting row; initial-pull card delegated to AppShell
 └── state/
     ├── CasaOpsAppProvider.tsx     # Optional onStageChange callback on commitImportJson
-    ├── CasaOpsSyncProvider.tsx    # Expose cancelSignIn, getLatestSyncSnapshot, postImportConflictContext, backgroundImportUploadPending/Notice
+    ├── CasaOpsSyncProvider.tsx    # Expose cancelSignIn, retryInitialSync, getLatestSyncSnapshot, postImportConflictContext, backgroundImportUploadPending/Notice
     └── e2eSyncHarness.ts          # Deterministic E2E presets: initial_pull_loading, active_sync_uploading
 
 e2e/
@@ -394,10 +399,10 @@ e2e/
 Implementation under Issue `#95` must follow strict Red → Green → Refactor TDD, maintaining **≥ 90% coverage** in `src/domain/` and **≥ 80%** overall, and passing `npm run check`, `npm run typecheck`, `npm run test:coverage`, `npm run build`, and `npm run test:e2e`.
 
 1. **AC-1 (Pure Domain & Shared Primitive Contract):** `src/domain/` and `SnapshotEnvelope` remain untouched and pass `tsc --noEmit -p tsconfig.domain.json`. `ProgressSpinner`, `IndeterminateProgressBar` (`role="progressbar"`, `aria-valuetext`, no `aria-valuenow`), and `StageStatusPanel` (`role="status"`, `aria-live="polite"`, `aria-busy="true"`) use only canonical `tokens.css` variables (zero literal colors). Under `prefers-reduced-motion: reduce`, `IndeterminateProgressBar` renders a ~40% centered static segment (never 100%-wide) and mobile active sync keeps a recognizable `<Cloud>` + static info badge.
-2. **AC-2 (Sync Phases, Cancelable Sign-In & Bounded 15s Budget):** `SyncCoordinator` transitions `activity_phase` deterministically across `signing_in` → `checking_access` → `pulling_household` → `applying_local` / `uploading_household` → `idle`, sets `is_initial_pull_loading: true` at discovery start on empty/untouched-demo devices, shares one `15_000 ms` total deadline across `checking_access` + `pulling_household` (injectable `nowMs`), and supports `cancelSignIn()` with `authEpoch` protection so stale sign-in completions never corrupt state while `subscribeAuth` remains authoritative.
+2. **AC-2 (Sync Phases, Cancelable Sign-In, `retryInitialSync()` & Bounded 15s Budget):** `SyncCoordinator` transitions `activity_phase` deterministically across `signing_in` → `checking_access` → `pulling_household` → `applying_local` / `uploading_household` → `idle`, sets `is_initial_pull_loading: true` at discovery start on empty/untouched-demo devices, shares one `15_000 ms` total deadline across `checking_access` + `pulling_household` (injectable `nowMs`), supports `cancelSignIn()` with `authEpoch` protection (keeping `subscribeAuth` authoritative), and provides `retryInitialSync()` with cancellable `withTimeout` handles + epoch increment so `5s` `Try Again` immediately supersedes stalled discovery/pull attempts with a fresh `15_000 ms` deadline.
 3. **AC-3 (Staged JSON Backup Import, Cancelable Read & Paint Yield):** `ImportBackupModal` shows staged progress across `reading_file` (cancelable via `Cancel`/`X`/`Escape` with `opSeqRef` discard), `validating_backup` (paint-yielded), `disconnecting_sync`, `exporting_safety_copy`, and `saving_local`, locks dismiss during validation/commit, and clears cleanly on validation or revision errors.
-4. **AC-4 (Post-Import Cloud Upload, Backgrounding, Failure Banner, Conflict Context & Undo Preservation):** Clicking **Import & Sync to All Devices** keeps `ImportBackupModal` open during `uploading_cloud` with immediate `0 ms` `"Saved on this device…"` reassurance, `Continue in Background`, and a `5_000 ms` slow-wait hint; routes both initial upload and `Retry Cloud Upload` through `runPostImportCloudUpload` reading `getLatestSyncSnapshot()`; surfaces an actionable dismissible `AppShell` banner (`Retry Upload` / `Open Data & Sync`) if a backgrounded upload ends in `offline_pending` or `error` (including 900 KB limit); preserves `postImportConflictContext` across backgrounding, `Retry Upload`, and `Decide Later` until the conflict resolves; and preserves `pre_import_backup` (`"Restore Previous Data"`) across all outcomes.
-5. **AC-5 (Cross-Pillar Initial Sync, 5s Stall, 15s Timeout & Returning-Device Reconnect):** Sign-in CTAs show inline spinner + cancelable `"Waiting for Google sign-in…"` status; `AppShell` renders `InitialSyncLoadingCard` across `Focus`, `Explore`, and `Graph` (suppressing duplicate header animations); reveals `5_000 ms` slow reassurance + `Try Again`, `Use Offline for Now`, and `Sign Out`; latches **Initial Sync Paused** across all pillars on empty/demo timeout; and on returning non-empty devices shows one dismissible online-only reconnect failure banner (`Retry Sync` / `Dismiss`) without nagging intentionally offline users.
+4. **AC-4 (Post-Import Cloud Upload, Backgrounding, Failure Banner, Conflict Context & Undo Preservation):** Clicking **Import & Sync to All Devices** keeps `ImportBackupModal` open during `uploading_cloud` with immediate `0 ms` `"Saved on this device…"` reassurance, `Continue in Background`, and a `5_000 ms` slow-wait hint; routes both initial upload and in-modal `Retry Cloud Upload` through `runPostImportCloudUpload` (re-arming `setPostImportConflictContext(true)` before `await syncNow()` and reading `getLatestSyncSnapshot()`); surfaces an actionable dismissible `AppShell` banner (`Retry Upload` / `Open Data & Sync`) if a backgrounded upload ends in `offline_pending` or `error` (including 900 KB limit); preserves `postImportConflictContext` across in-modal retry, backgrounding, `Retry Upload`, and `Decide Later` until the conflict resolves; and preserves `pre_import_backup` (`"Restore Previous Data"`) across all outcomes.
+5. **AC-5 (Cross-Pillar Initial Sync, 5s Stall, 15s Timeout & Returning-Device Reconnect):** Sign-in CTAs show inline spinner + cancelable `"Waiting for Google sign-in…"` status; `AppShell` renders `InitialSyncLoadingCard` across `Focus`, `Explore`, and `Graph` (suppressing duplicate header animations); reveals `5_000 ms` slow reassurance + `Try Again` (`retryInitialSync()`), `Use Offline for Now` (latching `initialSyncDismissedForAttempt` so a later `15_000 ms` timeout never re-pops **Initial Sync Paused**), and `Sign Out`; latches **Initial Sync Paused** across all pillars on undismissed empty/demo timeout; and on returning non-empty devices shows one dismissible online-only reconnect failure banner (`Retry Sync` / `Dismiss`) without nagging intentionally offline users.
 6. **AC-6 (Header Hairline Bar & At-a-Glance Mobile Sync Indicator):** Active `connecting` / `syncing` (when `InitialSyncLoadingCard` is not mounted) renders the `3px` `IndeterminateProgressBar` flush under the sticky header (`--z-header`, `pointer-events: none`, zero layout shift), distinguishes `synced` / `syncing` / `offline_pending` / `error-conflict` at a glance on the `44×44` mobile trigger, shows staged status + `5_000 ms` slow-sync hint inside `Data & Sync` popover, and stays completely absent when Cloud Sync is `unconfigured`.
 7. **AC-7 (`SyncModal` Busy Actions, `household_select` Transition, Local Startup & Recovery Retry):** `household_select` holds `SyncModal` busy through selection and closes cleanly on `synced` or transitions in-place to `upload`/`compare`; every async `SyncModal` action renders plain-English `StageStatusPanel` (`"Saving undo copy in Data & Sync…"`), inline button spinner, and `5_000 ms` slow-wait hint; `AppShell` startup (`bootStatus === "loading"`) renders `"Opening your household…"` with `IndeterminateProgressBar` and a `3_000 ms` jargon-free slow hint; and `StorageRecoveryView` shows `ProgressSpinner` on `Retry` while disabling all sibling recovery buttons (`aria-busy="true"`).
 8. **AC-8 (Real-Browser E2E & Accessibility Matrix):** `e2e/ui-audit-scenarios.ts` registers `sync-initial-loading`, `sync-active-header`, and `import-backup-progress` passing `@axe-core/playwright` WCAG AA contrast, zero overflow, hit-testing, and non-occlusion across `360×800` mobile + `1280×800` desktop in `light` + `dark` themes, and `e2e/progress-indicators.spec.ts` verifies reduced-motion partial-segment bar + Cloud badge visibility, mobile `360px` sync, and staged import/background/conflict flows in Chromium.

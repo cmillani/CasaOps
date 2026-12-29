@@ -747,10 +747,10 @@ When configured, `DataBackupMenu` becomes **Data & Sync**, showing a compact **C
   - Household header: `<household_name> · <N> member(s)` + signed-in account line (`Signed in as <email or display_name>`) so users can verify privacy and access at a glance.
   - Status line:
     - `synced`: `Synced · <short timestamp>`
-    - `syncing`: `Syncing changes…`
+    - `syncing` / `connecting`: staged `StageStatusPanel` (`Waiting for Google sign-in…`, `Checking household access…`, `Downloading household changes…`, `Updating household on this device…`, `Uploading household changes…`, or `Syncing household…`, plus `5s` slow-sync detail; see [docs/specs/progress-indicators.md](./progress-indicators.md) §4.3)
     - `offline_pending`: `Saved on this device — will sync automatically when you're back online.`
   - **80% size notice (popover only, never in header):** When `payload_size_status === "warning"`, show a calm muted note: *"Household plan is at ~80% of the cloud sync size limit. Trim old notes or archive completed items if needed."*
-  - Actions: **`Sync Now`** (stays enabled in `offline_pending` and `synced` for immediate manual retry; disabled only while `syncing`) + **`Sign Out`** (opens Sign Out confirmation inside `SyncModal`).
+  - Actions: **`Sync Now`** (stays enabled in `offline_pending` and `synced` for immediate manual retry; disabled with inline spinner + `Syncing…` while `syncing`) + **`Sign Out`** (opens Sign Out confirmation inside `SyncModal`).
 - **`conflict`:** Calm alert box: *"Two versions found — sync is paused so nothing is overwritten. New edits stay saved on this device until you choose."* + `Review & Choose` button + `Sign Out`.
 - **`error`:** Plain-language recovery message tailored to the error:
   - `UNSUPPORTED_REMOTE_SCHEMA`: *"Your household was updated by a newer version of CasaOps. Reload to update this app — your local edits stay safe on this device."* (+ `Reload App` button)
