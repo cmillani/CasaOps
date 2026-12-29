@@ -192,7 +192,8 @@ export interface ExploreUiSessionState {
     - Pinned specs pill when direct `reference_specs` count `> 0`: **`N spec(s)`**.
     - Direct active counts clearly distinguished from total rollups when children exist: e.g., **`Direct: 2 deliverables · 1 task`** (or simply `2 deliverables · 1 task` on leaf rooms).
   - **Quick Row Action:** Compact **`+ Sub-space`** button on desktop row/hover (and inside `Space` Detail on both mobile & desktop).
-  - **Clicking Row Body:** Opens `Space` Detail in the unified `EntityInspectionDrawer` (including **`Filter Focus to <Space>`** for room-scoped overdue/blocked triage without duplicating `SpaceRollup` logic in the tree). *(Note: `Space` Detail lists direct `IN_SPACE` Deliverables, direct standalone Tasks, and Sub-spaces; room-agnostic bundle-linked tasks appear in `Bundle`/`Task` Explorer while still inheriting room specs via `Specs (N)`.)*
+  - **Clicking Row Body:** Opens `Space` Detail in the unified `EntityInspectionDrawer` (including **`Filter Focus to <Space>`**, **`Show on map`** when bound to a floor-plan room region, and a **`Fixtures`** section listing room fixtures). *(Note: `Space` Detail lists direct `IN_SPACE` Deliverables, direct standalone Tasks, Sub-spaces, and Fixtures; room-agnostic bundle-linked tasks appear in `Bundle`/`Task` Explorer while still inheriting room specs via `Specs (N)`.)*
+- **Blueprint Map View (`List | Map`, see `docs/specs/house-blueprint-map.md`):** `Explore → Space` includes a segmented `List | Map` toggle (default `List`, remembered per device; `Map` disabled with an **Add a floor plan** CTA when no `FloorPlan` exists) routing to `#/explore/space/map` with optional `?floor=<floorId>&focus=<entityId|regionId>` deep links. `Deliverable` Detail adds a **`Fixtures this delivers`** (`TARGETS`) row plus read-only **`Via fixture`** derived `Space` chips, and `Task`/`Deliverable`/`Space`/`Fixture` detail drawers expose **`Show on map`** / **`Link on map`** actions.
 
 ### 3.2 `Gate` Explorer (`#/explore/gates`)
 
@@ -525,7 +526,7 @@ Implements `docs/ux-views.md` §6.4 backed strictly by `previewBulkWireGateToBun
 
 ### 7.2 Safe Entity Deletion (`DeleteEntityDialog`)
 
-Accessible from the `⋯` overflow menu in `EntityInspectionDrawer` for all 6 entity types (**`Delete <EntityType>`**, styled with destructive visual tone):
+Accessible from the `⋯` overflow menu in `EntityInspectionDrawer` for all 6 core entity types plus **`Fixture`** (**`Delete <EntityType>`**, styled with destructive visual tone):
 
 1. **Pre-Flight Impact Check:**
    - Calls `simulateDeleteImpact(graph, entityId, { children_policy: "reject" })` to detect direct children (`direct_child_ids.length > 0`).
@@ -534,17 +535,22 @@ Accessible from the `⋯` overflow menu in `EntityInspectionDrawer` for all 6 en
      - `simulateDeleteImpact(graph, entityId, { children_policy: "cascade" })`
 2. **Confirmation Dialog Presentation (Full Impact Transparency):**
    - **No children (`direct_child_ids.length === 0`):**
-     - Summarizes concrete impact from `DeleteImpact`: removed links (`removed_edge_count`), timeline entries (`removed_timeline_count`), pinned reference specs (`removed_spec_count`, e.g., *"Deletes 3 pinned specs on Bath 1"*), direct deliverables/tasks that will become `Unassigned / Whole House` when deleting a `Space`, and any direct `DEPENDS_ON` dependents losing this prerequisite (`affected_dependent_ids` named clearly).
+     - Summarizes concrete impact from `DeleteImpact`: removed links (`removed_edge_count`), timeline entries (`removed_timeline_count`), pinned reference specs (`removed_spec_count`, e.g., *"Deletes 3 pinned specs on Bath 1"*), direct deliverables/tasks affected when deleting a `Space` (updating live to reflect a chosen `move_items_to` room vs. becoming `Unassigned / Whole House`), and any direct `DEPENDS_ON` dependents losing this prerequisite (`affected_dependent_ids` named clearly).
+     - For **`Fixture`** deletion: previews removed links to deliverables (`TARGETS`), removed pinned specs/timeline entries, and any floor-plan component regions that will be unbound (leaving the regions on the map as unbound shapes).
      - Actions: **`Delete <EntityType>`** (destructive) and **`Keep Item`**.
    - **Has children (`direct_child_ids.length > 0`):**
      - Lists direct child count and requires an explicit radio selection between:
        1. **`Move N child item(s) up to <Parent Title | Top-level>`** (`children_policy: "reparent_to_parent"` — default selected whenever `reparentImpact.allowed === true`).
-          - When deleting a parent `Space`, explicitly notes under this option: *"Sub-rooms are kept, but `<Space>`'s own M pinned spec(s) will be deleted and K direct item(s) will become Unassigned."*
+          - When deleting a parent `Space`, explicitly notes under this option whether `<Space>`'s direct items will become Unassigned / Whole House or move to the selected destination room, while sub-rooms are kept and `<Space>`'s own pinned specs are deleted.
           - **Containment Inconsistency Guard (`CONTAINMENT_INCONSISTENCY`):** If `reparentImpact.allowed === false && reparentImpact.blocked_reason === "CONTAINMENT_INCONSISTENCY"` (e.g., moving open subtasks/sub-gates under a `done`/`unlocked` grandparent `entity.parent_id`), disables this radio option with a clear plain-English explanation AND a direct **`Open <Grandparent>`** button (closing the dialog and pushing `entity.parent_id` onto the drawer so the user can reopen it in 1 tap instead of hitting a dead end!).
        2. **`Delete this item and all M nested child item(s)`** (`children_policy: "cascade"`), showing exact cascading totals (`deleted_ids.length`, `removed_edge_count`, `removed_spec_count`, `affected_dependent_ids`).
-     - Actions: **`Delete`** (destructive, disabled unless a valid option is chosen) and **`Keep Item`**.
+   - **`Space` Fixtures, Linked Items & Blueprint Map Options (`docs/specs/house-blueprint-map.md` §2.1 & AC-2):**
+     - Computes affected fixtures (`activeImpact.affected_fixture_ids`), affected linked items across **all** `Space`s in `activeImpact.deleted_ids` (including cascaded descendant `Space`s), unbound map regions (`unbound_region_ids`), and floor plans whose umbrella space clears (`cleared_floor_ids`).
+     - Whenever `affected_fixture_ids.length > 0`, lists the affected fixture titles and **blocks confirmation** until the user chooses `fixtures_policy`: either **Move fixtures to another room** (`move_fixtures_to`, which auto-defaults `move_items_to` to the same room unless the user explicitly changed it) or **Delete fixtures (removes their links to deliverables)**.
+     - Whenever linked items or fixtures exist and another non-deleted `Space` is available, offers a **`Linked items in this space`** selector (`move_items_to`) to move affected linked items to another room instead of leaving them unassigned, keeping the summary and impact headings synchronized with the chosen destination.
+     - Actions: **`Delete`** (destructive, disabled unless a valid child policy and—when fixtures exist—a valid fixture policy are chosen) and **`Keep Item`**.
 3. **Commit, Navigation Cleanup & Post-Delete `[Undo]` Reopen:**
-   - Calls `deleteEntity(graph, entityId, ctx, { children_policy })` and persists via `storage.save()`.
+   - Calls `deleteEntity(graph, entityId, ctx, { children_policy, fixtures_policy, move_fixtures_to, move_items_to })` and persists via `storage.save()`.
    - Removes all `output.deleted_ids` from the drawer back-stack (closing the drawer via `replaceState` if empty) and prunes deleted IDs from `Focus` and `Explore` session filters.
    - Displays Refinement Bar: **`Deleted <Title>`** (or **`Deleted <Title> and M nested items`**) · **`[Undo]`** (8000ms idle window; cleared on external multi-tab sync). Clicking **`[Undo]`** restores `previousGraph` AND automatically reopens the restored entity in `EntityInspectionDrawer` if deleting it had closed the drawer!
 

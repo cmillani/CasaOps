@@ -164,6 +164,19 @@
 }
 
 @media (max-width: 639px) {
+  .toolbar {
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .primaryRow {
+    gap: var(--space-1);
+  }
+
+  .modeTab {
+    padding: var(--space-1) var(--space-2);
+    font-size: 0.75rem;
+  }
+
   .desktopSecondary,
   .desktopOnlyAction {
     display: none;

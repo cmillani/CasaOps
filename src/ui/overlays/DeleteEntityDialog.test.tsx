@@ -385,4 +385,58 @@ describe("DeleteEntityDialog (AC-12)", () => {
       expect(closeDeleteEntityModal).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("counts cascaded descendant Space linked items, lists affected fixtures, and syncs impact headings with move_items_to", async () => {
+    const user = userEvent.setup();
+    const base = buildDeleteScenarioGraph();
+    const graphWithChildRoomItem = {
+      ...base,
+      fixtures: {
+        fix_bath_vanity: {
+          id: "fix_bath_vanity",
+          title: "Double Vanity",
+          kind: "cabinetry" as const,
+          space_id: "space_bath",
+          notes: "",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      edges: {
+        ...base.edges,
+        in_space: [
+          ...base.edges.in_space,
+          // Item linked ONLY to child space_bath (0 direct items on parent space_upstairs)
+          { entity_id: "deliv_tile", space_id: "space_bath" },
+        ],
+      },
+    };
+
+    renderDialog({
+      graph: graphWithChildRoomItem,
+      deleteEntityModalId: "space_upstairs",
+    });
+
+    // Switch to cascade policy so space_bath and space_shower are also deleted
+    await user.click(
+      screen.getByRole("radio", { name: /Delete this item and all 2 nested child items/i }),
+    );
+
+    // Summary must count cascaded child room's linked items AND list affected fixture title
+    expect(screen.getByTestId("space-delete-options")).toHaveTextContent(
+      /2 items will lose this room · 1 fixture requires an action/i,
+    );
+    expect(screen.getByText(/Affected fixtures \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText("Double Vanity")).toBeInTheDocument();
+    expect(screen.queryByText(/TARGETS links/i)).not.toBeInTheDocument();
+
+    // Selecting "Move fixtures to another room" auto-defaults linked items target (Pantry) and syncs summary
+    await user.selectOptions(screen.getByLabelText(/Fixtures in this space/i), "move");
+    expect(screen.getByTestId("space-delete-options")).toHaveTextContent(
+      /2 items will move to Pantry/i,
+    );
+    expect(screen.getByTestId("space-delete-options")).toHaveTextContent(
+      /1 fixture will move to Pantry/i,
+    );
+  });
 });

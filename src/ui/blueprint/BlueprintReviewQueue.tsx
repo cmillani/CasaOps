@@ -179,21 +179,23 @@ export function BlueprintReviewQueue({
           <div className={styles.queueHeader}>
             <div className={styles.queueMeta}>
               <span className={styles.counter}>
-                {activeIndex + 1} of {reviewRegions.length}
+                {activeIndex + 1} / {reviewRegions.length}
               </span>
             </div>
             <div className={styles.navGroup}>
               <button
                 type="button"
-                className={styles.secondaryBtn}
+                className={styles.compactNavBtn}
+                aria-label="Previous"
                 disabled={reviewRegions.length <= 1}
                 onClick={handlePrev}
               >
-                Previous
+                Prev
               </button>
               <button
                 type="button"
-                className={styles.secondaryBtn}
+                className={styles.compactNavBtn}
+                aria-label="Next"
                 disabled={reviewRegions.length <= 1}
                 onClick={handleNext}
               >
@@ -201,13 +203,18 @@ export function BlueprintReviewQueue({
               </button>
               <button
                 type="button"
-                className={styles.secondaryBtn}
+                className={styles.compactNavBtn}
                 onClick={() => setShowAcceptAllDialog(true)}
               >
                 Accept all
               </button>
-              <button type="button" className={styles.secondaryBtn} onClick={onClose}>
-                Close
+              <button
+                type="button"
+                className={styles.compactCloseBtn}
+                aria-label="Close"
+                onClick={onClose}
+              >
+                ×
               </button>
             </div>
           </div>

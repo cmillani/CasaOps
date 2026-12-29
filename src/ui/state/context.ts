@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type {
+  applyMapLink,
   BackupFreshnessState,
   BackupMetadata,
   BulkWireGateToBundleOutput,
@@ -9,6 +10,7 @@ import type {
   CasaOpsGraph,
   DeferralImpact,
   DeleteChildrenPolicy,
+  DeleteEntityOptions,
   DerivedGraphState,
   DomainError,
   EntityId,
@@ -16,27 +18,37 @@ import type {
   GateBallInCourt,
   IsoDate,
   IsoTimestamp,
+  MediaRef,
   MutationContext,
+  NormalizedPoint,
   PersistenceMode,
+  PlannedBlueprintImport,
   Priority,
+  RegionKind,
   Result,
+  RoomBindingChoice,
+  UmbrellaSpaceChoice,
   UpdateBundlePatch,
   UpdateContactPatch,
   UpdateDeliverablePatch,
+  UpdateFixturePatch,
   UpdateGatePatch,
   UpdateReferenceSpecPatch,
   UpdateSpacePatch,
   UpdateTaskPatch,
 } from "../../domain";
 import type {
+  BlueprintMediaStore,
   CasaOpsPayloadSummary,
   ImportPreview,
+  MediaExportPlan,
   PreImportBackupSummary,
   StorageAdapter,
   StorageError,
   SyncAdapter,
   SyncCoordinatorOptions,
 } from "../../storage";
+import type { LoadedPlanImage } from "../blueprint/planMediaLoader";
 import type {
   CaptureContext,
   CaptureEntityType,
@@ -51,6 +63,7 @@ import type {
   ExplorePerspective,
   FocusSegment,
   GraphViewMode,
+  NavigateToBlueprintMapOptions,
   NavigateToGraphOptions,
   PrimaryPillar,
 } from "../routing/hashRouter";
@@ -222,6 +235,7 @@ export interface QuickSearchOpenOptions {
 export interface CasaOpsRuntimeDependencies {
   readonly storage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
   readonly fallbackStorageFactory?: () => StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary>;
+  readonly mediaStore?: BlueprintMediaStore;
   readonly syncAdapter?: SyncAdapter<CasaOpsGraph>;
   readonly syncCoordinatorOptions?: Pick<
     SyncCoordinatorOptions,
@@ -237,10 +251,14 @@ export interface CasaOpsRuntimeDependencies {
   readonly onExpandDiscovery?: (taskId: EntityId) => void;
 }
 
+export type ImportBackupModalMode = "full" | "media_only";
+
 export interface CasaOpsAppContextValue {
   readonly bootStatus: BootStatus;
   readonly bootError: StorageError | null;
   readonly activeStorage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary> | null;
+  readonly mediaStore: BlueprintMediaStore;
+  readonly mediaRevision: number;
   readonly localEditSeq: number;
   readonly graph: CasaOpsGraph;
   readonly derived: DerivedGraphState;
@@ -272,6 +290,11 @@ export interface CasaOpsAppContextValue {
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
+  readonly navigateToBlueprintMap: (options?: NavigateToBlueprintMapOptions) => void;
+  readonly navigateToSpacesList: (options?: { readonly replace?: boolean }) => void;
+  readonly blueprintPickEntityId: EntityId | null;
+  readonly startLinkOnMap: (entityId: EntityId) => void;
+  readonly clearLinkOnMap: () => void;
   readonly navigateToGraph: (options?: NavigateToGraphOptions) => void;
   readonly pushGraphFocus: (entityId: EntityId) => void;
   readonly popGraphFocus: () => void;
@@ -306,7 +329,9 @@ export interface CasaOpsAppContextValue {
   readonly openQuickSearch: (options?: QuickSearchOpenOptions) => void;
   readonly closeQuickSearch: () => void;
   readonly importModalOpen: boolean;
+  readonly importModalMode: ImportBackupModalMode;
   readonly openImportModal: () => void;
+  readonly openImportMediaOnlyModal: () => void;
   readonly closeImportModal: () => void;
   readonly captureContext: CaptureContext | null;
   readonly openCapture: (context?: CaptureContext) => void;
@@ -469,8 +494,120 @@ export interface CasaOpsAppContextValue {
   readonly deleteEntityWithPolicy: (
     entityId: EntityId,
     policy: DeleteChildrenPolicy,
+    spaceOptions?: Omit<DeleteEntityOptions, "children_policy">,
   ) => Promise<
     | { readonly ok: true; readonly deletedIds: readonly EntityId[] }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly updateFixtureFields: (
+    fixtureId: EntityId,
+    patch: UpdateFixturePatch,
+  ) => Promise<boolean>;
+  readonly addTargetsEdge: (deliverableId: EntityId, fixtureId: EntityId) => Promise<boolean>;
+  readonly removeTargetsEdge: (deliverableId: EntityId, fixtureId: EntityId) => Promise<boolean>;
+  readonly putBlueprintMedia: (
+    ref: Pick<MediaRef, "id" | "sha256" | "mime">,
+    blob: Blob,
+  ) => Promise<boolean>;
+  readonly addBlueprintFloor: (input: {
+    readonly loadedImage: LoadedPlanImage;
+    readonly label: string;
+    readonly order: number;
+    readonly umbrellaSpace: UmbrellaSpaceChoice;
+    readonly importPlan: PlannedBlueprintImport | null;
+  }) => Promise<
+    | { readonly ok: true; readonly floorId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly replaceBlueprintFloorMedia: (
+    floorId: EntityId,
+    loadedImage: LoadedPlanImage,
+    isSameHash: boolean,
+  ) => Promise<
+    | { readonly ok: true; readonly flaggedCount: number; readonly isSameHash: boolean }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly applyBlueprintDetection: (
+    importPlan: PlannedBlueprintImport,
+  ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
+  readonly renameBlueprintFloor: (floorId: EntityId, label: string) => Promise<boolean>;
+  readonly reorderBlueprintFloors: (orderedFloorIds: readonly EntityId[]) => Promise<boolean>;
+  readonly deleteBlueprintFloor: (floorId: EntityId) => Promise<boolean>;
+  readonly confirmBlueprintRegion: (regionId: EntityId, spaceId?: EntityId) => Promise<boolean>;
+  readonly rejectBlueprintRegion: (regionId: EntityId) => Promise<boolean>;
+  readonly keepBlueprintRegion: (regionId: EntityId) => Promise<boolean>;
+  readonly acceptAllBlueprintReview: (floorId?: EntityId) => Promise<
+    | {
+        readonly ok: true;
+        readonly confirmedCount: number;
+        readonly keptCount: number;
+        readonly skippedNeedsSpaceCount: number;
+      }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly updateBlueprintRegionGeometry: (
+    regionId: EntityId,
+    polygon: readonly NormalizedPoint[],
+  ) => Promise<boolean>;
+  readonly updateBlueprintRegionMeta: (
+    regionId: EntityId,
+    patch: {
+      readonly label?: string;
+      readonly kind?: RegionKind;
+      readonly bound_entity_id?: EntityId | null;
+    },
+  ) => Promise<boolean>;
+  readonly deleteBlueprintRegion: (regionId: EntityId) => Promise<boolean>;
+  readonly createDrawnBlueprintRoom: (
+    floorId: EntityId,
+    polygon: readonly NormalizedPoint[],
+    label: string,
+    choice: RoomBindingChoice,
+  ) => Promise<
+    | { readonly ok: true; readonly regionId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly createDrawnBlueprintComponent: (
+    floorId: EntityId,
+    polygon: readonly NormalizedPoint[],
+    title: string,
+    spaceId: EntityId,
+  ) => Promise<
+    | { readonly ok: true; readonly regionId: EntityId; readonly fixtureId: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly bindBlueprintRoomToSpace: (
+    regionId: EntityId,
+    choice: RoomBindingChoice,
+  ) => Promise<boolean>;
+  readonly createFixtureForBlueprintRegion: (
+    regionId: EntityId,
+    title: string,
+    spaceId: EntityId,
+  ) => Promise<boolean>;
+  readonly moveBlueprintFixtureToSpace: (
+    fixtureId: EntityId,
+    spaceId: EntityId,
+  ) => Promise<boolean>;
+  readonly applyBlueprintMapLink: (
+    input: Parameters<typeof applyMapLink>[1],
+    summaryOverride?: string,
+  ) => Promise<
+    | { readonly ok: true; readonly createdDeliverableId?: EntityId }
+    | { readonly ok: false; readonly message: string }
+  >;
+  readonly addBlueprintWorkOnFixture: (input: {
+    readonly fixture_id: EntityId;
+    readonly task_title: string;
+    readonly deliverable_id?: EntityId;
+    readonly new_deliverable_title?: string;
+  }) => Promise<
+    | {
+        readonly ok: true;
+        readonly taskId: EntityId;
+        readonly deliverableId: EntityId;
+        readonly createdDeliverable: boolean;
+      }
     | { readonly ok: false; readonly message: string }
   >;
   readonly createSpaceEntity: (input: {
@@ -525,7 +662,10 @@ export interface CasaOpsAppContextValue {
   >;
   readonly undoLastAction: () => Promise<boolean>;
   readonly loadSampleHousehold: () => Promise<boolean>;
-  readonly exportBackupJson: () => Promise<boolean>;
+  readonly estimateBackupMediaExport: () => Promise<MediaExportPlan | null>;
+  readonly exportBackupJson: (options?: {
+    readonly includeFloorPlans?: boolean;
+  }) => Promise<boolean>;
   readonly exportRawRecoveryJson: () => Promise<boolean>;
   readonly dismissBackupNudge: () => Promise<void>;
   readonly previewImportJson: (
@@ -541,6 +681,15 @@ export interface CasaOpsAppContextValue {
   ) => Promise<
     | { readonly ok: true; readonly preImportBackupSaved: boolean }
     | { readonly ok: false; readonly error: StorageError }
+  >;
+  readonly importMediaOnlyJson: (rawJson: string) => Promise<
+    | {
+        readonly ok: true;
+        readonly importedCount: number;
+        readonly skippedUnmatchedCount: number;
+        readonly skippedInvalidHashCount: number;
+      }
+    | { readonly ok: false; readonly message: string }
   >;
   readonly requestRestorePreImportBackup: (options?: {
     readonly forceConfirm?: boolean;

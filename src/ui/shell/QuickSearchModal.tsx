@@ -300,6 +300,28 @@ export function rankSearchResults(
     });
   }
 
+  for (const fixture of Object.values(graph.fixtures)) {
+    const kindText = fixture.kind.replace(/_/g, " ");
+    const match = computeMatchTier(queryLower, "fixture", fixture.title, kindText, [fixture.notes]);
+    if (match === null) continue;
+    const space = graph.spaces[fixture.space_id];
+    const parts = [kindText];
+    if (space !== undefined) parts.push(space.title);
+    candidates.push({
+      item: {
+        id: fixture.id,
+        entityType: "fixture",
+        title: fixture.title,
+        subtitle: parts.join(" · "),
+        statusLabel: null,
+        isResolved: false,
+      },
+      tier: match.tier,
+      typeOrder: match.typeOrder,
+      titleLower: fixture.title.toLowerCase(),
+    });
+  }
+
   candidates.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier;
     if (a.typeOrder !== b.typeOrder) return a.typeOrder - b.typeOrder;

@@ -30,23 +30,24 @@ To prevent mobile cognitive overload while preserving full access to the househo
 
 ### Global Utility Header
 Available unobtrusively across views:
-- **Quick Search / Jump:** Instant local search across **all 6 entities** (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`) by title, name, or trade.
-- **Data & Backup Menu:** Shows local-only offline status, explicit unexported-change freshness indicator (e.g., *"Up to date"* vs. *"6 unexported changes"*), last JSON export timestamp, and direct actions for JSON Export/Import (see Section 8).
+- **Quick Search / Jump:** Instant local search across **all 6 core entities plus `Fixture`s** (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`, `Fixture`) by title, name, kind, or trade.
+- **Data & Backup Menu:** Shows local-only offline status, explicit unexported-change freshness indicator (e.g., *"Up to date"* vs. *"6 unexported changes"*), last JSON export timestamp, and direct actions for JSON Export/Import (including optional floor plan media export and storage-only media import per `docs/specs/house-blueprint-map.md` §7.3).
 
 ### Responsive Detail Presentation
-- **Mobile:** Selecting any entity opens a focused full-screen detail view with a **back stack** so cross-entity jumps (`Task → Deliverable → Space → Bundle → Contact`) remain effortless.
-- **Desktop:** Selecting any entity opens a persistent side detail drawer alongside the active queue, explorer list, or DAG canvas, maintaining its **own internal back-navigation stack** (with Back button and expand-to-full-page option) so cross-entity jumps never lose context.
+- **Mobile:** Selecting any entity opens a focused full-screen detail view with a **back stack** so cross-entity jumps (`Task → Deliverable → Space → Fixture → Bundle → Contact`) remain effortless.
+- **Desktop:** Selecting any entity opens a persistent side detail drawer alongside the active queue, explorer list, Blueprint Map, or DAG canvas, maintaining its **own internal back-navigation stack** (with Back button and expand-to-full-page option) so cross-entity jumps never lose context.
 
 ---
 
 ## 3. Domain-to-UI Vocabulary & Edge-to-Intent Translation
 
 ### 3.1 Entity Visibility & Modeling Disambiguation
-CasaOps keeps all **6 core entity names** visible (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`) so the UI, documentation, and user mental model stay consistent. Pickers and empty states pair each term with a brief plain-language hint:
+CasaOps keeps all **6 core entity names** visible (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`) plus **`Fixture`** (permanent room components surfaced inside `Explore → Space` (`List | Map`), `Space` Detail, Quick Search, and `EntityInspectionDrawer`, per `docs/specs/house-blueprint-map.md`) so the UI, documentation, and user mental model stay consistent. Pickers and empty states pair each term with a brief plain-language hint:
 
 | Domain Entity | Plain-Language Hint in UI |
 | :--- | :--- |
-| `Space` | Physical room or zone (e.g., *Bath 1*, *Garage*) |
+| `Space` | Physical room or zone (e.g., *Bath 1*, *Garage*) — switchable between `List` and `Map` (`#/explore/space/map`) |
+| `Fixture` | Named permanent room component (appliance, cabinetry, plumbing, lighting, etc.) belonging to a `Space` |
 | `Gate` | External blocker, approval, or future unlock date *(strictly `locked` or `unlocked`—never canceled)* |
 | `Deliverable` | Physical outcome or installation to exist in the house |
 | `Task` | Concrete action to execute, quote, buy, or research |
@@ -55,13 +56,14 @@ CasaOps keeps all **6 core entity names** visible (`Space`, `Gate`, `Deliverable
 
 > **Date-hold modeling note:** A `Gate` blocks downstream work until unlocked (e.g., an upcoming travel return date modeled with `unlock_date` and `ball_in_court = none`, placing any optional start-date context in `description`), whereas a `Bundle` (`work_window`) only groups coordinated items and never propagates blocking.
 
-### 3.2 Translating the 7 Typed Edges into UI Intent
-Users **never** interact with a raw 7-edge dropdown. Every screen creates the right edge automatically from context and intent:
+### 3.2 Translating the Typed Edges into UI Intent
+Users **never** interact with a raw edge dropdown. Every screen creates the right edge automatically from context and intent:
 
 | Domain Edge | Underlying Direction | UI Intent & Primary Affordance | Anti-Pattern Guardrail |
 | :--- | :--- | :--- | :--- |
 | `PARENT_OF` | `Space → Space`, `Task → Task`, `Gate → Gate` | *"Add sub-space"*, *"Add subtask"*, *"Add phased sub-gate"* inside the parent's detail view | Disabled as a child creation affordance on `discovery` tasks; redirects user to **Expand into Follow-up Work** (`docs/domain-model.md` §6.2) |
-| `IN_SPACE` | `Deliverable \| Task → Space` | *"Location / Space"* chip picker (multi-select; optional for room-agnostic tasks) | Displays inherited spatial context from parent `Task` or fulfilled `Deliverable` as read-only context chip without duplicating edges |
+| `IN_SPACE` | `Deliverable \| Task → Space` | *"Location / Space"* chip picker (multi-select; optional for room-agnostic tasks) or **Link on map** onto a room region | Displays inherited spatial context from parent `Task`, fulfilled `Deliverable`, or targeted `Fixture` (`Via fixture`) as read-only chips without duplicating edges |
+| `TARGETS` | `Deliverable → Fixture` | Inside a `Deliverable`: *"Fixtures this delivers"* picker; on the Blueprint Map: **Link on map** onto a component region or **+ Add work** on a `Fixture` | Linking a `Task` to a `Fixture` routes through an open `Deliverable` (`FULFILLS` + `TARGETS`) rather than creating direct `Task → Fixture` edges |
 | `FULFILLS` | `Task → Deliverable` | Inside a `Deliverable`: *"Work to Deliver This"* (`+ Add` supports both **Create new** and **Link existing** task). Inside a `Task`: *"Delivers"* section | Warns or suggests *"Add prerequisite (`Blocked By`)"* (`DEPENDS_ON`) if the user chooses `discovery` or `outreach` under a `Deliverable` |
 | `ADVANCES` | `Task → Gate` | Inside a `Gate`: *"Add action to push / unblock this gate"* | Clearly labels that the action stays **unblocked** while the `Gate` is locked and won't auto-unlock the `Gate` |
 | `DEPENDS_ON` | `Gate \| Deliverable \| Task → Gate \| Deliverable \| Task` | **`Blocked By`** (upstream prerequisites) and **`Blocks / Unlocks`** (downstream dependents) pickers | Prevents self-links and obvious cycles in pickers; explains `G_prec` violations in plain language (Section 6.5) |

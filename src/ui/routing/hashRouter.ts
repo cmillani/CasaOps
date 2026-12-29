@@ -5,6 +5,7 @@ export type PrimaryPillar = "focus" | "explore" | "graph";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
 export type ExplorePerspective =
   "spaces" | "gates" | "deliverables" | "tasks" | "bundles" | "contacts";
+export type SpaceViewMode = "list" | "map";
 export type GraphViewMode = "canvas" | "lineage";
 
 export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
@@ -17,6 +18,7 @@ export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
 ];
 
 export const EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY = "casaops.ui.explore.lastPerspective.v1";
+export const SPACE_VIEW_MODE_STORAGE_KEY = "casaops.ui.explore.spaceViewMode.v1";
 
 export interface AppRoute {
   readonly pillar: PrimaryPillar;
@@ -25,12 +27,22 @@ export interface AppRoute {
   readonly inspectId: EntityId | null;
   readonly graphFocusId: EntityId | null;
   readonly graphMode: GraphViewMode | null;
+  readonly spaceViewMode?: SpaceViewMode;
+  readonly blueprintFloorId?: EntityId | null;
+  readonly blueprintFocusId?: EntityId | null;
 }
 
 export interface NavigateToGraphOptions {
   readonly focusId?: EntityId | null;
   readonly mode?: GraphViewMode | null;
   readonly push?: boolean;
+  readonly closeInspect?: boolean;
+}
+
+export interface NavigateToBlueprintMapOptions {
+  readonly floorId?: EntityId | null;
+  readonly focusId?: EntityId | null;
+  readonly replace?: boolean;
   readonly closeInspect?: boolean;
 }
 
@@ -46,6 +58,8 @@ export interface UseHashRouterResult {
   readonly navigatePillar: (pillar: PrimaryPillar) => void;
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateExplorePerspective: (perspective: ExplorePerspective) => void;
+  readonly navigateToBlueprintMap: (options?: NavigateToBlueprintMapOptions) => void;
+  readonly navigateToSpacesList: (options?: { readonly replace?: boolean }) => void;
   readonly navigateToGraph: (options?: NavigateToGraphOptions) => void;
   readonly pushGraphFocus: (entityId: EntityId) => void;
   readonly popGraphFocus: () => void;
@@ -75,6 +89,9 @@ interface RouterHistoryState {
   readonly explorePerspective?: ExplorePerspective;
   readonly graphFocusId?: EntityId | null;
   readonly graphMode?: GraphViewMode | null;
+  readonly spaceViewMode?: SpaceViewMode;
+  readonly blueprintFloorId?: EntityId | null;
+  readonly blueprintFocusId?: EntityId | null;
   readonly casaopsPushedInspectDepth: number;
   readonly casaopsPushedGraphFocusDepth?: number;
 }
@@ -125,6 +142,10 @@ function arraysEqual(a: readonly EntityId[], b: readonly EntityId[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
+function isSpaceViewMode(value: unknown): value is SpaceViewMode {
+  return value === "list" || value === "map";
+}
+
 function routesEqual(a: AppRoute, b: AppRoute): boolean {
   return (
     a.pillar === b.pillar &&
@@ -132,7 +153,10 @@ function routesEqual(a: AppRoute, b: AppRoute): boolean {
     a.explorePerspective === b.explorePerspective &&
     a.inspectId === b.inspectId &&
     a.graphFocusId === b.graphFocusId &&
-    a.graphMode === b.graphMode
+    a.graphMode === b.graphMode &&
+    (a.spaceViewMode ?? "list") === (b.spaceViewMode ?? "list") &&
+    (a.blueprintFloorId ?? null) === (b.blueprintFloorId ?? null) &&
+    (a.blueprintFocusId ?? null) === (b.blueprintFocusId ?? null)
   );
 }
 
@@ -162,15 +186,64 @@ function writeLastExplorePerspective(perspective: ExplorePerspective): void {
   }
 }
 
+export function readSpaceViewMode(): SpaceViewMode {
+  if (typeof window === "undefined") {
+    return "list";
+  }
+  try {
+    const raw = window.localStorage.getItem(SPACE_VIEW_MODE_STORAGE_KEY);
+    if (raw !== null && isSpaceViewMode(raw)) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return "list";
+}
+
+export function writeSpaceViewMode(mode: SpaceViewMode): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(SPACE_VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage quota or restricted browsing errors
+  }
+}
+
 export function serializeHashRoute(route: AppRoute): string {
+  const isBlueprintMap =
+    route.pillar === "explore" &&
+    route.explorePerspective === "spaces" &&
+    route.spaceViewMode === "map";
+
   const basePath =
     route.pillar === "focus"
       ? `#/focus/${route.focusSegment}`
-      : route.pillar === "explore"
-        ? `#/explore/${route.explorePerspective}`
-        : `#/${route.pillar}`;
+      : isBlueprintMap
+        ? "#/explore/space/map"
+        : route.pillar === "explore"
+          ? `#/explore/${route.explorePerspective}`
+          : `#/${route.pillar}`;
 
   const queryParts: string[] = [];
+  if (isBlueprintMap) {
+    if (
+      route.blueprintFloorId !== undefined &&
+      route.blueprintFloorId !== null &&
+      route.blueprintFloorId.length > 0
+    ) {
+      queryParts.push(`floor=${encodeURIComponent(route.blueprintFloorId)}`);
+    }
+    if (
+      route.blueprintFocusId !== undefined &&
+      route.blueprintFocusId !== null &&
+      route.blueprintFocusId.length > 0
+    ) {
+      queryParts.push(`focus=${encodeURIComponent(route.blueprintFocusId)}`);
+    }
+  }
   if (route.pillar === "graph") {
     if (route.graphFocusId !== null && route.graphFocusId.length > 0) {
       queryParts.push(`focus=${encodeURIComponent(route.graphFocusId)}`);
@@ -222,19 +295,41 @@ export function parseHashRoute(
       };
     }
   } else if (segments[0] === "explore") {
-    const perspectiveCandidate = segments.length === 2 ? segments[1] : undefined;
-    const explorePerspective: ExplorePerspective =
-      perspectiveCandidate !== undefined && isExplorePerspective(perspectiveCandidate)
-        ? perspectiveCandidate
-        : fallbackExplore;
-    route = {
-      pillar: "explore",
-      focusSegment: "do-now",
-      explorePerspective,
-      inspectId,
-      graphFocusId: null,
-      graphMode: null,
-    };
+    const isSpaceMapRoute =
+      segments.length === 3 &&
+      (segments[1] === "space" || segments[1] === "spaces") &&
+      segments[2] === "map";
+    if (isSpaceMapRoute) {
+      const rawFloor = params.get("floor");
+      const blueprintFloorId = rawFloor !== null && rawFloor.trim() !== "" ? rawFloor.trim() : null;
+      const rawFocus = params.get("focus");
+      const blueprintFocusId = rawFocus !== null && rawFocus.trim() !== "" ? rawFocus.trim() : null;
+      route = {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective: "spaces",
+        inspectId,
+        graphFocusId: null,
+        graphMode: null,
+        spaceViewMode: "map",
+        blueprintFloorId,
+        blueprintFocusId,
+      };
+    } else {
+      const perspectiveCandidate = segments.length === 2 ? segments[1] : undefined;
+      const explorePerspective: ExplorePerspective =
+        perspectiveCandidate !== undefined && isExplorePerspective(perspectiveCandidate)
+          ? perspectiveCandidate
+          : fallbackExplore;
+      route = {
+        pillar: "explore",
+        focusSegment: "do-now",
+        explorePerspective,
+        inspectId,
+        graphFocusId: null,
+        graphMode: null,
+      };
+    }
   } else if (segments[0] === "graph" && segments.length === 1) {
     const rawFocus = params.get("focus");
     const graphFocusId = rawFocus !== null && rawFocus.trim() !== "" ? rawFocus.trim() : null;
@@ -293,6 +388,22 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
     : rawGraphMode === null
       ? null
       : undefined;
+  const rawSpaceViewMode = record.spaceViewMode;
+  const spaceViewMode = isSpaceViewMode(rawSpaceViewMode) ? rawSpaceViewMode : undefined;
+  const rawBlueprintFloorId = record.blueprintFloorId;
+  const blueprintFloorId =
+    typeof rawBlueprintFloorId === "string" && rawBlueprintFloorId.length > 0
+      ? rawBlueprintFloorId
+      : rawBlueprintFloorId === null
+        ? null
+        : undefined;
+  const rawBlueprintFocusId = record.blueprintFocusId;
+  const blueprintFocusId =
+    typeof rawBlueprintFocusId === "string" && rawBlueprintFocusId.length > 0
+      ? rawBlueprintFocusId
+      : rawBlueprintFocusId === null
+        ? null
+        : undefined;
   const rawDepth = record.casaopsPushedInspectDepth;
   const casaopsPushedInspectDepth =
     typeof rawDepth === "number" && Number.isSafeInteger(rawDepth) && rawDepth >= 0 ? rawDepth : 0;
@@ -308,6 +419,9 @@ function readHistoryState(state: unknown): RouterHistoryState | null {
     ...(explorePerspective !== undefined ? { explorePerspective } : {}),
     ...(graphFocusId !== undefined ? { graphFocusId } : {}),
     ...(graphMode !== undefined ? { graphMode } : {}),
+    ...(spaceViewMode !== undefined ? { spaceViewMode } : {}),
+    ...(blueprintFloorId !== undefined ? { blueprintFloorId } : {}),
+    ...(blueprintFocusId !== undefined ? { blueprintFocusId } : {}),
     casaopsPushedInspectDepth,
     casaopsPushedGraphFocusDepth,
   };
@@ -418,6 +532,9 @@ export function useHashRouter(): UseHashRouterResult {
 
       if (nextRoute.pillar === "explore") {
         writeLastExplorePerspective(nextRoute.explorePerspective);
+        if (nextRoute.explorePerspective === "spaces" && nextRoute.spaceViewMode === "map") {
+          writeSpaceViewMode("map");
+        }
       }
 
       if (typeof window === "undefined") {
@@ -430,6 +547,15 @@ export function useHashRouter(): UseHashRouterResult {
         explorePerspective: nextRoute.explorePerspective,
         graphFocusId: nextRoute.graphFocusId,
         graphMode: nextRoute.graphMode,
+        ...(nextRoute.spaceViewMode !== undefined
+          ? { spaceViewMode: nextRoute.spaceViewMode }
+          : {}),
+        ...(nextRoute.blueprintFloorId !== undefined
+          ? { blueprintFloorId: nextRoute.blueprintFloorId }
+          : {}),
+        ...(nextRoute.blueprintFocusId !== undefined
+          ? { blueprintFocusId: nextRoute.blueprintFocusId }
+          : {}),
         casaopsPushedInspectDepth: nextPushedInspectDepth,
         casaopsPushedGraphFocusDepth: nextPushedGraphFocusDepth,
       };
@@ -462,6 +588,15 @@ export function useHashRouter(): UseHashRouterResult {
         explorePerspective: current.route.explorePerspective,
         graphFocusId: current.route.graphFocusId,
         graphMode: current.route.graphMode,
+        ...(current.route.spaceViewMode !== undefined
+          ? { spaceViewMode: current.route.spaceViewMode }
+          : {}),
+        ...(current.route.blueprintFloorId !== undefined
+          ? { blueprintFloorId: current.route.blueprintFloorId }
+          : {}),
+        ...(current.route.blueprintFocusId !== undefined
+          ? { blueprintFocusId: current.route.blueprintFocusId }
+          : {}),
         casaopsPushedInspectDepth: pushedInspectDepthRef.current,
         casaopsPushedGraphFocusDepth: pushedGraphFocusDepthRef.current,
       };
@@ -509,6 +644,11 @@ export function useHashRouter(): UseHashRouterResult {
             ? (historyState.graphMode ?? null)
             : current.route.graphMode;
 
+      const isBlueprintMap =
+        parsed.route.pillar === "explore" &&
+        parsed.route.explorePerspective === "spaces" &&
+        parsed.route.spaceViewMode === "map";
+
       const nextRoute: AppRoute = {
         pillar: parsed.route.pillar,
         focusSegment: nextFocusSegment,
@@ -516,6 +656,13 @@ export function useHashRouter(): UseHashRouterResult {
         inspectId: parsed.route.inspectId,
         graphFocusId: nextGraphFocusId,
         graphMode: nextGraphMode,
+        ...(isBlueprintMap
+          ? {
+              spaceViewMode: "map" as const,
+              blueprintFloorId: parsed.route.blueprintFloorId ?? null,
+              blueprintFocusId: parsed.route.blueprintFocusId ?? null,
+            }
+          : {}),
       };
 
       if (nextRoute.pillar === "explore") {
@@ -567,6 +714,13 @@ export function useHashRouter(): UseHashRouterResult {
           explorePerspective: nextExplorePerspective,
           graphFocusId: nextGraphFocusId,
           graphMode: nextGraphMode,
+          ...(isBlueprintMap
+            ? {
+                spaceViewMode: "map" as const,
+                blueprintFloorId: nextRoute.blueprintFloorId ?? null,
+                blueprintFocusId: nextRoute.blueprintFocusId ?? null,
+              }
+            : {}),
           casaopsPushedInspectDepth: nextPushedDepth,
           casaopsPushedGraphFocusDepth: nextPushedGraphDepth,
         };
@@ -636,15 +790,99 @@ export function useHashRouter(): UseHashRouterResult {
     (perspective: ExplorePerspective) => {
       const current = stateRef.current;
       writeLastExplorePerspective(perspective);
-      if (current.route.pillar === "explore" && current.route.explorePerspective === perspective) {
+      if (
+        current.route.pillar === "explore" &&
+        current.route.explorePerspective === perspective &&
+        (perspective !== "spaces" || current.route.spaceViewMode !== "map")
+      ) {
         return;
       }
       const nextRoute: AppRoute = {
-        ...current.route,
         pillar: "explore",
+        focusSegment: current.route.focusSegment,
         explorePerspective: perspective,
+        inspectId: current.route.inspectId,
+        graphFocusId: current.route.graphFocusId,
+        graphMode: current.route.graphMode,
       };
       commitRoute(nextRoute, current.drawerStack, current.graphFocusStack, "push", 0, 0);
+    },
+    [commitRoute],
+  );
+
+  const navigateToBlueprintMap = useCallback(
+    (options?: NavigateToBlueprintMapOptions) => {
+      const current = stateRef.current;
+      const nextFloorId =
+        options !== undefined && options.floorId !== undefined
+          ? options.floorId
+          : (current.route.blueprintFloorId ?? null);
+      const nextFocusId =
+        options !== undefined && options.focusId !== undefined
+          ? options.focusId
+          : (current.route.blueprintFocusId ?? null);
+      const closeInspectFlag = options?.closeInspect === true;
+      const nextInspectId = closeInspectFlag ? null : current.route.inspectId;
+      const nextDrawerStack = closeInspectFlag ? [] : current.drawerStack;
+      const useReplace = options?.replace === true;
+
+      writeSpaceViewMode("map");
+
+      const nextRoute: AppRoute = {
+        pillar: "explore",
+        focusSegment: current.route.focusSegment,
+        explorePerspective: "spaces",
+        inspectId: nextInspectId,
+        graphFocusId: current.route.graphFocusId,
+        graphMode: current.route.graphMode,
+        spaceViewMode: "map",
+        blueprintFloorId: nextFloorId,
+        blueprintFocusId: nextFocusId,
+      };
+
+      if (
+        routesEqual(nextRoute, current.route) &&
+        arraysEqual(nextDrawerStack, current.drawerStack)
+      ) {
+        return;
+      }
+
+      commitRoute(
+        nextRoute,
+        nextDrawerStack,
+        current.graphFocusStack,
+        useReplace ? "replace" : "push",
+        useReplace && !closeInspectFlag ? pushedInspectDepthRef.current : 0,
+        0,
+      );
+    },
+    [commitRoute],
+  );
+
+  const navigateToSpacesList = useCallback(
+    (options?: { readonly replace?: boolean }) => {
+      const current = stateRef.current;
+      writeSpaceViewMode("list");
+      const nextRoute: AppRoute = {
+        pillar: "explore",
+        focusSegment: current.route.focusSegment,
+        explorePerspective: "spaces",
+        inspectId: current.route.inspectId,
+        graphFocusId: current.route.graphFocusId,
+        graphMode: current.route.graphMode,
+      };
+      if (routesEqual(nextRoute, current.route)) {
+        return;
+      }
+      const useReplace = options?.replace === true;
+      commitRoute(
+        nextRoute,
+        current.drawerStack,
+        current.graphFocusStack,
+        useReplace ? "replace" : "push",
+        useReplace ? pushedInspectDepthRef.current : 0,
+        0,
+      );
     },
     [commitRoute],
   );
@@ -956,6 +1194,8 @@ export function useHashRouter(): UseHashRouterResult {
     navigatePillar,
     navigateFocusSegment,
     navigateExplorePerspective,
+    navigateToBlueprintMap,
+    navigateToSpacesList,
     navigateToGraph,
     pushGraphFocus,
     popGraphFocus,

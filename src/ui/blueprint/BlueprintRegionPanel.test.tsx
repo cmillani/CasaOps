@@ -361,8 +361,13 @@ describe("BlueprintRegionPanel (AC-6, AC-7, AC-10)", () => {
     render(<BlueprintRegionPanel {...props} />);
 
     expect(screen.getByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
-    expect(screen.getByText(/Actionable/)).toBeInTheDocument();
+    expect(screen.getByText(/Open · .*Actionable/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Actionable \(/i })).toBeInTheDocument();
     expect(screen.getByText(/1 deferred/)).toBeInTheDocument();
+
+    // Room details opens full Space inspection drawer
+    fireEvent.click(screen.getByRole("button", { name: /Room details/i }));
+    expect(props.onInspectEntity).toHaveBeenCalledWith("sp_kitchen");
 
     // Direct item and unlink action
     expect(screen.getByText("Paint kitchen ceiling")).toBeInTheDocument();
@@ -547,5 +552,21 @@ describe("BlueprintRegionPanel (AC-6, AC-7, AC-10)", () => {
     // Second Escape dismisses the panel
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("yields Escape to open side drawers (role='dialog' aria-modal='false') without clearing map focus", () => {
+    const graph = buildBlueprintTestGraph();
+    const props = makeDefaultProps(graph, { selectedRegionId: "reg_kitchen" });
+    render(
+      <>
+        <BlueprintRegionPanel {...props} />
+        <div role="dialog" aria-modal="false" aria-label="Inspection drawer">
+          Drawer open
+        </div>
+      </>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 });

@@ -5,18 +5,26 @@
   min-width: 0;
 }
 
+.containerMap {
+  gap: var(--space-2);
+}
+
 .header {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
+.headerMap {
+  gap: var(--space-2);
+}
+
 .headerTop {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
 }
 
 .titleGroup {
@@ -39,11 +47,67 @@
   color: var(--color-ink-muted);
 }
 
+@media (max-width: 767px) {
+  .hintMap {
+    display: none;
+  }
+}
+
 .headerActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.viewModeGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.viewModeTablist {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  gap: 2px;
+}
+
+.viewModeTab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.viewModeTab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.viewModeTab:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--color-surface);
+}
+
+.viewModeTabActive {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-sm);
 }
 
 .controlsBar {

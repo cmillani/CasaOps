@@ -450,12 +450,12 @@ export function BlueprintImportModal({
     }
     const errs: string[] = [];
     if (!Number.isSafeInteger(floorOrder) || floorOrder < 0) {
-      errs.push("Floor order must be a non-negative integer.");
+      errs.push("Floor order must be a whole number (0 or higher).");
     } else if (graph.floor_plans.some((f) => f.order === floorOrder)) {
       errs.push(`Floor order ${floorOrder} is already used by another floor.`);
     }
     if (umbrellaSpace.mode === "create_space" && umbrellaSpace.title.trim().length === 0) {
-      errs.push("New umbrella Space title cannot be blank.");
+      errs.push("New floor group Space name cannot be blank.");
     }
     return errs;
   }, [mode.kind, importPlan, floorOrder, graph.floor_plans, umbrellaSpace]);
@@ -708,7 +708,7 @@ export function BlueprintImportModal({
               </div>
               <div className={styles.fieldGroup}>
                 <label htmlFor={floorOrderInputId} className={styles.fieldLabel}>
-                  Order
+                  Floor order (0 = lowest)
                 </label>
                 <input
                   id={floorOrderInputId}
@@ -725,7 +725,7 @@ export function BlueprintImportModal({
 
             <div className={styles.fieldGroup}>
               <label htmlFor={umbrellaSelectId} className={styles.fieldLabel}>
-                Umbrella Space (optional)
+                Parent room/floor group (optional)
               </label>
               <select
                 id={umbrellaSelectId}
@@ -734,10 +734,10 @@ export function BlueprintImportModal({
                 onChange={(event) => handleUmbrellaSelectChange(event.target.value)}
               >
                 <option value="none">None</option>
-                <option value="create">Create Space…</option>
+                <option value="create">Create floor group…</option>
                 {sortedSpaces.map((space) => (
                   <option key={space.id} value={`bind:${space.id}`}>
-                    Bind existing: {space.title}
+                    Use existing: {space.title}
                   </option>
                 ))}
               </select>
@@ -746,7 +746,7 @@ export function BlueprintImportModal({
             {umbrellaSpace.mode === "create_space" && (
               <div className={styles.fieldGroup}>
                 <label htmlFor={umbrellaCreateTitleId} className={styles.fieldLabel}>
-                  New umbrella Space title
+                  New floor group name
                 </label>
                 <input
                   id={umbrellaCreateTitleId}
@@ -776,8 +776,8 @@ export function BlueprintImportModal({
             <div className={styles.fieldGroup}>
               <label htmlFor={detectionFileInputId} className={styles.fieldLabel}>
                 {mode.kind === "add_floor"
-                  ? "Detection file (optional JSON)"
-                  : "Detection file (JSON)"}
+                  ? "Auto-detected rooms file (optional)"
+                  : "Auto-detected rooms file"}
               </label>
               <input
                 id={detectionFileInputId}
@@ -807,7 +807,7 @@ export function BlueprintImportModal({
                   checked={allowHashMismatchOverride}
                   onChange={(event) => setAllowHashMismatchOverride(event.target.checked)}
                 />
-                <span>Override image hash mismatch and proceed with warning</span>
+                <span>Use this image anyway (different file from original)</span>
               </label>
             )}
 

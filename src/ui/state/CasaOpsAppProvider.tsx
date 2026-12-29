@@ -2,14 +2,19 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AnyNodeStatus,
+  acceptAllReviewRegions,
   addAdvances,
   addDependency,
+  addFloorPlan,
   addFulfills,
   addHasContact,
   addInBundle,
   addInSpace,
   addReferenceSpec,
+  addTargets,
   addTimelineNote,
+  addWorkOnFixture,
+  applyMapLink,
   type BackupFreshnessState,
   type BackupMetadata,
   type BulkWireGateToBundleOutput,
@@ -17,18 +22,25 @@ import {
   type BundleKind,
   bulkWireGateToBundle,
   type CasaOpsGraph,
+  commitBlueprintImport,
+  confirmRegion,
   createBundle,
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
+  createRegion,
   createSnapshotEnvelope,
   createSpace,
   createTask,
   type DeleteChildrenPolicy,
+  type DeleteEntityOptions,
   type DerivedGraphState,
   type DomainError,
   deleteEntity,
+  deleteFloorPlan,
+  deleteRegion,
   deriveGraphState,
   dismissCancellationReview,
   type EntityId,
@@ -40,14 +52,24 @@ import {
   type GateBallInCourt,
   getEntityTitle,
   getEntityType,
+  getOwnRecordValue,
   hasEntityId,
   type IsoDate,
   type IsoTimestamp,
+  keepReviewedRegion,
+  type MediaRef,
   type MutationContext,
+  moveFixtureToSpace,
+  type NormalizedPoint,
   ok,
   type PersistenceMode,
+  type PlannedBlueprintImport,
   type Priority,
+  type RegionKind,
   type Result,
+  type RoomBindingChoice,
+  referencedMediaIds,
+  rejectSuggestedRegion,
   removeAdvances,
   removeDependency,
   removeFulfills,
@@ -55,14 +77,20 @@ import {
   removeInBundle,
   removeInSpace,
   removeReferenceSpec,
+  removeTargets,
+  renameFloorPlan,
+  reorderFloorPlans,
+  replaceFloorPlanMedia,
   setParent,
   simulateCancellationImpact,
   simulateDeferralImpact,
   type TransitionStatusOutput,
   transitionStatus,
+  type UmbrellaSpaceChoice,
   type UpdateBundlePatch,
   type UpdateContactPatch,
   type UpdateDeliverablePatch,
+  type UpdateFixturePatch,
   type UpdateGatePatch,
   type UpdateReferenceSpecPatch,
   type UpdateSpacePatch,
@@ -74,17 +102,28 @@ import {
   updateFixture,
   updateGate,
   updateReferenceSpec,
+  updateRegionGeometry,
+  updateRegionMetadata,
   updateSpace,
   updateTask,
 } from "../../domain";
 import {
+  type BlueprintMediaStore,
+  buildExportEnvelopeWithMedia,
   type CasaOpsPayloadSummary,
+  cleanupOrphanedMedia,
   createCasaOpsMemoryStorage,
+  estimateMediaExport,
+  hydrateImportedMedia,
   type ImportPreview,
+  InMemoryBlueprintMediaStore,
+  importMediaOnlyFromBackupJson,
+  type MediaExportPlan,
   type PreImportBackupSummary,
   type StorageAdapter,
   type StorageError,
 } from "../../storage";
+import type { LoadedPlanImage } from "../blueprint/planMediaLoader";
 import {
   type ExploreUiSessionState,
   loadExploreSessionState,
@@ -117,6 +156,7 @@ import {
   type CreateEntityModalState,
   type DrawerScrollTarget,
   getUnsavedStateCopy,
+  type ImportBackupModalMode,
   type PendingDialogState,
   type QuickSearchOpenOptions,
   type RefinementPromotionAction,
@@ -127,6 +167,7 @@ import {
   type UnsavedState,
   useIsDesktop,
 } from "./context";
+import { seedSampleBlueprintMedia } from "./sampleBlueprintImages";
 import {
   buildSampleHouseholdGraph,
   type DemoFlagRecord,
@@ -403,6 +444,9 @@ export function CasaOpsAppProvider({
   const [quickSearchOpen, setQuickSearchOpen] = useState<boolean>(false);
   const [quickSearchOptions, setQuickSearchOptions] = useState<QuickSearchOpenOptions>({});
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
+  const [importModalMode, setImportModalMode] = useState<ImportBackupModalMode>("full");
+  const [blueprintPickEntityId, setBlueprintPickEntityId] = useState<EntityId | null>(null);
+  const [mediaRevision, setMediaRevision] = useState<number>(0);
   const [captureContext, setCaptureContext] = useState<CaptureContext | null>(null);
   const [discoveryExpansionTaskId, setDiscoveryExpansionTaskId] = useState<EntityId | null>(null);
   const [bulkWireModal, setBulkWireModal] = useState<BulkWireModalState | null>(null);
@@ -417,6 +461,19 @@ export function CasaOpsAppProvider({
   const [restoredRefinementNote, setRestoredRefinementNote] =
     useState<RestoredRefinementNote | null>(null);
   const [pendingDialog, setPendingDialog] = useState<PendingDialogState | null>(null);
+
+  const ownedDefaultMediaStoreRef = useRef<BlueprintMediaStore | null>(null);
+  if (dependencies.mediaStore === undefined && ownedDefaultMediaStoreRef.current === null) {
+    ownedDefaultMediaStoreRef.current = new InMemoryBlueprintMediaStore({ clock });
+  }
+  const activeMediaStore: BlueprintMediaStore =
+    dependencies.mediaStore ?? (ownedDefaultMediaStoreRef.current as BlueprintMediaStore);
+  const mediaStoreRef = useRef<BlueprintMediaStore>(activeMediaStore);
+  mediaStoreRef.current = activeMediaStore;
+
+  const bumpMediaRevision = useCallback(() => {
+    setMediaRevision((prev) => prev + 1);
+  }, []);
 
   // Sync refs so async callbacks and subscription listeners always see current state
   const activeStorageRef = useRef(activeStorage);
@@ -466,6 +523,7 @@ export function CasaOpsAppProvider({
   routeInspectIdRef.current = router.route.inspectId;
 
   const undoSnapshotRef = useRef<UndoSnapshot | null>(null);
+  const pendingMediaPutIdsRef = useRef<Set<EntityId>>(new Set());
   const refinementSeqRef = useRef<number>(0);
   const restoredTimelineSeqRef = useRef<number>(0);
   const restoredRefinementNoteSeqRef = useRef<number>(0);
@@ -474,6 +532,30 @@ export function CasaOpsAppProvider({
   const pruneInspectIdsRef = useRef(router.pruneInspectIds);
   pruneInspectIdsRef.current = router.pruneInspectIds;
 
+  const sweepOrphanedMedia = useCallback(async () => {
+    const targetGraph = effectiveGraphRef.current;
+    const retainedIds = new Set<EntityId>(pendingMediaPutIdsRef.current);
+    if (undoSnapshotRef.current !== null) {
+      for (const id of referencedMediaIds(undoSnapshotRef.current.previousGraph)) {
+        retainedIds.add(id);
+      }
+    }
+    const rollbackMediaIds = preImportBackupRef.current?.summary?.referenced_media_ids;
+    if (rollbackMediaIds !== undefined) {
+      for (const id of rollbackMediaIds) {
+        retainedIds.add(id);
+      }
+    }
+    const res = await cleanupOrphanedMedia(
+      mediaStoreRef.current,
+      referencedMediaIds(targetGraph),
+      retainedIds,
+    );
+    if (mountedRef.current && res.ok && res.value.deleted_ids.length > 0) {
+      bumpMediaRevision();
+    }
+  }, [bumpMediaRevision]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -481,6 +563,10 @@ export function CasaOpsAppProvider({
       if (fallbackCreatedInternallyRef.current !== null) {
         fallbackCreatedInternallyRef.current.close();
         fallbackCreatedInternallyRef.current = null;
+      }
+      if (ownedDefaultMediaStoreRef.current !== null) {
+        ownedDefaultMediaStoreRef.current.close();
+        ownedDefaultMediaStoreRef.current = null;
       }
     };
   }, []);
@@ -650,9 +736,10 @@ export function CasaOpsAppProvider({
       }
 
       await refreshPreImportSummary(adapter);
+      void sweepOrphanedMedia();
       return nextGraph;
     },
-    [nextRefinementId, pruneForGraph, refreshPreImportSummary],
+    [nextRefinementId, pruneForGraph, refreshPreImportSummary, sweepOrphanedMedia],
   );
 
   // Initial boot load
@@ -927,9 +1014,11 @@ export function CasaOpsAppProvider({
         setRestoredRefinementNote(null);
       }
 
+      void sweepOrphanedMedia();
+
       return { ok: true, output: mutated.value };
     },
-    [loadFromAdapter, makeMutationContext, nextRefinementId, pruneForGraph],
+    [loadFromAdapter, makeMutationContext, nextRefinementId, pruneForGraph, sweepOrphanedMedia],
   );
 
   const commitAtomicGraphChange = useCallback(
@@ -974,6 +1063,19 @@ export function CasaOpsAppProvider({
 
   const clearDrawerScrollTarget = useCallback(() => {
     setDrawerScrollTarget(null);
+  }, []);
+
+  const startLinkOnMap = useCallback(
+    (entityId: EntityId) => {
+      setBlueprintPickEntityId(entityId);
+      setDrawerScrollTarget(null);
+      router.navigateToBlueprintMap({ closeInspect: true });
+    },
+    [router],
+  );
+
+  const clearLinkOnMap = useCallback(() => {
+    setBlueprintPickEntityId(null);
   }, []);
 
   // Focus session state
@@ -1028,8 +1130,18 @@ export function CasaOpsAppProvider({
     setQuickSearchOpen(true);
   }, []);
   const closeQuickSearch = useCallback(() => setQuickSearchOpen(false), []);
-  const openImportModal = useCallback(() => setImportModalOpen(true), []);
-  const closeImportModal = useCallback(() => setImportModalOpen(false), []);
+  const openImportModal = useCallback(() => {
+    setImportModalMode("full");
+    setImportModalOpen(true);
+  }, []);
+  const openImportMediaOnlyModal = useCallback(() => {
+    setImportModalMode("media_only");
+    setImportModalOpen(true);
+  }, []);
+  const closeImportModal = useCallback(() => {
+    setImportModalOpen(false);
+    setImportModalMode("full");
+  }, []);
   const openCapture = useCallback((context?: CaptureContext) => {
     setCaptureContext(context ?? {});
   }, []);
@@ -1058,10 +1170,12 @@ export function CasaOpsAppProvider({
   const clearRestoredRefinementNote = useCallback(() => setRestoredRefinementNote(null), []);
   const dismissRefinement = useCallback(() => {
     refinementRef.current = null;
+    undoSnapshotRef.current = null;
     setRefinement(null);
     setIsRefinementNoteFocused(false);
     setRestoredRefinementNote(null);
-  }, []);
+    void sweepOrphanedMedia();
+  }, [sweepOrphanedMedia]);
   const closePendingDialog = useCallback(() => setPendingDialog(null), []);
   const copyText = useCallback((text: string) => copyTextRef.current(text), []);
   const getClock = useCallback((): IsoTimestamp => clockRef.current(), []);
@@ -2698,6 +2812,7 @@ export function CasaOpsAppProvider({
     async (
       entityId: EntityId,
       policy: DeleteChildrenPolicy,
+      spaceOptions?: Omit<DeleteEntityOptions, "children_policy">,
     ): Promise<
       | { readonly ok: true; readonly deletedIds: readonly EntityId[] }
       | { readonly ok: false; readonly message: string }
@@ -2711,7 +2826,10 @@ export function CasaOpsAppProvider({
 
       const result = await commitGraphMutation(
         (g, ctx) => {
-          const deleted = deleteEntity(g, entityId, ctx, { children_policy: policy });
+          const deleted = deleteEntity(g, entityId, ctx, {
+            children_policy: policy,
+            ...(spaceOptions ?? {}),
+          });
           if (!deleted.ok) {
             domainErrorMessage = formatDomainError(deleted.error);
           }
@@ -2752,6 +2870,926 @@ export function CasaOpsAppProvider({
       }
       setDeleteEntityModalId((prev) => (prev === entityId ? null : prev));
       return { ok: true, deletedIds: result.output.deleted_ids };
+    },
+    [commitGraphMutation],
+  );
+
+  // Fixture, TARGETS, and Blueprint Map mutations
+  const updateFixtureFields = useCallback(
+    async (fixtureId: EntityId, patch: UpdateFixturePatch): Promise<boolean> => {
+      const title =
+        getOwnRecordValue(effectiveGraphRef.current.fixtures, fixtureId)?.title ?? fixtureId;
+      const result = await commitGraphMutation(
+        (g, ctx) => updateFixture(g, fixtureId, patch, ctx),
+        () => ({
+          undoLabel: `Update ${title}`,
+          refinement: {
+            summary: `Updated ${title}`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const addTargetsEdge = useCallback(
+    async (deliverableId: EntityId, fixtureId: EntityId): Promise<boolean> => {
+      const delivTitle = getEntityTitle(effectiveGraphRef.current, deliverableId) ?? deliverableId;
+      const fixtureTitle =
+        getOwnRecordValue(effectiveGraphRef.current.fixtures, fixtureId)?.title ?? fixtureId;
+      const result = await commitGraphMutation(
+        (g) => addTargets(g, deliverableId, fixtureId),
+        () => ({
+          undoLabel: `Link ${fixtureTitle}`,
+          refinement: {
+            summary: `Linked ${delivTitle} to ${fixtureTitle}`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const removeTargetsEdge = useCallback(
+    async (deliverableId: EntityId, fixtureId: EntityId): Promise<boolean> => {
+      const fixtureTitle =
+        getOwnRecordValue(effectiveGraphRef.current.fixtures, fixtureId)?.title ?? fixtureId;
+      const result = await commitGraphMutation(
+        (g) => removeTargets(g, deliverableId, fixtureId),
+        () => ({
+          undoLabel: `Unlink from ${fixtureTitle}`,
+          refinement: {
+            summary: `Unlinked from ${fixtureTitle}`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return result.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const putBlueprintMedia = useCallback(
+    async (ref: Pick<MediaRef, "id" | "sha256" | "mime">, blob: Blob): Promise<boolean> => {
+      const putRes = await mediaStoreRef.current.put(ref, blob);
+      if (!putRes.ok) {
+        setErrorNotice(putRes.error.message);
+        return false;
+      }
+      bumpMediaRevision();
+      return true;
+    },
+    [bumpMediaRevision],
+  );
+
+  const addBlueprintFloor = useCallback(
+    async (input: {
+      readonly loadedImage: LoadedPlanImage;
+      readonly label: string;
+      readonly order: number;
+      readonly umbrellaSpace: UmbrellaSpaceChoice;
+      readonly importPlan: PlannedBlueprintImport | null;
+    }): Promise<
+      | { readonly ok: true; readonly floorId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const pendingId = input.loadedImage.media.id;
+      pendingMediaPutIdsRef.current.add(pendingId);
+      try {
+        const putRes = await mediaStoreRef.current.put(
+          {
+            id: pendingId,
+            sha256: input.loadedImage.media.sha256,
+            mime: input.loadedImage.media.mime,
+          },
+          input.loadedImage.blob,
+        );
+        if (!putRes.ok) {
+          setErrorNotice(putRes.error.message);
+          return { ok: false, message: putRes.error.message };
+        }
+        bumpMediaRevision();
+
+        let domainErrorMessage: string | null = null;
+        const result = await commitGraphMutation(
+          (g, ctx) => {
+            if (input.importPlan !== null) {
+              const committed = commitBlueprintImport(g, input.importPlan, ctx);
+              if (!committed.ok) {
+                domainErrorMessage = formatDomainError(committed.error);
+                return committed;
+              }
+              const firstFloorId = committed.value.created_floor_ids[0];
+              if (firstFloorId === undefined) {
+                return err({ code: "INVALID_FIELD", message: "No floor plan was created." });
+              }
+              return ok({ graph: committed.value.graph, floorId: firstFloorId });
+            }
+
+            let nextGraph = g;
+            let spaceId: EntityId | undefined;
+            if (input.umbrellaSpace.mode === "create_space") {
+              const spRes = createSpace(nextGraph, { title: input.umbrellaSpace.title }, ctx);
+              if (!spRes.ok) {
+                domainErrorMessage = formatDomainError(spRes.error);
+                return spRes;
+              }
+              nextGraph = spRes.value.graph;
+              spaceId = spRes.value.entity.id;
+            } else if (input.umbrellaSpace.mode === "bind_existing") {
+              spaceId = input.umbrellaSpace.space_id;
+            }
+
+            const floorRes = addFloorPlan(
+              nextGraph,
+              {
+                label: input.label,
+                order: input.order,
+                ...(spaceId !== undefined ? { space_id: spaceId } : {}),
+                media: input.loadedImage.media,
+              },
+              ctx,
+            );
+            if (!floorRes.ok) {
+              domainErrorMessage = formatDomainError(floorRes.error);
+              return floorRes;
+            }
+            return ok({ graph: floorRes.value.graph, floorId: floorRes.value.floor_plan.id });
+          },
+          () => ({
+            undoLabel: `Add floor ${input.label}`,
+            refinement: {
+              summary: `Added floor "${input.label}"`,
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          }),
+        );
+
+        if (!result.ok) {
+          return { ok: false, message: domainErrorMessage ?? "Could not add floor plan." };
+        }
+        return { ok: true, floorId: result.output.floorId };
+      } finally {
+        pendingMediaPutIdsRef.current.delete(pendingId);
+      }
+    },
+    [bumpMediaRevision, commitGraphMutation],
+  );
+
+  const replaceBlueprintFloorMedia = useCallback(
+    async (
+      floorId: EntityId,
+      loadedImage: LoadedPlanImage,
+      isSameHash: boolean,
+    ): Promise<
+      | { readonly ok: true; readonly flaggedCount: number; readonly isSameHash: boolean }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const existingFloor = effectiveGraphRef.current.floor_plans.find((f) => f.id === floorId);
+      if (existingFloor === undefined) {
+        return { ok: false, message: "Floor plan not found." };
+      }
+
+      if (isSameHash || existingFloor.media.sha256 === loadedImage.media.sha256) {
+        // Spec §5.4: Same image re-uploaded -> storage-only operation, zero graph mutation
+        const putRes = await mediaStoreRef.current.put(
+          {
+            id: existingFloor.media.id,
+            sha256: existingFloor.media.sha256,
+            mime: existingFloor.media.mime,
+          },
+          loadedImage.blob,
+        );
+        if (!putRes.ok) {
+          setErrorNotice(putRes.error.message);
+          return { ok: false, message: putRes.error.message };
+        }
+        bumpMediaRevision();
+        const notice: RefinementState = {
+          id: nextRefinementId(),
+          summary: `Restored plan image for "${existingFloor.label}"`,
+          targetEntityId: null,
+          targetEntityType: null,
+          showDatePresets: false,
+          showNoteAction: false,
+          canUndo: false,
+          undoLabel: null,
+          promotions: [],
+        };
+        refinementRef.current = notice;
+        setRefinement(notice);
+        return { ok: true, flaggedCount: 0, isSameHash: true };
+      }
+
+      const pendingId = loadedImage.media.id;
+      pendingMediaPutIdsRef.current.add(pendingId);
+      try {
+        const putRes = await mediaStoreRef.current.put(
+          {
+            id: pendingId,
+            sha256: loadedImage.media.sha256,
+            mime: loadedImage.media.mime,
+          },
+          loadedImage.blob,
+        );
+        if (!putRes.ok) {
+          setErrorNotice(putRes.error.message);
+          return { ok: false, message: putRes.error.message };
+        }
+        bumpMediaRevision();
+
+        let domainErrorMessage: string | null = null;
+        const result = await commitGraphMutation(
+          (g, ctx) => {
+            const res = replaceFloorPlanMedia(g, floorId, loadedImage.media, ctx);
+            if (!res.ok) {
+              domainErrorMessage = formatDomainError(res.error);
+            }
+            return res;
+          },
+          (output) => ({
+            undoLabel: `Replace ${existingFloor.label} plan`,
+            refinement: {
+              summary:
+                output.flagged_region_count > 0
+                  ? `Replaced plan for "${existingFloor.label}" — ${output.flagged_region_count} ${output.flagged_region_count === 1 ? "region needs" : "regions need"} review`
+                  : `Replaced plan image for "${existingFloor.label}"`,
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          }),
+        );
+
+        if (!result.ok) {
+          return { ok: false, message: domainErrorMessage ?? "Could not replace plan image." };
+        }
+        return {
+          ok: true,
+          flaggedCount: result.output.flagged_region_count,
+          isSameHash: false,
+        };
+      } finally {
+        pendingMediaPutIdsRef.current.delete(pendingId);
+      }
+    },
+    [bumpMediaRevision, commitGraphMutation, nextRefinementId],
+  );
+
+  const applyBlueprintDetection = useCallback(
+    async (
+      importPlan: PlannedBlueprintImport,
+    ): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> => {
+      let domainErrorMessage: string | null = null;
+      const result = await commitGraphMutation(
+        (g, ctx) => {
+          const res = commitBlueprintImport(g, importPlan, ctx);
+          if (!res.ok) {
+            domainErrorMessage = formatDomainError(res.error);
+          }
+          return res;
+        },
+        () => ({
+          undoLabel: "Apply detection file",
+          refinement: {
+            summary: "Applied detection file",
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!result.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not apply detection file." };
+      }
+      return { ok: true };
+    },
+    [commitGraphMutation],
+  );
+
+  const renameBlueprintFloor = useCallback(
+    async (floorId: EntityId, label: string): Promise<boolean> => {
+      const res = await commitGraphMutation(
+        (g) => renameFloorPlan(g, floorId, label),
+        () => ({
+          undoLabel: `Rename floor to ${label.trim()}`,
+          refinement: {
+            summary: `Renamed floor to "${label.trim()}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const reorderBlueprintFloors = useCallback(
+    async (orderedFloorIds: readonly EntityId[]): Promise<boolean> => {
+      const res = await commitGraphMutation(
+        (g) => reorderFloorPlans(g, orderedFloorIds),
+        () => ({
+          undoLabel: "Reorder floors",
+          refinement: {
+            summary: "Updated floor order",
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const deleteBlueprintFloor = useCallback(
+    async (floorId: EntityId): Promise<boolean> => {
+      const floorLabel =
+        effectiveGraphRef.current.floor_plans.find((f) => f.id === floorId)?.label ?? "floor";
+      const res = await commitGraphMutation(
+        (g) => deleteFloorPlan(g, floorId),
+        () => ({
+          undoLabel: `Delete floor ${floorLabel}`,
+          refinement: {
+            summary: `Deleted floor "${floorLabel}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const confirmBlueprintRegion = useCallback(
+    async (regionId: EntityId, spaceId?: EntityId): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g, ctx) =>
+          confirmRegion(
+            g,
+            regionId,
+            spaceId !== undefined ? { space_id: spaceId } : undefined,
+            ctx,
+          ),
+        () => ({
+          undoLabel: `Confirm ${label}`,
+          refinement: {
+            summary: `Confirmed "${label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const rejectBlueprintRegion = useCallback(
+    async (regionId: EntityId): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g) => rejectSuggestedRegion(g, regionId),
+        () => ({
+          undoLabel: `Reject ${label}`,
+          refinement: {
+            summary: `Rejected "${label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const keepBlueprintRegion = useCallback(
+    async (regionId: EntityId): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g) => keepReviewedRegion(g, regionId),
+        () => ({
+          undoLabel: `Keep ${label}`,
+          refinement: {
+            summary: `Kept "${label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const acceptAllBlueprintReview = useCallback(
+    async (
+      floorId?: EntityId,
+    ): Promise<
+      | {
+          readonly ok: true;
+          readonly confirmedCount: number;
+          readonly keptCount: number;
+          readonly skippedNeedsSpaceCount: number;
+        }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      let domainErrorMessage: string | null = null;
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          const accepted = acceptAllReviewRegions(g, floorId, ctx);
+          if (!accepted.ok) {
+            domainErrorMessage = formatDomainError(accepted.error);
+          }
+          return accepted;
+        },
+        (output) => {
+          const doneCount = output.confirmed_count + output.kept_count;
+          const skippedCount = output.skipped_needs_space_region_ids.length;
+          const summary =
+            skippedCount > 0
+              ? `Reviewed ${doneCount} ${doneCount === 1 ? "region" : "regions"} · ${skippedCount} need a room`
+              : `Reviewed ${doneCount} ${doneCount === 1 ? "region" : "regions"}`;
+          return {
+            undoLabel: "Accept all reviewed regions",
+            refinement: {
+              summary,
+              targetEntityId: null,
+              targetEntityType: null,
+              showDatePresets: false,
+              showNoteAction: false,
+              promotions: [],
+            },
+          };
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not accept review queue." };
+      }
+      return {
+        ok: true,
+        confirmedCount: res.output.confirmed_count,
+        keptCount: res.output.kept_count,
+        skippedNeedsSpaceCount: res.output.skipped_needs_space_region_ids.length,
+      };
+    },
+    [commitGraphMutation],
+  );
+
+  const updateBlueprintRegionGeometry = useCallback(
+    async (regionId: EntityId, polygon: readonly NormalizedPoint[]): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g) => updateRegionGeometry(g, regionId, polygon),
+        () => ({
+          undoLabel: `Edit ${label} shape`,
+          refinement: {
+            summary: `Updated "${label}" shape`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const updateBlueprintRegionMeta = useCallback(
+    async (
+      regionId: EntityId,
+      patch: {
+        readonly label?: string;
+        readonly kind?: RegionKind;
+        readonly bound_entity_id?: EntityId | null;
+      },
+    ): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g) => updateRegionMetadata(g, regionId, patch),
+        () => ({
+          undoLabel: `Update ${label}`,
+          refinement: {
+            summary: `Updated "${patch.label?.trim() || label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const deleteBlueprintRegion = useCallback(
+    async (regionId: EntityId): Promise<boolean> => {
+      const label =
+        effectiveGraphRef.current.regions.find((r) => r.id === regionId)?.label ?? "region";
+      const res = await commitGraphMutation(
+        (g) => deleteRegion(g, regionId),
+        () => ({
+          undoLabel: `Delete region ${label}`,
+          refinement: {
+            summary: `Deleted region "${label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const createDrawnBlueprintRoom = useCallback(
+    async (
+      floorId: EntityId,
+      polygon: readonly NormalizedPoint[],
+      label: string,
+      choice: RoomBindingChoice,
+    ): Promise<
+      | { readonly ok: true; readonly regionId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      let domainErrorMessage: string | null = null;
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          let nextGraph = g;
+          let boundSpaceId: EntityId | undefined;
+          const floor = nextGraph.floor_plans.find((f) => f.id === floorId);
+          if (choice.mode === "bind_existing") {
+            boundSpaceId = choice.space_id;
+          } else if (choice.mode === "create_space") {
+            const spRes = createSpace(
+              nextGraph,
+              {
+                title: choice.title,
+                ...(floor?.space_id !== undefined ? { parent_id: floor.space_id } : {}),
+              },
+              ctx,
+            );
+            if (!spRes.ok) {
+              domainErrorMessage = formatDomainError(spRes.error);
+              return spRes;
+            }
+            nextGraph = spRes.value.graph;
+            boundSpaceId = spRes.value.entity.id;
+          }
+          const regRes = createRegion(
+            nextGraph,
+            {
+              floor_id: floorId,
+              kind: "room",
+              polygon,
+              label,
+              ...(boundSpaceId !== undefined ? { bound_entity_id: boundSpaceId } : {}),
+            },
+            ctx,
+          );
+          if (!regRes.ok) {
+            domainErrorMessage = formatDomainError(regRes.error);
+            return regRes;
+          }
+          return ok({ graph: regRes.value.graph, regionId: regRes.value.region.id });
+        },
+        () => ({
+          undoLabel: `Draw room ${label}`,
+          refinement: {
+            summary: `Added room "${label}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!res.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not create room region." };
+      }
+      return { ok: true, regionId: res.output.regionId };
+    },
+    [commitGraphMutation],
+  );
+
+  const createDrawnBlueprintComponent = useCallback(
+    async (
+      floorId: EntityId,
+      polygon: readonly NormalizedPoint[],
+      title: string,
+      spaceId: EntityId,
+    ): Promise<
+      | { readonly ok: true; readonly regionId: EntityId; readonly fixtureId: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      let domainErrorMessage: string | null = null;
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          const fixRes = createFixture(
+            g,
+            {
+              title,
+              kind: "other",
+              space_id: spaceId,
+            },
+            ctx,
+          );
+          if (!fixRes.ok) {
+            domainErrorMessage = formatDomainError(fixRes.error);
+            return fixRes;
+          }
+          const regRes = createRegion(
+            fixRes.value.graph,
+            {
+              floor_id: floorId,
+              kind: "component",
+              polygon,
+              label: title,
+              bound_entity_id: fixRes.value.entity.id,
+            },
+            ctx,
+          );
+          if (!regRes.ok) {
+            domainErrorMessage = formatDomainError(regRes.error);
+            return regRes;
+          }
+          return ok({
+            graph: regRes.value.graph,
+            regionId: regRes.value.region.id,
+            fixtureId: fixRes.value.entity.id,
+          });
+        },
+        () => ({
+          undoLabel: `Add component ${title}`,
+          refinement: {
+            summary: `Added component "${title}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!res.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not create component." };
+      }
+      return { ok: true, regionId: res.output.regionId, fixtureId: res.output.fixtureId };
+    },
+    [commitGraphMutation],
+  );
+
+  const bindBlueprintRoomToSpace = useCallback(
+    async (regionId: EntityId, choice: RoomBindingChoice): Promise<boolean> => {
+      const region = effectiveGraphRef.current.regions.find((r) => r.id === regionId);
+      const label = region?.label ?? "room";
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          let nextGraph = g;
+          let targetSpaceId: EntityId | null = null;
+          const floor = nextGraph.floor_plans.find((f) => f.id === region?.floor_id);
+          if (choice.mode === "bind_existing") {
+            targetSpaceId = choice.space_id;
+          } else if (choice.mode === "create_space") {
+            const spRes = createSpace(
+              nextGraph,
+              {
+                title: choice.title,
+                ...(floor?.space_id !== undefined ? { parent_id: floor.space_id } : {}),
+              },
+              ctx,
+            );
+            if (!spRes.ok) {
+              return spRes;
+            }
+            nextGraph = spRes.value.graph;
+            targetSpaceId = spRes.value.entity.id;
+          }
+          return updateRegionMetadata(nextGraph, regionId, { bound_entity_id: targetSpaceId });
+        },
+        () => ({
+          undoLabel: `Bind ${label}`,
+          refinement: {
+            summary: `Bound "${label}" to space`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const createFixtureForBlueprintRegion = useCallback(
+    async (regionId: EntityId, title: string, spaceId: EntityId): Promise<boolean> => {
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          const fixRes = createFixture(g, { title, kind: "other", space_id: spaceId }, ctx);
+          if (!fixRes.ok) {
+            return fixRes;
+          }
+          return updateRegionMetadata(fixRes.value.graph, regionId, {
+            label: title,
+            bound_entity_id: fixRes.value.entity.id,
+          });
+        },
+        () => ({
+          undoLabel: `Create fixture ${title}`,
+          refinement: {
+            summary: `Created fixture "${title}"`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const moveBlueprintFixtureToSpace = useCallback(
+    async (fixtureId: EntityId, spaceId: EntityId): Promise<boolean> => {
+      const fixtureTitle =
+        getOwnRecordValue(effectiveGraphRef.current.fixtures, fixtureId)?.title ?? fixtureId;
+      const spaceTitle =
+        getOwnRecordValue(effectiveGraphRef.current.spaces, spaceId)?.title ?? spaceId;
+      const res = await commitGraphMutation(
+        (g, ctx) => moveFixtureToSpace(g, fixtureId, spaceId, ctx),
+        () => ({
+          undoLabel: `Move ${fixtureTitle} to ${spaceTitle}`,
+          refinement: {
+            summary: `Moved "${fixtureTitle}" to ${spaceTitle}`,
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      return res.ok;
+    },
+    [commitGraphMutation],
+  );
+
+  const applyBlueprintMapLink = useCallback(
+    async (
+      input: Parameters<typeof applyMapLink>[1],
+      summaryOverride?: string,
+    ): Promise<
+      | { readonly ok: true; readonly createdDeliverableId?: EntityId }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      let domainErrorMessage: string | null = null;
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          const applied = applyMapLink(g, input, ctx);
+          if (!applied.ok) {
+            domainErrorMessage = formatDomainError(applied.error);
+          }
+          return applied;
+        },
+        () => ({
+          undoLabel: "Link on map",
+          refinement: {
+            summary: summaryOverride ?? "Linked on map",
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!res.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not link item on map." };
+      }
+      return {
+        ok: true,
+        ...(res.output.created_deliverable_id !== undefined
+          ? { createdDeliverableId: res.output.created_deliverable_id }
+          : {}),
+      };
+    },
+    [commitGraphMutation],
+  );
+
+  const addBlueprintWorkOnFixture = useCallback(
+    async (input: {
+      readonly fixture_id: EntityId;
+      readonly task_title: string;
+      readonly deliverable_id?: EntityId;
+      readonly new_deliverable_title?: string;
+    }): Promise<
+      | {
+          readonly ok: true;
+          readonly taskId: EntityId;
+          readonly deliverableId: EntityId;
+          readonly createdDeliverable: boolean;
+        }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      const fixtureTitle =
+        getOwnRecordValue(effectiveGraphRef.current.fixtures, input.fixture_id)?.title ?? "fixture";
+      let domainErrorMessage: string | null = null;
+      const res = await commitGraphMutation(
+        (g, ctx) => {
+          const added = addWorkOnFixture(g, input, ctx);
+          if (!added.ok) {
+            domainErrorMessage = formatDomainError(added.error);
+          }
+          return added;
+        },
+        (output) => ({
+          undoLabel: `Add work on ${fixtureTitle}`,
+          refinement: {
+            summary: output.created_deliverable
+              ? `Added "${input.task_title.trim()}" on ${fixtureTitle}`
+              : `Added "${input.task_title.trim()}" to ${fixtureTitle}`,
+            targetEntityId: output.task_id,
+            targetEntityType: "task",
+            showDatePresets: false,
+            showNoteAction: false,
+            promotions: [],
+          },
+        }),
+      );
+      if (!res.ok) {
+        return { ok: false, message: domainErrorMessage ?? "Could not add work on fixture." };
+      }
+      return {
+        ok: true,
+        taskId: res.output.task_id,
+        deliverableId: res.output.deliverable_id,
+        createdDeliverable: res.output.created_deliverable,
+      };
     },
     [commitGraphMutation],
   );
@@ -3229,8 +4267,13 @@ export function CasaOpsAppProvider({
     setIsDemoBannerDismissed(false);
 
     pruneForGraph(sampleGraph);
+    await seedSampleBlueprintMedia(mediaStoreRef.current);
+    if (mountedRef.current) {
+      bumpMediaRevision();
+      await sweepOrphanedMedia();
+    }
     return true;
-  }, [loadFromAdapter, pruneForGraph]);
+  }, [bumpMediaRevision, loadFromAdapter, pruneForGraph, sweepOrphanedMedia]);
 
   const downloadUnsavedBackup = useCallback((): boolean => {
     const dirty = unsavedStateRef.current;
@@ -3249,65 +4292,119 @@ export function CasaOpsAppProvider({
     return true;
   }, []);
 
-  const exportBackupJson = useCallback(async (): Promise<boolean> => {
-    if (unsavedStateRef.current !== null) {
-      const okDownload = downloadUnsavedBackup();
-      if (okDownload) {
-        const notice: RefinementState = {
-          id: nextRefinementId(),
-          summary: "Backup downloaded",
-          targetEntityId: null,
-          targetEntityType: null,
-          showDatePresets: false,
-          showNoteAction: false,
-          canUndo: false,
-          undoLabel: null,
-          promotions: [],
-        };
-        refinementRef.current = notice;
-        setRefinement(notice);
+  const estimateBackupMediaExport = useCallback(async (): Promise<MediaExportPlan | null> => {
+    const floorPlans = effectiveGraphRef.current.floor_plans;
+    if (floorPlans.length === 0) {
+      return null;
+    }
+    const res = await estimateMediaExport(floorPlans, mediaStoreRef.current);
+    if (!res.ok) {
+      return null;
+    }
+    return res.value;
+  }, []);
+
+  const exportBackupJson = useCallback(
+    async (options?: { readonly includeFloorPlans?: boolean }): Promise<boolean> => {
+      const includeFloorPlans = options?.includeFloorPlans ?? true;
+
+      if (unsavedStateRef.current !== null) {
+        const okDownload = downloadUnsavedBackup();
+        if (okDownload) {
+          const notice: RefinementState = {
+            id: nextRefinementId(),
+            summary: "Backup downloaded",
+            targetEntityId: null,
+            targetEntityType: null,
+            showDatePresets: false,
+            showNoteAction: false,
+            canUndo: false,
+            undoLabel: null,
+            promotions: [],
+          };
+          refinementRef.current = notice;
+          setRefinement(notice);
+        }
+        return okDownload;
       }
-      return okDownload;
-    }
 
-    const adapter = activeStorageRef.current;
-    const exported = await adapter.exportJson({
-      now: clockRef.current(),
-      local_date: todayRef.current,
-    });
+      const currentGraph = effectiveGraphRef.current;
+      const now = clockRef.current();
+      let mediaEnvelopeJson: string | null = null;
+      let mediaFilename: string | null = null;
+      let missingFloorCount = 0;
 
-    if (!mountedRef.current) {
-      return false;
-    }
+      if (includeFloorPlans && currentGraph.floor_plans.length > 0) {
+        const envelope = createSnapshotEnvelope(currentGraph, now);
+        const built = await buildExportEnvelopeWithMedia(envelope, mediaStoreRef.current, {
+          includeFloorPlans: true,
+        });
+        if (!mountedRef.current) {
+          return false;
+        }
+        if (!built.ok) {
+          setErrorNotice(built.error.message);
+          return false;
+        }
+        missingFloorCount = built.value.missing_floor_count;
+        if (built.value.included_media_count > 0) {
+          const formatted = formatSnapshotForExport(built.value.envelope, todayRef.current);
+          if (!formatted.ok) {
+            setErrorNotice(formatted.error.message);
+            return false;
+          }
+          mediaEnvelopeJson = JSON.stringify(built.value.envelope, null, 2);
+          mediaFilename = formatted.value.filename;
+        }
+      }
 
-    if (!exported.ok) {
-      setErrorNotice(exported.error.message);
-      return false;
-    }
+      const adapter = activeStorageRef.current;
+      const exported = await adapter.exportJson({
+        now,
+        local_date: todayRef.current,
+      });
 
-    downloadFileRef.current(exported.value.filename, exported.value.json);
-    metaRef.current = exported.value.meta;
-    setMeta(exported.value.meta);
-    revisionRef.current = exported.value.revision;
-    setRevision(exported.value.revision);
+      if (!mountedRef.current) {
+        return false;
+      }
 
-    const notice: RefinementState = {
-      id: nextRefinementId(),
-      summary: exported.value.metadata_updated
-        ? "Backup downloaded"
-        : "Backup downloaded — local backup timestamp will update on next save",
-      targetEntityId: null,
-      targetEntityType: null,
-      showDatePresets: false,
-      showNoteAction: false,
-      canUndo: false,
-      undoLabel: null,
-      promotions: [],
-    };
-    refinementRef.current = notice;
-    setRefinement(notice);
-    return true;
-  }, [downloadUnsavedBackup, nextRefinementId]);
+      if (!exported.ok) {
+        setErrorNotice(exported.error.message);
+        return false;
+      }
+
+      downloadFileRef.current(
+        mediaFilename ?? exported.value.filename,
+        mediaEnvelopeJson ?? exported.value.json,
+      );
+      metaRef.current = exported.value.meta;
+      setMeta(exported.value.meta);
+      revisionRef.current = exported.value.revision;
+      setRevision(exported.value.revision);
+
+      const skippedSuffix =
+        missingFloorCount > 0
+          ? ` (${missingFloorCount} floor ${missingFloorCount === 1 ? "image was" : "images were"} not on this device and skipped)`
+          : "";
+      const notice: RefinementState = {
+        id: nextRefinementId(),
+        summary: exported.value.metadata_updated
+          ? `Backup downloaded${skippedSuffix}`
+          : `Backup downloaded${skippedSuffix} — local backup timestamp will update on next save`,
+        targetEntityId: null,
+        targetEntityType: null,
+        showDatePresets: false,
+        showNoteAction: false,
+        canUndo: false,
+        undoLabel: null,
+        promotions: [],
+      };
+      refinementRef.current = notice;
+      setRefinement(notice);
+      return true;
+    },
+    [downloadUnsavedBackup, nextRefinementId],
+  );
 
   const exportRawRecoveryJson = useCallback(async (): Promise<boolean> => {
     const adapter = activeStorageRef.current;
@@ -3442,6 +4539,33 @@ export function CasaOpsAppProvider({
       pruneForGraph(nextGraph);
       await refreshPreImportSummary(adapter);
 
+      // Hydrate hash-verified media entries if present (missing/mismatched keep graph and show placeholder)
+      let hydratedCount = 0;
+      if (committed.value.snapshot.media !== undefined) {
+        const hydrated = await hydrateImportedMedia(
+          committed.value.snapshot,
+          mediaStoreRef.current,
+        );
+        if (hydrated.ok) {
+          hydratedCount = hydrated.value.imported_ids.length;
+        }
+      } else if (nextGraph.floor_plans.length > 0) {
+        const mediaRes = await importMediaOnlyFromBackupJson(
+          rawJson,
+          nextGraph.floor_plans,
+          mediaStoreRef.current,
+        );
+        if (mediaRes.ok) {
+          hydratedCount = mediaRes.value.imported_count;
+        }
+      }
+      if (mountedRef.current && hydratedCount > 0) {
+        bumpMediaRevision();
+      }
+      if (mountedRef.current) {
+        void sweepOrphanedMedia();
+      }
+
       const promotions: RefinementPromotionAction[] = committed.value.pre_import_backup_saved
         ? [{ label: "Restore Previous Data", kind: "restore_pre_import" }]
         : [];
@@ -3461,7 +4585,70 @@ export function CasaOpsAppProvider({
 
       return { ok: true, preImportBackupSaved: committed.value.pre_import_backup_saved };
     },
-    [loadFromAdapter, nextRefinementId, pruneForGraph, refreshPreImportSummary],
+    [
+      bumpMediaRevision,
+      loadFromAdapter,
+      nextRefinementId,
+      pruneForGraph,
+      refreshPreImportSummary,
+      sweepOrphanedMedia,
+    ],
+  );
+
+  const importMediaOnlyJson = useCallback(
+    async (
+      rawJson: string,
+    ): Promise<
+      | {
+          readonly ok: true;
+          readonly importedCount: number;
+          readonly skippedUnmatchedCount: number;
+          readonly skippedInvalidHashCount: number;
+        }
+      | { readonly ok: false; readonly message: string }
+    > => {
+      // Storage-only operation: never mutates the graph or produces a sync write (spec §7.3)
+      const result = await importMediaOnlyFromBackupJson(
+        rawJson,
+        effectiveGraphRef.current.floor_plans,
+        mediaStoreRef.current,
+      );
+      if (!mountedRef.current) {
+        return { ok: false, message: "Import aborted." };
+      }
+      if (!result.ok) {
+        return { ok: false, message: result.error.message };
+      }
+      if (result.value.imported_count > 0) {
+        bumpMediaRevision();
+      }
+      const imported = result.value.imported_count;
+      const skipped =
+        result.value.skipped_unmatched_count + result.value.skipped_invalid_hash_count;
+      const notice: RefinementState = {
+        id: nextRefinementId(),
+        summary:
+          skipped > 0
+            ? `Imported ${imported} floor ${imported === 1 ? "image" : "images"} (${skipped} skipped)`
+            : `Imported ${imported} floor ${imported === 1 ? "image" : "images"}`,
+        targetEntityId: null,
+        targetEntityType: null,
+        showDatePresets: false,
+        showNoteAction: false,
+        canUndo: false,
+        undoLabel: null,
+        promotions: [],
+      };
+      refinementRef.current = notice;
+      setRefinement(notice);
+      return {
+        ok: true,
+        importedCount: result.value.imported_count,
+        skippedUnmatchedCount: result.value.skipped_unmatched_count,
+        skippedInvalidHashCount: result.value.skipped_invalid_hash_count,
+      };
+    },
+    [bumpMediaRevision, nextRefinementId],
   );
 
   const confirmRestorePreImportBackup = useCallback(async (): Promise<boolean> => {
@@ -3518,6 +4705,10 @@ export function CasaOpsAppProvider({
     setLastLocalDeletedIds((prev) => (prev.length === 0 ? prev : []));
     pruneForGraph(nextGraph);
     await refreshPreImportSummary(adapter);
+    if (mountedRef.current) {
+      bumpMediaRevision();
+      void sweepOrphanedMedia();
+    }
 
     const notice: RefinementState = {
       id: nextRefinementId(),
@@ -3536,7 +4727,14 @@ export function CasaOpsAppProvider({
     refinementRef.current = notice;
     setRefinement(notice);
     return true;
-  }, [loadFromAdapter, nextRefinementId, pruneForGraph, refreshPreImportSummary]);
+  }, [
+    bumpMediaRevision,
+    loadFromAdapter,
+    nextRefinementId,
+    pruneForGraph,
+    refreshPreImportSummary,
+    sweepOrphanedMedia,
+  ]);
 
   const requestRestorePreImportBackup = useCallback(
     async (options?: { readonly forceConfirm?: boolean }): Promise<boolean> => {
@@ -3813,6 +5011,8 @@ export function CasaOpsAppProvider({
       bootStatus,
       bootError,
       activeStorage,
+      mediaStore: activeMediaStore,
+      mediaRevision,
       localEditSeq,
       graph: effectiveGraph,
       derived,
@@ -3844,6 +5044,11 @@ export function CasaOpsAppProvider({
       navigatePillar: router.navigatePillar,
       navigateFocusSegment: router.navigateFocusSegment,
       navigateExplorePerspective: router.navigateExplorePerspective,
+      navigateToBlueprintMap: router.navigateToBlueprintMap,
+      navigateToSpacesList: router.navigateToSpacesList,
+      blueprintPickEntityId,
+      startLinkOnMap,
+      clearLinkOnMap,
       navigateToGraph: router.navigateToGraph,
       pushGraphFocus: router.pushGraphFocus,
       popGraphFocus: router.popGraphFocus,
@@ -3865,7 +5070,9 @@ export function CasaOpsAppProvider({
       openQuickSearch,
       closeQuickSearch,
       importModalOpen,
+      importModalMode,
       openImportModal,
+      openImportMediaOnlyModal,
       closeImportModal,
       captureContext,
       openCapture,
@@ -3950,17 +5157,43 @@ export function CasaOpsAppProvider({
       removeSpaceSpec,
       commitBulkWireGateToBundle,
       deleteEntityWithPolicy,
+      updateFixtureFields,
+      addTargetsEdge,
+      removeTargetsEdge,
+      putBlueprintMedia,
+      addBlueprintFloor,
+      replaceBlueprintFloorMedia,
+      applyBlueprintDetection,
+      renameBlueprintFloor,
+      reorderBlueprintFloors,
+      deleteBlueprintFloor,
+      confirmBlueprintRegion,
+      rejectBlueprintRegion,
+      keepBlueprintRegion,
+      acceptAllBlueprintReview,
+      updateBlueprintRegionGeometry,
+      updateBlueprintRegionMeta,
+      deleteBlueprintRegion,
+      createDrawnBlueprintRoom,
+      createDrawnBlueprintComponent,
+      bindBlueprintRoomToSpace,
+      createFixtureForBlueprintRegion,
+      moveBlueprintFixtureToSpace,
+      applyBlueprintMapLink,
+      addBlueprintWorkOnFixture,
       createSpaceEntity,
       createBundleEntity,
       createContactEntity,
       createFallbackEntity,
       undoLastAction,
       loadSampleHousehold,
+      estimateBackupMediaExport,
       exportBackupJson,
       exportRawRecoveryJson,
       dismissBackupNudge,
       previewImportJson,
       commitImportJson,
+      importMediaOnlyJson,
       requestRestorePreImportBackup,
       confirmRestorePreImportBackup,
       clearSampleData,
@@ -3973,8 +5206,12 @@ export function CasaOpsAppProvider({
       reloadFromStorage,
     }),
     [
+      acceptAllBlueprintReview,
+      activeMediaStore,
       activeStorage,
       addAdvancesEdge,
+      addBlueprintFloor,
+      addBlueprintWorkOnFixture,
       addDependencyEdge,
       addFulfillsEdge,
       addInBundleEdge,
@@ -3982,11 +5219,17 @@ export function CasaOpsAppProvider({
       addNoteToEntity,
       addRelationshipEdges,
       addSpaceSpec,
+      addTargetsEdge,
+      applyBlueprintDetection,
+      applyBlueprintMapLink,
+      bindBlueprintRoomToSpace,
+      blueprintPickEntityId,
       bootError,
       bootStatus,
       bulkWireModal,
       captureContext,
       clearDrawerScrollTarget,
+      clearLinkOnMap,
       clearRestoredRefinementNote,
       clearRestoredTimelineDraft,
       clearSampleData,
@@ -4004,6 +5247,7 @@ export function CasaOpsAppProvider({
       commitBulkWireGateToBundle,
       commitImportJson,
       completeOrUnlock,
+      confirmBlueprintRegion,
       confirmCancelEntity,
       confirmClearLocalData,
       confirmDeferEntity,
@@ -4012,10 +5256,15 @@ export function CasaOpsAppProvider({
       copyText,
       createBundleEntity,
       createContactEntity,
+      createDrawnBlueprintComponent,
+      createDrawnBlueprintRoom,
       createFallbackEntity,
+      createFixtureForBlueprintRegion,
       createModal,
       createSpaceEntity,
       databaseVersionChanged,
+      deleteBlueprintFloor,
+      deleteBlueprintRegion,
       deleteEntityModalId,
       deleteEntityWithPolicy,
       dependencies.onViewInGraph,
@@ -4031,6 +5280,7 @@ export function CasaOpsAppProvider({
       drawerScrollTarget,
       effectiveGraph,
       errorNotice,
+      estimateBackupMediaExport,
       exploreSession,
       exportBackupJson,
       exportRawRecoveryJson,
@@ -4041,6 +5291,8 @@ export function CasaOpsAppProvider({
       getNextId,
       handOffEntity,
       hasLayer4ModalOpen,
+      importMediaOnlyJson,
+      importModalMode,
       importModalOpen,
       inspectEntity,
       isDemoActive,
@@ -4049,17 +5301,21 @@ export function CasaOpsAppProvider({
       isEmpty,
       isRefinementNoteFocused,
       isUnmodifiedDemo,
+      keepBlueprintRegion,
       lastExternalSyncSeq,
       lastLocalDeletedIds,
       linkContactToEntity,
       loadSampleHousehold,
       localEditSeq,
+      mediaRevision,
       meta,
+      moveBlueprintFixtureToSpace,
       openBulkWireModal,
       openCapture,
       openCreateModal,
       openDeleteEntityModal,
       openDiscoveryExpansion,
+      openImportMediaOnlyModal,
       openImportModal,
       openQuickSearch,
       openSpecsPreview,
@@ -4069,10 +5325,12 @@ export function CasaOpsAppProvider({
       preImportBackup,
       previewImportJson,
       pushInspectEntity,
+      putBlueprintMedia,
       quickSearchOpen,
       quickSearchOptions,
       refinement,
       refinementAutoDismissMs,
+      rejectBlueprintRegion,
       rejectOtherBundleCandidates,
       reloadFromStorage,
       removeAdvancesEdge,
@@ -4081,7 +5339,11 @@ export function CasaOpsAppProvider({
       removeInBundleEdge,
       removeInSpaceEdge,
       removeSpaceSpec,
+      removeTargetsEdge,
+      renameBlueprintFloor,
+      reorderBlueprintFloors,
       reopenEntity,
+      replaceBlueprintFloorMedia,
       requestCancelEntity,
       requestClearLocalData,
       requestDeferEntity,
@@ -4098,7 +5360,9 @@ export function CasaOpsAppProvider({
       router.navigateExplorePerspective,
       router.navigateFocusSegment,
       router.navigatePillar,
+      router.navigateToBlueprintMap,
       router.navigateToGraph,
+      router.navigateToSpacesList,
       router.popGraphFocus,
       router.pruneGraphFocusIds,
       router.pushGraphFocus,
@@ -4109,6 +5373,7 @@ export function CasaOpsAppProvider({
       setEntityParent,
       setTaskOrDeliverableInProgress,
       specsPreviewTarget,
+      startLinkOnMap,
       switchDiscoveryFulfillsToPrerequisite,
       takeTurnEntity,
       today,
@@ -4117,6 +5382,8 @@ export function CasaOpsAppProvider({
       unlinkContactFromEntity,
       unlinkDiscoveryFulfills,
       unsavedState,
+      updateBlueprintRegionGeometry,
+      updateBlueprintRegionMeta,
       updateBundleFields,
       updateBundleVendorRole,
       updateCheckInDates,
@@ -4124,6 +5391,7 @@ export function CasaOpsAppProvider({
       updateDeliverableFields,
       updateEntityTitle,
       updateExploreSession,
+      updateFixtureFields,
       updateFocusSession,
       updateGateFields,
       updateGateUnlockDate,

@@ -1031,3 +1031,60 @@ test.describe("UI Invariants: Multi-Select Relationship Pickers (Staged Selectio
     }
   }
 });
+
+test.describe("UI Invariants: Blueprint Map Mobile Non-Occlusion & Pan/Zoom", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("[mobile:light] auto-collapses legend on focus, keeps bottom sheet above mobile chrome, and supports smooth pan/zoom", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: /Load Sample Household/i }).click();
+    await expect(page.getByRole("tablist")).toBeVisible();
+
+    await page.getByRole("button", { name: /^Explore$/i }).click();
+    const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
+    await modeTabs.getByRole("tab", { name: "Map" }).click();
+    await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
+
+    // Legend starts collapsed on narrow mobile viewports so the floor plan is immediately visible,
+    // opens cleanly as an anchored popover on demand, and auto-collapses when focusing a room
+    const legend = page.getByRole("region", { name: /Blueprint map legend/i });
+    await expect(legend).toBeHidden();
+    await page.getByRole("button", { name: /More map controls/i }).click();
+    await page.getByRole("button", { name: /Show legend/i }).click();
+    await expect(legend).toBeVisible();
+
+    await page.getByRole("button", { name: /More map controls/i }).click();
+    await page.getByRole("button", { name: /Region list/i }).click();
+    await page
+      .getByRole("region", { name: /region list/i })
+      .getByRole("button", { name: /^Kitchen, P0/i })
+      .click();
+    await expect(legend).toBeHidden();
+
+    const sheet = page.getByRole("complementary", { name: "Blueprint region panel" });
+    await expect(sheet).toBeVisible();
+
+    // Verify bottom sheet clears AppShell bottom nav and FAB (zero overlap)
+    const sheetBox = await sheet.boundingBox();
+    const navBox = await page.getByRole("navigation", { name: "Primary navigation" }).boundingBox();
+    const fabBox = await page.getByRole("button", { name: /Capture new item/i }).boundingBox();
+    expect(sheetBox).not.toBeNull();
+    expect(navBox).not.toBeNull();
+    expect(fabBox).not.toBeNull();
+    if (sheetBox && navBox && fabBox) {
+      expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(navBox.y + 1);
+      expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(fabBox.y + 1);
+    }
+
+    // Verify zero horizontal overflow
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+});

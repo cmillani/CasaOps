@@ -279,7 +279,62 @@ describe("BlueprintEditOverlay (AC-12)", () => {
     expect(onUpdateRegionMeta).toHaveBeenCalledWith("reg_kitchen", { label: "Main Kitchen" });
 
     fireEvent.click(screen.getByRole("button", { name: /Delete region/i }));
+    expect(onDeleteRegion).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: /Delete region/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Confirm delete/i }));
     expect(onDeleteRegion).toHaveBeenCalledWith("reg_kitchen");
+  });
+
+  it("supports Undo point while drawing and preserves the traced polygon when cancelling the post-draw chooser", () => {
+    const graph = buildEditAndImportGraph();
+    const floor = getFirstFloor(graph);
+    const onUndo = vi.fn();
+
+    render(
+      <BlueprintEditOverlay
+        graph={graph}
+        floor={floor}
+        regions={graph.regions}
+        selectedRegionId={null}
+        planWidth={1000}
+        planHeight={1000}
+        canUndo={true}
+        onUndo={onUndo}
+        screenToNormalized={(x, y) => [x / 1000, y / 1000]}
+        onCommitGeometry={vi.fn()}
+        onCreateDrawnRoom={vi.fn()}
+        onCreateDrawnComponent={vi.fn()}
+        onUpdateRegionMeta={vi.fn()}
+        onDeleteRegion={vi.fn()}
+        onSelectRegion={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Undo$/i }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Draw room/i }));
+    const canvas = screen.getByTestId("blueprint-edit-svg");
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 500, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 500, clientY: 100 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 100 });
+    expect(screen.getByText(/2 points/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Undo point/i }));
+    expect(screen.getByText(/1 point\b/i)).toBeInTheDocument();
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 100 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 400 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 800, clientY: 400 });
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText(/Drawing room: 3 points/i)).toBeInTheDocument();
   });
 });
 
@@ -380,7 +435,7 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
     const jsonFile = new File([JSON.stringify(detectionDoc)], "detect.json", {
       type: "application/json",
     });
-    const detInput = screen.getByLabelText(/Detection file/i);
+    const detInput = screen.getByLabelText(/Auto-detected rooms file/i);
     fireEvent.change(detInput, { target: { files: [jsonFile] } });
 
     await waitFor(() => {
@@ -513,7 +568,7 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
     const jsonFile = new File([JSON.stringify(doc)], "reapply.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText("Detection file (JSON)"), {
+    fireEvent.change(screen.getByLabelText("Auto-detected rooms file"), {
       target: { files: [jsonFile] },
     });
 
@@ -565,7 +620,7 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
 
     // Invalid JSON detection file surfaces error and blocks Add floor / Import
     const badJson = new File(["{ not json"], "bad.json", { type: "application/json" });
-    fireEvent.change(screen.getByLabelText(/Detection file/i), {
+    fireEvent.change(screen.getByLabelText(/Auto-detected rooms file/i), {
       target: { files: [badJson] },
     });
 
@@ -877,7 +932,9 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
     const jsonFile = new File([JSON.stringify(detectionDoc)], "detect-hash.json", {
       type: "application/json",
     });
-    fireEvent.change(screen.getByLabelText(/Detection file/i), { target: { files: [jsonFile] } });
+    fireEvent.change(screen.getByLabelText(/Auto-detected rooms file/i), {
+      target: { files: [jsonFile] },
+    });
 
     await waitFor(() => {
       expect(screen.getByText(/1 rooms/i)).toBeInTheDocument();
@@ -894,7 +951,7 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
 
     // Check explicit override checkbox -> surfaces warning and enables Import
     const overrideCheckbox = screen.getByRole("checkbox", {
-      name: /Override image hash mismatch/i,
+      name: /Use this image anyway/i,
     });
     fireEvent.click(overrideCheckbox);
 
@@ -936,23 +993,25 @@ describe("BlueprintImportModal (AC-4, AC-13)", () => {
     });
 
     // Duplicate floorOrder (0 is already used by floor_1)
-    const orderInput = screen.getByLabelText(/^Order$/i);
+    const orderInput = screen.getByLabelText(/Floor order/i);
     fireEvent.change(orderInput, { target: { value: "0" } });
     expect(screen.getByRole("alert")).toHaveTextContent(/already used/i);
     expect(screen.getByRole("button", { name: /Add floor/i })).toBeDisabled();
 
     // Negative floorOrder
     fireEvent.change(orderInput, { target: { value: "-2" } });
-    expect(screen.getByRole("alert")).toHaveTextContent(/non-negative integer/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/whole number/i);
     expect(screen.getByRole("button", { name: /Add floor/i })).toBeDisabled();
 
     // Restore valid order (1)
     fireEvent.change(orderInput, { target: { value: "1" } });
     expect(screen.getByRole("button", { name: /Add floor/i })).toBeEnabled();
 
-    // Switch umbrella Space to create_space and blank out title
-    fireEvent.change(screen.getByLabelText(/Umbrella Space/i), { target: { value: "create" } });
-    fireEvent.change(screen.getByLabelText(/New umbrella Space title/i), {
+    // Switch parent room/floor group to create_space and blank out title
+    fireEvent.change(screen.getByLabelText(/Parent room\/floor group/i), {
+      target: { value: "create" },
+    });
+    fireEvent.change(screen.getByLabelText(/New floor group name/i), {
       target: { value: "   " },
     });
     expect(screen.getByRole("alert")).toHaveTextContent(/cannot be blank/i);

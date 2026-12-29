@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   type CasaOpsGraph,
   compareIds,
@@ -10,6 +11,7 @@ import {
   isErr,
   type NormalizedPoint,
   normalizeLabel,
+  polygonCentroid,
   type Region,
   type RegionKind,
   type RoomBindingChoice,
@@ -29,6 +31,10 @@ export interface BlueprintEditOverlayProps {
   readonly planWidth: number;
   readonly planHeight: number;
   readonly transform?: ViewportTransform;
+  readonly stageMountEl?: HTMLDivElement | null;
+  readonly toolbarMountEl?: HTMLDivElement | null;
+  readonly canUndo?: boolean;
+  readonly onUndo?: () => void;
   readonly screenToNormalized: (clientX: number, clientY: number) => NormalizedPoint;
   readonly onCommitGeometry: (regionId: EntityId, polygon: readonly NormalizedPoint[]) => void;
   readonly onCreateDrawnRoom: (
@@ -116,6 +122,10 @@ function toSvgPoints(
   return polygon.map(([x, y]) => `${x * planWidth},${y * planHeight}`).join(" ");
 }
 
+function truncateEditLabel(label: string): string {
+  return label.length <= 18 ? label : `${label.slice(0, 17)}…`;
+}
+
 export function BlueprintEditOverlay({
   graph,
   floor,
@@ -124,6 +134,10 @@ export function BlueprintEditOverlay({
   planWidth,
   planHeight,
   transform,
+  stageMountEl,
+  toolbarMountEl,
+  canUndo = false,
+  onUndo,
   screenToNormalized,
   onCommitGeometry,
   onCreateDrawnRoom,
@@ -154,6 +168,7 @@ export function BlueprintEditOverlay({
   const [draftVertices, setDraftVertices] = useState<readonly NormalizedPoint[]>([]);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [pendingFinish, setPendingFinish] = useState<PendingDrawFinish>(null);
+  const [pendingDeleteRegion, setPendingDeleteRegion] = useState<Region | null>(null);
 
   // Post-draw modal state
   const [drawnLabel, setDrawnLabel] = useState("");
@@ -217,6 +232,13 @@ export function BlueprintEditOverlay({
     [floor.id, graph],
   );
 
+  const cancelPendingFinish = useCallback(() => {
+    if (pendingFinish === null) return;
+    setDrawMode(pendingFinish.kind);
+    setDraftVertices(pendingFinish.polygon);
+    setPendingFinish(null);
+  }, [pendingFinish]);
+
   // Keyboard finish (Enter) / cancel (Escape) while drawing
   useEffect(() => {
     if (drawMode === null) return;
@@ -237,20 +259,35 @@ export function BlueprintEditOverlay({
     };
   }, [drawMode, draftVertices, finishDrawing]);
 
-  // Escape dismissal for post-draw room/component chooser modal
+  // Escape dismissal for post-draw room/component chooser modal (restores draft polygon)
   useEffect(() => {
     if (pendingFinish === null) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setPendingFinish(null);
+        cancelPendingFinish();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [pendingFinish]);
+  }, [pendingFinish, cancelPendingFinish]);
+
+  // Escape dismissal for delete-region confirmation dialog
+  useEffect(() => {
+    if (pendingDeleteRegion === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPendingDeleteRegion(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [pendingDeleteRegion]);
 
   // Global window pointer move/up/cancel handlers for single-commit drag
   useEffect(() => {
@@ -417,433 +454,547 @@ export function BlueprintEditOverlay({
     };
   };
 
-  return (
-    <div className={styles.overlayRoot}>
-      <div className={styles.stageContainer}>
-        <div
-          data-testid="blueprint-edit-stage"
-          className={styles.editStage}
-          style={{
-            width: planWidth,
-            height: planHeight,
-            transform: formatTransformCss(effectiveTransform),
-          }}
-        >
-          <svg
-            data-testid="blueprint-edit-svg"
-            className={
-              drawMode !== null ? `${styles.svgLayer} ${styles.svgLayerDrawing}` : styles.svgLayer
-            }
-            viewBox={`0 0 ${planWidth} ${planHeight}`}
-            width={planWidth}
-            height={planHeight}
-            onPointerDown={handleSvgPointerDown}
-            onPointerUp={handleSvgPointerUp}
-            onPointerCancel={handleSvgPointerCancel}
-          >
-            <title>Blueprint region editor overlay</title>
-            {regions.map((region) => {
-              const isSelected = region.id === selectedRegionId && drawMode === null;
-              const activePoly =
-                draftEditPolygon?.regionId === region.id
-                  ? draftEditPolygon.polygon
-                  : region.polygon;
+  const editSvg = (
+    <svg
+      data-testid="blueprint-edit-svg"
+      data-edit-draw={drawMode !== null ? "true" : undefined}
+      className={
+        drawMode !== null ? `${styles.svgLayer} ${styles.svgLayerDrawing}` : styles.svgLayer
+      }
+      viewBox={`0 0 ${planWidth} ${planHeight}`}
+      width={planWidth}
+      height={planHeight}
+      onPointerDown={handleSvgPointerDown}
+      onPointerUp={handleSvgPointerUp}
+      onPointerCancel={handleSvgPointerCancel}
+    >
+      <title>Blueprint region editor overlay</title>
+      {regions.map((region) => {
+        const isSelected = region.id === selectedRegionId && drawMode === null;
+        const activePoly =
+          draftEditPolygon?.regionId === region.id ? draftEditPolygon.polygon : region.polygon;
+        const centroid = polygonCentroid(activePoly);
+        const displayLabel = truncateEditLabel(region.label);
+        const labelPillWidth = Math.max(44, displayLabel.length * 7 + 14);
 
-              return (
-                <g key={region.id}>
-                  <polygon
-                    data-testid={`edit-region-${region.id}`}
-                    points={toSvgPoints(activePoly, planWidth, planHeight)}
-                    className={isSelected ? styles.regionPolygonSelected : styles.regionPolygon}
-                    strokeWidth={isSelected ? selectedStrokeWidth : regionStrokeWidth}
-                    onPointerDown={
-                      drawMode === null ? (event) => startBodyDrag(event, region) : undefined
-                    }
-                  />
-                  {isSelected &&
-                    activePoly.map((vertex, idx) => {
-                      const cx = vertex[0] * planWidth;
-                      const cy = vertex[1] * planHeight;
-                      return (
-                        <g key={`${region.id}-v-${idx}`}>
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={vertexHitRadius}
-                            className={styles.vertexHitArea}
-                            data-testid={`vertex-handle-${idx}`}
-                            onPointerDown={(event) => startVertexDrag(event, region, idx)}
-                          />
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={vertexHandleRadius}
-                            strokeWidth={draftStrokeWidth}
-                            className={styles.vertexHandle}
-                            pointerEvents="none"
-                          />
-                        </g>
-                      );
-                    })}
-                </g>
-              );
-            })}
-
-            {drawMode !== null && draftVertices.length > 0 && (
-              <g>
-                <polyline
-                  points={toSvgPoints(draftVertices, planWidth, planHeight)}
-                  className={styles.draftPolyline}
-                  strokeWidth={draftStrokeWidth}
-                  strokeDasharray={draftDashArray}
+        return (
+          <g key={region.id}>
+            <polygon
+              data-testid={`edit-region-${region.id}`}
+              points={toSvgPoints(activePoly, planWidth, planHeight)}
+              className={isSelected ? styles.regionPolygonSelected : styles.regionPolygon}
+              strokeWidth={isSelected ? selectedStrokeWidth : regionStrokeWidth}
+              onPointerDown={
+                drawMode === null ? (event) => startBodyDrag(event, region) : undefined
+              }
+            />
+            {centroid !== null && (
+              <g
+                transform={`translate(${centroid[0] * planWidth}, ${centroid[1] * planHeight}) scale(${invScale})`}
+              >
+                <rect
+                  x={-labelPillWidth / 2}
+                  y={-11}
+                  width={labelPillWidth}
+                  height={22}
+                  rx={4}
+                  className={styles.regionLabelPill}
                 />
-                {draftVertices.map((vertex, idx) => (
-                  <circle
-                    key={`draft-v-${idx}`}
-                    cx={vertex[0] * planWidth}
-                    cy={vertex[1] * planHeight}
-                    r={idx === 0 ? draftFirstHandleRadius : draftHandleRadius}
-                    strokeWidth={draftStrokeWidth}
-                    className={styles.vertexHandle}
-                  />
-                ))}
+                <text x={0} y={4} textAnchor="middle" className={styles.regionLabelText}>
+                  {displayLabel}
+                </text>
               </g>
             )}
-          </svg>
-        </div>
-      </div>
+            {isSelected &&
+              activePoly.map((vertex, idx) => {
+                const cx = vertex[0] * planWidth;
+                const cy = vertex[1] * planHeight;
+                return (
+                  <g key={`${region.id}-v-${idx}`}>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={vertexHitRadius}
+                      className={styles.vertexHitArea}
+                      data-testid={`vertex-handle-${idx}`}
+                      onPointerDown={(event) => startVertexDrag(event, region, idx)}
+                    />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={vertexHandleRadius}
+                      strokeWidth={draftStrokeWidth}
+                      className={styles.vertexHandle}
+                      pointerEvents="none"
+                    />
+                  </g>
+                );
+              })}
+          </g>
+        );
+      })}
 
-      <div className={styles.chromeLayer}>
-        <div className={styles.topChrome}>
-          <div className={styles.toolbar} role="toolbar" aria-label="Edit regions tools">
-            {drawMode === null ? (
-              <>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  onClick={() => {
-                    setInlineError(null);
-                    setDraftVertices([]);
-                    setDrawMode("room");
-                  }}
-                >
-                  Draw room
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => {
-                    setInlineError(null);
-                    setDraftVertices([]);
-                    setDrawMode("component");
-                  }}
-                >
-                  Draw component
-                </button>
-                <span className={styles.hintText}>
-                  Select a region to move or drag its corner handles.
-                </span>
-              </>
-            ) : (
-              <>
-                <span className={styles.hintText}>
-                  Drawing {drawMode}: {draftVertices.length} point
-                  {draftVertices.length === 1 ? "" : "s"} (tap first point or press Enter to finish)
-                </span>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  onClick={() => finishDrawing(draftVertices, drawMode)}
-                >
-                  Finish
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => {
-                    setDrawMode(null);
-                    setDraftVertices([]);
-                    setInlineError(null);
-                  }}
-                >
-                  Cancel
-                </button>
-              </>
+      {drawMode !== null && draftVertices.length > 0 && (
+        <g>
+          <polyline
+            points={toSvgPoints(draftVertices, planWidth, planHeight)}
+            className={styles.draftPolyline}
+            strokeWidth={draftStrokeWidth}
+            strokeDasharray={draftDashArray}
+          />
+          {draftVertices.map((vertex, idx) => (
+            <circle
+              key={`draft-v-${idx}`}
+              cx={vertex[0] * planWidth}
+              cy={vertex[1] * planHeight}
+              r={idx === 0 ? draftFirstHandleRadius : draftHandleRadius}
+              strokeWidth={draftStrokeWidth}
+              className={styles.vertexHandle}
+            />
+          ))}
+        </g>
+      )}
+    </svg>
+  );
+
+  return (
+    <div className={styles.overlayRoot}>
+      {stageMountEl !== undefined && stageMountEl !== null ? (
+        createPortal(editSvg, stageMountEl)
+      ) : (
+        <div className={styles.stageContainer}>
+          <div
+            data-testid="blueprint-edit-stage"
+            className={styles.editStage}
+            style={{
+              width: planWidth,
+              height: planHeight,
+              transform: formatTransformCss(effectiveTransform),
+            }}
+          >
+            {editSvg}
+          </div>
+        </div>
+      )}
+
+      {(() => {
+        const topChromeNode = (
+          <div className={styles.topChrome}>
+            <div className={styles.toolbar} role="toolbar" aria-label="Edit regions tools">
+              {drawMode === null ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={() => {
+                      setInlineError(null);
+                      setDraftVertices([]);
+                      setDrawMode("room");
+                    }}
+                  >
+                    Draw room
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => {
+                      setInlineError(null);
+                      setDraftVertices([]);
+                      setDrawMode("component");
+                    }}
+                  >
+                    Draw component
+                  </button>
+                  {onUndo !== undefined && (
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      disabled={!canUndo}
+                      onClick={onUndo}
+                    >
+                      Undo
+                    </button>
+                  )}
+                  <span className={styles.hintText}>
+                    Select a region to move or drag its corner handles.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className={styles.hintText}>
+                    Drawing {drawMode}: {draftVertices.length} point
+                    {draftVertices.length === 1 ? "" : "s"} (tap first point or press Enter to
+                    finish)
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    disabled={draftVertices.length === 0}
+                    onClick={() => {
+                      setInlineError(null);
+                      setDraftVertices((prev) => prev.slice(0, -1));
+                    }}
+                  >
+                    Undo point
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={() => finishDrawing(draftVertices, drawMode)}
+                  >
+                    Finish
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => {
+                      setDrawMode(null);
+                      setDraftVertices([]);
+                      setInlineError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+
+            {inlineError !== null && (
+              <p className={styles.errorAlert} role="alert">
+                {inlineError}
+              </p>
             )}
           </div>
+        );
 
-          {inlineError !== null && (
-            <p className={styles.errorAlert} role="alert">
-              {inlineError}
-            </p>
-          )}
-        </div>
+        return (
+          <>
+            {toolbarMountEl !== undefined && toolbarMountEl !== null
+              ? createPortal(topChromeNode, toolbarMountEl)
+              : null}
+            <div className={styles.chromeLayer}>
+              {toolbarMountEl === undefined || toolbarMountEl === null ? topChromeNode : <div />}
 
-        {selectedRegion !== undefined && drawMode === null && (
-          <section className={styles.inspectorBar} aria-label="Selected region properties">
-            <div className={styles.fieldGroup}>
-              <label htmlFor={editLabelId} className={styles.fieldLabel}>
-                Region label
-              </label>
-              <input
-                id={editLabelId}
-                type="text"
-                className={styles.textInput}
-                value={metaLabel}
-                onChange={(event) => setMetaLabel(event.target.value)}
-              />
-            </div>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              disabled={metaLabel.trim().length === 0}
-              onClick={() => onUpdateRegionMeta(selectedRegion.id, { label: metaLabel.trim() })}
-            >
-              Save label
-            </button>
-
-            <div className={styles.fieldGroup}>
-              <label htmlFor={editKindId} className={styles.fieldLabel}>
-                Region type
-              </label>
-              <select
-                id={editKindId}
-                className={styles.selectInput}
-                value={selectedRegion.kind}
-                onChange={(event) => {
-                  const nextKind = event.target.value as RegionKind;
-                  onUpdateRegionMeta(selectedRegion.id, {
-                    kind: nextKind,
-                    bound_entity_id: null,
-                  });
-                }}
-              >
-                <option value="room">Room</option>
-                <option value="component">Component</option>
-              </select>
-            </div>
-
-            <div className={styles.fieldGroup}>
-              <label htmlFor={editBindId} className={styles.fieldLabel}>
-                {selectedRegion.kind === "room" ? "Bound Space" : "Bound Fixture"}
-              </label>
-              <select
-                id={editBindId}
-                className={styles.selectInput}
-                value={selectedRegion.bound_entity_id ?? ""}
-                onChange={(event) => {
-                  const val = event.target.value;
-                  onUpdateRegionMeta(selectedRegion.id, {
-                    bound_entity_id: val === "" ? null : val,
-                  });
-                }}
-              >
-                <option value="">Unbound</option>
-                {selectedRegion.kind === "room"
-                  ? Object.values(graph.spaces).map((space) => (
-                      <option key={space.id} value={space.id}>
-                        {space.title}
-                      </option>
-                    ))
-                  : allFixtures.map((fixture) => (
-                      <option key={fixture.id} value={fixture.id}>
-                        {fixture.title}
-                      </option>
-                    ))}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              className={styles.dangerBtn}
-              onClick={() => onDeleteRegion(selectedRegion.id)}
-            >
-              Delete region
-            </button>
-          </section>
-        )}
-      </div>
-
-      {pendingFinish !== null && pendingFinish.kind === "room" && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.pickerCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="draw-room-chooser-title"
-          >
-            <h3 id="draw-room-chooser-title" className={styles.pickerTitle}>
-              Name &amp; bind room
-            </h3>
-
-            <div className={styles.fieldGroup}>
-              <label htmlFor={roomLabelInputId} className={styles.fieldLabel}>
-                Room label
-              </label>
-              <input
-                id={roomLabelInputId}
-                type="text"
-                className={styles.textInput}
-                placeholder="e.g., Kitchen"
-                value={drawnLabel}
-                onChange={(event) => setDrawnLabel(event.target.value)}
-              />
-            </div>
-
-            <input
-              type="search"
-              className={styles.textInput}
-              placeholder="Search existing spaces..."
-              aria-label="Search existing spaces"
-              value={spaceSearch}
-              onChange={(event) => setSpaceSearch(event.target.value)}
-            />
-
-            <div className={styles.spaceList}>
-              {sortedSpaces.map((space) => (
-                <button
-                  key={space.id}
-                  type="button"
-                  className={styles.spaceOption}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    const label = drawnLabel.trim() || space.title;
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "bind_existing", space_id: space.id });
-                  }}
-                >
-                  <span className={styles.spaceOptionLabel} title={space.title}>
-                    {space.title}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className={styles.dividerBlock}>
-              <div className={styles.pickerActions}>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => setPendingFinish(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={drawnLabel.trim().length === 0}
-                  onClick={() => {
-                    const label = drawnLabel.trim();
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "unbound" });
-                  }}
-                >
-                  Leave unbound
-                </button>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={drawnLabel.trim().length === 0}
-                  onClick={() => {
-                    const label = drawnLabel.trim();
-                    const poly = pendingFinish.polygon;
-                    setPendingFinish(null);
-                    onCreateDrawnRoom(poly, label, { mode: "create_space", title: label });
-                  }}
-                >
-                  Create Space
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {pendingFinish !== null && pendingFinish.kind === "component" && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.pickerCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="draw-comp-chooser-title"
-          >
-            <h3 id="draw-comp-chooser-title" className={styles.pickerTitle}>
-              New component
-            </h3>
-
-            <div className={styles.fieldGroup}>
-              <label htmlFor={compTitleInputId} className={styles.fieldLabel}>
-                Component title
-              </label>
-              <input
-                id={compTitleInputId}
-                type="text"
-                className={styles.textInput}
-                placeholder="e.g., Island Sink"
-                value={drawnLabel}
-                onChange={(event) => setDrawnLabel(event.target.value)}
-              />
-            </div>
-
-            <div className={styles.dividerBlock}>
-              <span className={styles.fieldLabel}>
-                {selectedSpaceId !== null
-                  ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
-                  : "Pick a room for this component"}
-              </span>
-              <input
-                type="search"
-                className={styles.textInput}
-                placeholder="Search spaces..."
-                aria-label="Search spaces"
-                value={spaceSearch}
-                onChange={(event) => setSpaceSearch(event.target.value)}
-              />
-              <div className={styles.spaceList}>
-                {sortedSpaces.map((space) => (
+              {selectedRegion !== undefined && drawMode === null && (
+                <section className={styles.inspectorBar} aria-label="Selected region properties">
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={editLabelId} className={styles.fieldLabel}>
+                      Region label
+                    </label>
+                    <input
+                      id={editLabelId}
+                      type="text"
+                      className={styles.textInput}
+                      value={metaLabel}
+                      onChange={(event) => setMetaLabel(event.target.value)}
+                    />
+                  </div>
                   <button
-                    key={space.id}
                     type="button"
-                    className={`${styles.spaceOption}${selectedSpaceId === space.id ? ` ${styles.spaceOptionSelected}` : ""}`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => setSelectedSpaceId(space.id)}
+                    className={styles.secondaryBtn}
+                    disabled={metaLabel.trim().length === 0}
+                    onClick={() =>
+                      onUpdateRegionMeta(selectedRegion.id, { label: metaLabel.trim() })
+                    }
                   >
-                    <span className={styles.spaceOptionLabel} title={space.title}>
-                      {space.title}
-                    </span>
+                    Save label
                   </button>
-                ))}
-              </div>
-            </div>
 
-            <div className={styles.pickerActions}>
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={() => setPendingFinish(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                disabled={drawnLabel.trim().length === 0 || selectedSpaceId === null}
-                onClick={() => {
-                  if (selectedSpaceId === null) return;
-                  const title = drawnLabel.trim();
-                  const poly = pendingFinish.polygon;
-                  setPendingFinish(null);
-                  onCreateDrawnComponent(poly, title, selectedSpaceId);
-                }}
-              >
-                Create component
-              </button>
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={editKindId} className={styles.fieldLabel}>
+                      Region type
+                    </label>
+                    <select
+                      id={editKindId}
+                      className={styles.selectInput}
+                      value={selectedRegion.kind}
+                      onChange={(event) => {
+                        const nextKind = event.target.value as RegionKind;
+                        onUpdateRegionMeta(selectedRegion.id, {
+                          kind: nextKind,
+                          bound_entity_id: null,
+                        });
+                      }}
+                    >
+                      <option value="room">Room</option>
+                      <option value="component">Component</option>
+                    </select>
+                  </div>
+
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={editBindId} className={styles.fieldLabel}>
+                      {selectedRegion.kind === "room" ? "Bound Space" : "Bound Fixture"}
+                    </label>
+                    <select
+                      id={editBindId}
+                      className={styles.selectInput}
+                      value={selectedRegion.bound_entity_id ?? ""}
+                      onChange={(event) => {
+                        const val = event.target.value;
+                        onUpdateRegionMeta(selectedRegion.id, {
+                          bound_entity_id: val === "" ? null : val,
+                        });
+                      }}
+                    >
+                      <option value="">Unbound</option>
+                      {selectedRegion.kind === "room"
+                        ? Object.values(graph.spaces).map((space) => (
+                            <option key={space.id} value={space.id}>
+                              {space.title}
+                            </option>
+                          ))
+                        : allFixtures.map((fixture) => (
+                            <option key={fixture.id} value={fixture.id}>
+                              {fixture.title}
+                            </option>
+                          ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={styles.dangerBtn}
+                    onClick={() => setPendingDeleteRegion(selectedRegion)}
+                  >
+                    Delete region
+                  </button>
+                </section>
+              )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        );
+      })()}
+
+      {(() => {
+        const modals = (
+          <>
+            {pendingDeleteRegion !== null && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="confirm-delete-region-title"
+                >
+                  <h3 id="confirm-delete-region-title" className={styles.pickerTitle}>
+                    Delete region &ldquo;{pendingDeleteRegion.label}&rdquo;?
+                  </h3>
+                  <p className={styles.confirmBody}>
+                    This removes the shape from the floor plan. The linked{" "}
+                    {pendingDeleteRegion.kind === "room" ? "Space" : "Fixture"} and all its tasks
+                    and deliverables are kept.
+                  </p>
+                  <div className={styles.pickerActions}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => setPendingDeleteRegion(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.dangerBtn}
+                      onClick={() => {
+                        const regionId = pendingDeleteRegion.id;
+                        setPendingDeleteRegion(null);
+                        onDeleteRegion(regionId);
+                      }}
+                    >
+                      Confirm delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pendingFinish !== null && pendingFinish.kind === "room" && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="draw-room-chooser-title"
+                >
+                  <h3 id="draw-room-chooser-title" className={styles.pickerTitle}>
+                    Name &amp; bind room
+                  </h3>
+
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={roomLabelInputId} className={styles.fieldLabel}>
+                      Room label
+                    </label>
+                    <input
+                      id={roomLabelInputId}
+                      type="text"
+                      className={styles.textInput}
+                      placeholder="e.g., Kitchen"
+                      value={drawnLabel}
+                      onChange={(event) => setDrawnLabel(event.target.value)}
+                    />
+                  </div>
+
+                  <input
+                    type="search"
+                    className={styles.textInput}
+                    placeholder="Search existing spaces..."
+                    aria-label="Search existing spaces"
+                    value={spaceSearch}
+                    onChange={(event) => setSpaceSearch(event.target.value)}
+                  />
+
+                  <div className={styles.spaceList}>
+                    {sortedSpaces.map((space) => (
+                      <button
+                        key={space.id}
+                        type="button"
+                        className={styles.spaceOption}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          const label = drawnLabel.trim() || space.title;
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, {
+                            mode: "bind_existing",
+                            space_id: space.id,
+                          });
+                        }}
+                      >
+                        <span className={styles.spaceOptionLabel} title={space.title}>
+                          {space.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className={styles.dividerBlock}>
+                    <div className={styles.pickerActions}>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={cancelPendingFinish}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        disabled={drawnLabel.trim().length === 0}
+                        onClick={() => {
+                          const label = drawnLabel.trim();
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, { mode: "unbound" });
+                        }}
+                      >
+                        Leave unbound
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        disabled={drawnLabel.trim().length === 0}
+                        onClick={() => {
+                          const label = drawnLabel.trim();
+                          const poly = pendingFinish.polygon;
+                          setPendingFinish(null);
+                          onCreateDrawnRoom(poly, label, { mode: "create_space", title: label });
+                        }}
+                      >
+                        Create Space
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pendingFinish !== null && pendingFinish.kind === "component" && (
+              <div className={styles.pickerBackdrop} role="presentation">
+                <div
+                  className={styles.pickerCard}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="draw-comp-chooser-title"
+                >
+                  <h3 id="draw-comp-chooser-title" className={styles.pickerTitle}>
+                    New component
+                  </h3>
+
+                  <div className={styles.fieldGroup}>
+                    <label htmlFor={compTitleInputId} className={styles.fieldLabel}>
+                      Component title
+                    </label>
+                    <input
+                      id={compTitleInputId}
+                      type="text"
+                      className={styles.textInput}
+                      placeholder="e.g., Island Sink"
+                      value={drawnLabel}
+                      onChange={(event) => setDrawnLabel(event.target.value)}
+                    />
+                  </div>
+
+                  <div className={styles.dividerBlock}>
+                    <span className={styles.fieldLabel}>
+                      {selectedSpaceId !== null
+                        ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
+                        : "Pick a room for this component"}
+                    </span>
+                    <input
+                      type="search"
+                      className={styles.textInput}
+                      placeholder="Search spaces..."
+                      aria-label="Search spaces"
+                      value={spaceSearch}
+                      onChange={(event) => setSpaceSearch(event.target.value)}
+                    />
+                    <div className={styles.spaceList}>
+                      {sortedSpaces.map((space) => (
+                        <button
+                          key={space.id}
+                          type="button"
+                          className={`${styles.spaceOption}${selectedSpaceId === space.id ? ` ${styles.spaceOptionSelected}` : ""}`}
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => setSelectedSpaceId(space.id)}
+                        >
+                          <span className={styles.spaceOptionLabel} title={space.title}>
+                            {space.title}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className={styles.pickerActions}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={cancelPendingFinish}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      disabled={drawnLabel.trim().length === 0 || selectedSpaceId === null}
+                      onClick={() => {
+                        if (selectedSpaceId === null) return;
+                        const title = drawnLabel.trim();
+                        const poly = pendingFinish.polygon;
+                        setPendingFinish(null);
+                        onCreateDrawnComponent(poly, title, selectedSpaceId);
+                      }}
+                    >
+                      Create component
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+        return typeof document !== "undefined" ? createPortal(modals, document.body) : modals;
+      })()}
     </div>
   );
 }

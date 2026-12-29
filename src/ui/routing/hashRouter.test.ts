@@ -794,4 +794,57 @@ describe("useHashRouter hook", () => {
     });
     expect(pruneResult).toEqual({ removedFocusId: null, nextFocusId: null });
   });
+
+  it("parses, serializes, and navigates #/explore/space/map routes with floor and focus query params", () => {
+    const parsedBare = parseHashRoute("#/explore/space/map");
+    expect(parsedBare.needsNormalization).toBe(false);
+    expect(parsedBare.route).toEqual({
+      pillar: "explore",
+      focusSegment: "do-now",
+      explorePerspective: "spaces",
+      inspectId: null,
+      graphFocusId: null,
+      graphMode: null,
+      spaceViewMode: "map",
+      blueprintFloorId: null,
+      blueprintFocusId: null,
+    });
+
+    const parsedDeep = parseHashRoute("#/explore/space/map?floor=fl_1&focus=reg_kitchen");
+    expect(parsedDeep.needsNormalization).toBe(false);
+    expect(parsedDeep.route.blueprintFloorId).toBe("fl_1");
+    expect(parsedDeep.route.blueprintFocusId).toBe("reg_kitchen");
+    expect(serializeHashRoute(parsedDeep.route)).toBe(
+      "#/explore/space/map?floor=fl_1&focus=reg_kitchen",
+    );
+
+    const parsedAlias = parseHashRoute("#/explore/spaces/map?floor=fl_1");
+    expect(parsedAlias.needsNormalization).toBe(true);
+    expect(serializeHashRoute(parsedAlias.route)).toBe("#/explore/space/map?floor=fl_1");
+
+    window.history.replaceState(null, "", "/CasaOps/#/explore/spaces");
+    const { result } = renderHook(() => useHashRouter());
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    act(() => {
+      result.current.navigateToBlueprintMap({ floorId: "fl_1", focusId: "reg_1" });
+    });
+    expect(window.location.hash).toBe("#/explore/space/map?floor=fl_1&focus=reg_1");
+    expect(result.current.route.spaceViewMode).toBe("map");
+    expect(result.current.route.blueprintFloorId).toBe("fl_1");
+    expect(result.current.route.blueprintFocusId).toBe("reg_1");
+
+    replaceSpy.mockClear();
+    act(() => {
+      result.current.navigateToBlueprintMap({ floorId: null, focusId: null, replace: true });
+    });
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/explore/space/map");
+
+    act(() => {
+      result.current.navigateToSpacesList();
+    });
+    expect(window.location.hash).toBe("#/explore/spaces");
+    expect(result.current.route.spaceViewMode).toBeUndefined();
+  });
 });

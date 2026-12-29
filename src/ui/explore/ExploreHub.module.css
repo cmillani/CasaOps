@@ -6,12 +6,32 @@
   width: 100%;
 }
 
+.hubCompact {
+  gap: var(--space-2);
+}
+
 .mobileSwitcherGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   width: 100%;
   min-width: 0;
+}
+
+.mobileSwitcherStrip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.mobileSwitcherStrip::-webkit-scrollbar {
+  display: none;
 }
 
 .mobileTab {
@@ -31,6 +51,14 @@
   font-weight: 600;
   cursor: pointer;
   overflow: hidden;
+}
+
+.mobileTabCompact {
+  flex-direction: row;
+  flex-shrink: 0;
+  gap: var(--space-1);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-lg);
 }
 
 .mobileTabActive {

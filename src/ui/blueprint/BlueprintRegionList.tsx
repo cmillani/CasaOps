@@ -4,6 +4,11 @@ import {
   type EntityId,
   type Fixture,
   type FloorPlan,
+  getOwnRecordValue,
+  type Priority,
+  pointInPolygon,
+  polygonArea,
+  polygonCentroid,
   type Region,
   type RegionRollup,
   type Space,
@@ -17,6 +22,7 @@ export interface BlueprintRegionListProps {
   readonly rollupsByRegionId: Readonly<Record<EntityId, RegionRollup>>;
   readonly unroomedFixtures: readonly Fixture[];
   readonly spaces: Readonly<Record<EntityId, Space>>;
+  readonly fixtures?: Readonly<Record<EntityId, Fixture>>;
   readonly onSelectRegion: (regionId: EntityId) => void;
   readonly onMoveFixtureToRoom: (fixtureId: EntityId, spaceId: EntityId) => void;
   readonly onClose: () => void;
@@ -26,12 +32,36 @@ function formatCount(count: number): string {
   return count > 99 ? "99+" : String(count);
 }
 
-function buildRowAccessibleName(region: Region, rollup: RegionRollup | undefined): string {
-  if (region.status === "suggested") {
-    return `${region.label}, suggested`;
+function priorityBadgeClass(priority: Priority): string {
+  switch (priority) {
+    case "P0":
+      return styles.priorityP0 ?? "";
+    case "P1":
+      return styles.priorityP1 ?? "";
+    case "P2":
+      return styles.priorityP2 ?? "";
+    case "P3":
+      return styles.priorityP3 ?? "";
   }
+}
+
+function buildRowAccessibleName(
+  region: Region,
+  rollup: RegionRollup | undefined,
+  parentRoomName: string | undefined,
+): string {
   const parts: string[] = [region.label];
+  if (parentRoomName !== undefined) {
+    parts.push(`in ${parentRoomName}`);
+  }
+  if (region.status === "suggested") {
+    parts.push("suggested");
+    return parts.join(", ");
+  }
   if (rollup !== undefined && rollup.open > 0) {
+    if (rollup.highest_priority !== undefined) {
+      parts.push(rollup.highest_priority);
+    }
     parts.push(`${rollup.open} open`);
     if (rollup.blocked > 0) {
       parts.push(`${rollup.blocked} blocked`);
@@ -45,12 +75,31 @@ function buildRowAccessibleName(region: Region, rollup: RegionRollup | undefined
   return parts.join(", ");
 }
 
+function findContainingRoomLabel(
+  component: Region,
+  roomRegions: readonly Region[],
+): string | undefined {
+  const centroid = polygonCentroid(component.polygon);
+  if (centroid === null) {
+    return undefined;
+  }
+  const matches = roomRegions
+    .filter((room) => pointInPolygon(centroid, room.polygon))
+    .map((room) => ({ room, area: polygonArea(room.polygon) }))
+    .sort((a, b) => {
+      const diff = a.area - b.area;
+      return Math.abs(diff) > 1e-12 ? diff : a.room.id.localeCompare(b.room.id);
+    });
+  return matches[0]?.room.label;
+}
+
 export function BlueprintRegionList({
   floor,
   regions,
   rollupsByRegionId,
   unroomedFixtures,
   spaces,
+  fixtures,
   onSelectRegion,
   onMoveFixtureToRoom,
   onClose,
@@ -79,26 +128,58 @@ export function BlueprintRegionList({
     [spaces],
   );
 
+  const resolveParentRoomName = (region: Region): string | undefined => {
+    if (region.kind !== "component") {
+      return undefined;
+    }
+    if (fixtures !== undefined && region.bound_entity_id !== undefined) {
+      const fixture = getOwnRecordValue(fixtures, region.bound_entity_id);
+      if (fixture !== undefined) {
+        const sp = getOwnRecordValue(spaces, fixture.space_id);
+        if (sp !== undefined) {
+          return sp.title;
+        }
+      }
+    }
+    return findContainingRoomLabel(region, roomRegions);
+  };
+
   const renderRegionRow = (region: Region) => {
     const isSuggested = region.status === "suggested";
     const rollup = isSuggested ? undefined : rollupsByRegionId[region.id];
+    const parentRoomName = resolveParentRoomName(region);
 
     return (
       <li key={region.id}>
         <button
           type="button"
           className={styles.regionRowButton}
-          aria-label={buildRowAccessibleName(region, rollup)}
+          aria-label={buildRowAccessibleName(region, rollup, parentRoomName)}
           onClick={() => onSelectRegion(region.id)}
         >
-          <span className={styles.regionLabel} title={region.label}>
-            {region.label}
+          <span className={styles.labelBlock}>
+            <span className={styles.regionLabel} title={region.label}>
+              {region.label}
+            </span>
+            {parentRoomName !== undefined && (
+              <span className={styles.parentRoomLabel} title={parentRoomName}>
+                {parentRoomName}
+              </span>
+            )}
           </span>
           <span className={styles.badges}>
             {isSuggested && <span className={styles.statusTag}>Suggested</span>}
             {!isSuggested && region.needs_review === true && (
               <span className={styles.statusTag}>Needs review</span>
             )}
+            {!isSuggested &&
+              rollup !== undefined &&
+              rollup.open > 0 &&
+              rollup.highest_priority !== undefined && (
+                <span className={priorityBadgeClass(rollup.highest_priority)}>
+                  {rollup.highest_priority}
+                </span>
+              )}
             {!isSuggested && rollup !== undefined && rollup.open > 0 && (
               <span className={styles.openBadge}>{formatCount(rollup.open)}</span>
             )}

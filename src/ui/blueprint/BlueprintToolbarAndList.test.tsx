@@ -197,7 +197,7 @@ describe("BlueprintLegend", () => {
       />,
     );
 
-    expect(screen.getByText(/Most urgent open item: P0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Urgency: P0 \(highest\)/i)).toBeInTheDocument();
     expect(screen.getByText(/2 rooms not counted until reviewed/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Review now/i }));
@@ -352,8 +352,9 @@ describe("BlueprintRegionList", () => {
       />,
     );
 
-    // Kitchen shows 99+ cap and blocked indicator
-    const kitchenBtn = screen.getByRole("button", { name: /Kitchen.*105 open/i });
+    // Kitchen shows P0 priority badge, 99+ cap, and blocked indicator
+    const kitchenBtn = screen.getByRole("button", { name: /Kitchen, P0, 105 open/i });
+    expect(within(kitchenBtn).getByText("P0")).toBeInTheDocument();
     expect(within(kitchenBtn).getByText("99+")).toBeInTheDocument();
     fireEvent.click(kitchenBtn);
     expect(onSelectRegion).toHaveBeenCalledWith("reg_kitchen");
@@ -362,9 +363,11 @@ describe("BlueprintRegionList", () => {
     expect(screen.getByText("Hallway")).toBeInTheDocument();
     expect(screen.queryByText(/0\.74|74%/)).not.toBeInTheDocument();
 
-    // Needs review component still displays count & review marker
-    expect(screen.getByText("Kitchen Sink")).toBeInTheDocument();
-    expect(screen.getByText("Needs review")).toBeInTheDocument();
+    // Needs review component still displays count, priority, parent room & review marker
+    const sinkBtn = screen.getByRole("button", { name: /Kitchen Sink, in Kitchen/i });
+    expect(within(sinkBtn).getByText("Kitchen Sink")).toBeInTheDocument();
+    expect(within(sinkBtn).getByText("Kitchen")).toBeInTheDocument();
+    expect(within(sinkBtn).getByText("Needs review")).toBeInTheDocument();
 
     // "No room" group (AC-10)
     expect(screen.getByRole("heading", { name: "No room" })).toBeInTheDocument();
