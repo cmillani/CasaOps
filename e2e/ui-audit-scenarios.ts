@@ -420,10 +420,20 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       const modeTabs = page.getByRole("tablist", { name: "Spaces view mode" });
       await modeTabs.getByRole("tab", { name: "Map" }).click();
       await expect(page.getByTestId("blueprint-map-view")).toBeVisible();
-      await page.getByRole("button", { name: /Kitchen,/i }).click();
-      await expect(
-        page.getByRole("complementary", { name: "Blueprint region panel" }),
-      ).toBeVisible();
+      const kitchen = page.getByRole("button", { name: /Kitchen,/i });
+      await kitchen.click();
+      const sheet = page.getByRole("complementary", { name: "Blueprint region panel" });
+      await expect(sheet).toBeVisible();
+      await expect
+        .poll(async () => {
+          const regionBox = await kitchen.boundingBox();
+          const sheetBox = await sheet.boundingBox();
+          if (regionBox === null || sheetBox === null) return false;
+          // On desktop the side panel sits to the right; on mobile it sits below.
+          if (sheetBox.x > regionBox.x + regionBox.width - 8) return true;
+          return regionBox.y + regionBox.height <= sheetBox.y + 4;
+        })
+        .toBe(true);
     },
   },
   {

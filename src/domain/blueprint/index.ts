@@ -1,4 +1,18 @@
 export {
+  buildRectanglePolygon,
+  clampNormalizedPoint,
+  dragPolygonEdge,
+  insertPolygonVertexAtEdgeMidpoint,
+  nudgePolygonVertex,
+  removePolygonVertex,
+  type SnapAxis,
+  type SnapGuide,
+  type SnapResult,
+  type SnapSource,
+  snapPointToGeometry,
+  translatePolygonClamped,
+} from "./editing";
+export {
   type BlueprintImportChoices,
   type BlueprintImportComponentItem,
   type BlueprintImportDiagnostic,

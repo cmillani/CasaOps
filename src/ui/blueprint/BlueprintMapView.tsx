@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   compareIds,
   type EntityId,
@@ -37,7 +37,7 @@ import {
   savePersistedLayers,
   usePrefersReducedMotion,
 } from "./blueprintMapHelpers";
-import type { ViewportInsets } from "./viewportEngine";
+import { useMobileFitInsets } from "./useMobileFitInsets";
 
 export interface BlueprintMapViewProps {
   readonly openAddFloorOnMount?: boolean;
@@ -258,14 +258,8 @@ export function BlueprintMapView({
     }
   }, [blueprintPickEntityId]);
 
-  // Measure mobile sheet overlap for accurate camera fitInsets (§8)
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
-  const [fitInsets, setFitInsets] = useState<Partial<ViewportInsets>>({
-    top: 12,
-    bottom: 12,
-    left: 12,
-    right: 12,
-  });
+  const [loupeActive, setLoupeActive] = useState(false);
 
   const showMobilePanel =
     !isDesktop &&
@@ -274,27 +268,14 @@ export function BlueprintMapView({
     blueprintPickEntityId === null &&
     (mobileSheetOpen || selectedRegionId !== null);
 
-  useLayoutEffect(() => {
-    const topInset = isDesktop ? 12 : 56;
-
-    let bottomInset = 12;
-    if (showMobilePanel) {
-      const canvasRect = canvasFrameRef.current?.getBoundingClientRect();
-      const sheetEl = document.querySelector<HTMLElement>('[aria-label="Blueprint region panel"]');
-      const sheetRect = sheetEl?.getBoundingClientRect();
-      if (canvasRect !== undefined && sheetRect !== undefined && sheetRect.height > 0) {
-        bottomInset = Math.max(12, Math.round(canvasRect.bottom - sheetRect.top + 16));
-      } else {
-        bottomInset = 160;
-      }
-    }
-
-    setFitInsets((prev) =>
-      prev.top === topInset && prev.bottom === bottomInset
-        ? prev
-        : { top: topInset, bottom: bottomInset, left: 12, right: 12 },
-    );
-  }, [isDesktop, showMobilePanel, selectedRegionId, panelTab]);
+  const fitInsets = useMobileFitInsets({
+    canvasFrameRef,
+    isDesktop,
+    showMobilePanel,
+    selectedRegionId,
+    panelTab,
+    mode,
+  });
 
   // Floor-scoped regions & derived rollups
   const floorRegions = useMemo(
@@ -583,7 +564,11 @@ export function BlueprintMapView({
   }
 
   return (
-    <div className={styles.container} data-testid="blueprint-map-view">
+    <div
+      className={styles.container}
+      data-testid="blueprint-map-view"
+      data-blueprint-edit={mode === "edit" ? "true" : undefined}
+    >
       <div className={styles.toolbarAnchor}>
         <BlueprintToolbar
           floors={sortedFloors}
@@ -776,7 +761,10 @@ export function BlueprintMapView({
             <div ref={setEditToolbarMountEl} className={styles.editToolbarSlot} />
           )}
 
-          <div ref={canvasFrameRef} className={styles.canvasFrame}>
+          <div
+            ref={canvasFrameRef}
+            className={`${styles.canvasFrame} ${mode === "edit" ? styles.canvasFrameEdit : ""}`}
+          >
             {legendOpen && (
               <div className={styles.legendAnchor}>
                 <BlueprintLegend
@@ -813,6 +801,7 @@ export function BlueprintMapView({
               hideMissingImageBanner
               fitInsets={fitInsets}
               reducedMotion={reducedMotion}
+              hideZoomControls={loupeActive}
               editOverlaySlot={
                 mode === "edit"
                   ? (ctx) => (
@@ -825,10 +814,12 @@ export function BlueprintMapView({
                         planHeight={ctx.planHeight}
                         transform={ctx.transform}
                         baseFitScale={ctx.baseFitScale}
+                        imageUrl={ctx.imageUrl}
                         stageMountEl={ctx.stageMountEl}
                         toolbarMountEl={editToolbarMountEl}
                         canUndo={refinement?.canUndo === true}
                         onUndo={() => void undoLastAction()}
+                        onLoupeActiveChange={setLoupeActive}
                         screenToNormalized={ctx.screenToNormalized}
                         onCommitGeometry={(regionId, polygon) => {
                           void updateBlueprintRegionGeometry(regionId, polygon);

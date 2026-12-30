@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type EntityId,
   type FloorPlan,
@@ -69,11 +69,13 @@ export interface BlueprintCanvasProps {
   readonly hideMissingImageBanner?: boolean;
   readonly fitInsets?: Partial<ViewportInsets>;
   readonly reducedMotion?: boolean;
+  readonly hideZoomControls?: boolean;
   readonly editOverlaySlot?: (ctx: {
     readonly transform: ViewportTransform;
     readonly baseFitScale: number;
     readonly planWidth: number;
     readonly planHeight: number;
+    readonly imageUrl: string | null;
     readonly stageMountEl: HTMLDivElement | null;
     readonly screenToNormalized: (clientX: number, clientY: number) => NormalizedPoint;
   }) => React.ReactNode;
@@ -122,18 +124,13 @@ function formatOpenCountBadge(count: number): string {
 }
 
 function priorityTintClass(priority: Priority | undefined): string {
-  switch (priority) {
-    case "P0":
-      return styles.priorityP0 ?? "";
-    case "P1":
-      return styles.priorityP1 ?? "";
-    case "P2":
-      return styles.priorityP2 ?? "";
-    case "P3":
-      return styles.priorityP3 ?? "";
-    default:
-      return "";
-  }
+  const map: Record<Priority, string | undefined> = {
+    P0: styles.priorityP0,
+    P1: styles.priorityP1,
+    P2: styles.priorityP2,
+    P3: styles.priorityP3,
+  };
+  return priority === undefined ? "" : (map[priority] ?? "");
 }
 
 function buildRegionAriaLabel(region: Region, rollup: RegionRollup | undefined): string {
@@ -195,6 +192,7 @@ export function BlueprintCanvas({
   hideMissingImageBanner = false,
   fitInsets,
   reducedMotion,
+  hideZoomControls = false,
   editOverlaySlot,
   onSelectRegion,
   onClearFocus,
@@ -358,8 +356,8 @@ export function BlueprintCanvas({
     [cancelPendingAnimations, commitLiveTransform, effectiveReducedMotion],
   );
 
-  // Measure container size on mount and resize
-  useEffect(() => {
+  // Measure container size synchronously before paint and on resize
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (viewport === null) {
       return undefined;
@@ -531,23 +529,20 @@ export function BlueprintCanvas({
     const layoutChanged = prevLayoutKeyRef.current !== layoutKey;
     prevLayoutKeyRef.current = layoutKey;
 
-    if (!hasMountedRef.current || snapNextLayoutRef.current) {
+    const snap =
+      !hasMountedRef.current ||
+      snapNextLayoutRef.current ||
+      (layoutChanged && cameraFocusKey === "none");
+    if (snap) {
       hasMountedRef.current = true;
       snapNextLayoutRef.current = false;
       const target = computeFocusTargetRef.current();
       liveTransformRef.current = target;
-      if (stageRef.current !== null) {
-        stageRef.current.style.transform = formatTransformCss(target);
-      }
+      if (stageRef.current !== null) stageRef.current.style.transform = formatTransformCss(target);
       setCommittedTransform(target);
       return;
     }
-
-    // Never jump camera on focus changes while in Edit mode; only refit on floor/container/inset changes
-    if (modeRef.current === "edit" && !layoutChanged) {
-      return;
-    }
-
+    if (modeRef.current === "edit" && !layoutChanged) return;
     animateOrJumpToRef.current(computeFocusTargetRef.current(), false);
   }, [
     floor.id,
@@ -1471,6 +1466,7 @@ export function BlueprintCanvas({
             baseFitScale: baseFitTransform.scale,
             planWidth,
             planHeight,
+            imageUrl,
             stageMountEl: editStageMountEl,
             screenToNormalized,
           })}
@@ -1516,32 +1512,34 @@ export function BlueprintCanvas({
         </div>
       )}
 
-      <section className={styles.zoomControls} data-canvas-ui="true" aria-label="Zoom controls">
-        <button
-          type="button"
-          className={styles.zoomButton}
-          aria-label="Zoom in"
-          onClick={() => applyZoomStep(ZOOM_STEP_FACTOR)}
-        >
-          +
-        </button>
-        <button
-          type="button"
-          className={styles.zoomButton}
-          aria-label="Zoom out"
-          onClick={() => applyZoomStep(1 / ZOOM_STEP_FACTOR)}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className={styles.zoomButton}
-          aria-label="Fit floor"
-          onClick={applyFitFloor}
-        >
-          Fit
-        </button>
-      </section>
+      {!hideZoomControls && (
+        <section className={styles.zoomControls} data-canvas-ui="true" aria-label="Zoom controls">
+          <button
+            type="button"
+            className={styles.zoomButton}
+            aria-label="Zoom in"
+            onClick={() => applyZoomStep(ZOOM_STEP_FACTOR)}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className={styles.zoomButton}
+            aria-label="Zoom out"
+            onClick={() => applyZoomStep(1 / ZOOM_STEP_FACTOR)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className={styles.zoomButton}
+            aria-label="Fit floor"
+            onClick={applyFitFloor}
+          >
+            Fit
+          </button>
+        </section>
+      )}
 
       {overlapChooser !== null && (
         <div
