@@ -8,7 +8,6 @@ import type {
   DomainError,
   EntityId,
   GraphMutationOutput,
-  MutationContext,
 } from "../types";
 
 const BUNDLE_CONTACT_ROLES: readonly BundleContactRole[] = ["candidate", "selected", "rejected"];
@@ -545,7 +544,6 @@ export function addTargets(
   graph: CasaOpsGraph,
   entityId: EntityId,
   fixtureId: EntityId,
-  _ctx?: MutationContext,
 ): Result<GraphMutationOutput, DomainError> {
   const entityLookup = getEntity(graph, entityId);
   if (entityLookup === null) {
@@ -617,7 +615,6 @@ export function removeTargets(
   graph: CasaOpsGraph,
   entityId: EntityId,
   fixtureId: EntityId,
-  _ctx?: MutationContext,
 ): Result<GraphMutationOutput, DomainError> {
   const next = graph.edges.targets.filter(
     (edge) => !(edge.entity_id === entityId && edge.fixture_id === fixtureId),

@@ -15,7 +15,7 @@ import type {
   SkipRecurringOccurrenceOptions,
 } from "../recurrenceTypes";
 import { err, ok, type Result } from "../result";
-import { validateIsoDate, validateIsoTimestamp } from "../temporal";
+import { compareTimestamps, validateIsoDate, validateIsoTimestamp } from "../temporal";
 import type {
   CasaOpsGraph,
   DomainError,
@@ -464,7 +464,7 @@ export function revertLatestRecurringOccurrence(
     if (entry === undefined || entry.entity_id !== taskId || !isOccurrenceTimelineEntry(entry)) {
       continue;
     }
-    if (latestEntry === null || entry.created_at >= latestEntry.created_at) {
+    if (latestEntry === null || compareTimestamps(entry.created_at, latestEntry.created_at) >= 0) {
       latestIndex = idx;
       latestEntry = entry;
     }

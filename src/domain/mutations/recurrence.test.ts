@@ -1056,5 +1056,143 @@ describe("Recurring maintenance cycle & recovery mutations (AC-4)", () => {
         }),
       );
     });
+
+    it("compares created_at chronologically across mixed Z/.fffZ and timezone offsets in revertLatestRecurringOccurrence", () => {
+      // Case 1: .500Z is chronologically later than Z even though "." < "Z" lexicographically
+      const fractionalGraph = buildTestGraph({
+        tasks: [
+          makeTask("T_FRAC", {
+            scheduled_date: "2026-06-15",
+            recurrence: MONTHLY_AFTER_DONE,
+          }),
+        ],
+        timeline: [
+          {
+            id: "TL_FRAC_LATER",
+            entity_id: "T_FRAC",
+            created_at: "2026-04-20T10:00:00.500Z",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-05-15",
+              previous_scheduled_date: "2026-05-15",
+              next_scheduled_date: "2026-06-15",
+            },
+          },
+          {
+            id: "TL_WHOLE_EARLIER",
+            entity_id: "T_FRAC",
+            created_at: "2026-04-20T10:00:00Z",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-04-15",
+              previous_scheduled_date: "2026-04-15",
+              next_scheduled_date: "2026-05-15",
+            },
+          },
+        ],
+      });
+
+      const fracRes = revertLatestRecurringOccurrence(fractionalGraph, "T_FRAC", {
+        now: EVEN_LATER_NOW,
+      });
+      expect(fracRes.ok).toBe(true);
+      if (fracRes.ok) {
+        expect(fracRes.value.removed_entry_id).toBe("TL_FRAC_LATER");
+        expect(fracRes.value.restored_scheduled_date).toBe(true);
+        expect(fracRes.value.task.scheduled_date).toBe("2026-05-15");
+      }
+
+      // Case 2: 2026-04-20T10:00:00Z (10:00 UTC) is chronologically later than 2026-04-20T12:00:00+03:00 (09:00 UTC)
+      const offsetGraph = buildTestGraph({
+        tasks: [
+          makeTask("T_OFFSET", {
+            scheduled_date: "2026-06-15",
+            recurrence: MONTHLY_AFTER_DONE,
+          }),
+        ],
+        timeline: [
+          {
+            id: "TL_UTC_LATER",
+            entity_id: "T_OFFSET",
+            created_at: "2026-04-20T10:00:00Z",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-05-15",
+              previous_scheduled_date: "2026-05-15",
+              next_scheduled_date: "2026-06-15",
+            },
+          },
+          {
+            id: "TL_OFFSET_EARLIER",
+            entity_id: "T_OFFSET",
+            created_at: "2026-04-20T12:00:00+03:00",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-04-15",
+              previous_scheduled_date: "2026-04-15",
+              next_scheduled_date: "2026-05-15",
+            },
+          },
+        ],
+      });
+
+      const offsetRes = revertLatestRecurringOccurrence(offsetGraph, "T_OFFSET", {
+        now: EVEN_LATER_NOW,
+      });
+      expect(offsetRes.ok).toBe(true);
+      if (offsetRes.ok) {
+        expect(offsetRes.value.removed_entry_id).toBe("TL_UTC_LATER");
+        expect(offsetRes.value.restored_scheduled_date).toBe(true);
+        expect(offsetRes.value.task.scheduled_date).toBe("2026-05-15");
+      }
+
+      // Case 3: Equal instants in different representations tie-break by later timeline index
+      const equalInstantGraph = buildTestGraph({
+        tasks: [
+          makeTask("T_TIE", {
+            scheduled_date: "2026-06-15",
+            recurrence: MONTHLY_AFTER_DONE,
+          }),
+        ],
+        timeline: [
+          {
+            id: "TL_FIRST_OFFSET",
+            entity_id: "T_TIE",
+            created_at: "2026-04-20T13:00:00+03:00",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-04-15",
+              previous_scheduled_date: "2026-04-15",
+              next_scheduled_date: "2026-05-15",
+            },
+          },
+          {
+            id: "TL_SECOND_UTC",
+            entity_id: "T_TIE",
+            created_at: "2026-04-20T10:00:00.000Z",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-05-15",
+              previous_scheduled_date: "2026-05-15",
+              next_scheduled_date: "2026-06-15",
+            },
+          },
+        ],
+      });
+
+      const tieRes = revertLatestRecurringOccurrence(equalInstantGraph, "T_TIE", {
+        now: EVEN_LATER_NOW,
+      });
+      expect(tieRes.ok).toBe(true);
+      if (tieRes.ok) {
+        expect(tieRes.value.removed_entry_id).toBe("TL_SECOND_UTC");
+      }
+    });
   });
 });
