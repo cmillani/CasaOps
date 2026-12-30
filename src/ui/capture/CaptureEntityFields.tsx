@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Repeat } from "lucide-react";
 import type React from "react";
 import { useMemo } from "react";
 import {
   type CasaOpsGraph,
   type ExecutionType,
+  formatRecurrenceSummary,
   type GateBallInCourt,
   getEntityTitle,
   type IsoDate,
@@ -18,6 +19,7 @@ import {
   PRIORITY_LABELS,
 } from "../format/labels";
 import type { CaptureContext } from "../state/context";
+import { CaptureRecurrenceSection } from "./CaptureRecurrenceSection";
 import type { ActiveInlinePopover, ActiveLayer5Picker } from "./captureViewHelpers";
 import styles from "./QuickCaptureDrawer.module.css";
 import {
@@ -26,6 +28,7 @@ import {
   countCollapsedMoreOptions,
   makeInheritedKey,
   setDraftBallInCourt,
+  setDraftScheduledDate,
   setDraftUnlockDate,
   switchDraftFulfillsToPrerequisite,
 } from "./quickCaptureLogic";
@@ -287,7 +290,7 @@ export function CaptureEntityFields({
                 draft.scheduledDate === preset.iso ? styles.chipButtonActive : ""
               }`}
               onClick={() => {
-                setDraft((prev) => ({ ...prev, scheduledDate: preset.iso }));
+                setDraft((prev) => setDraftScheduledDate(prev, preset.iso));
                 setInlinePopover(null);
               }}
             >
@@ -315,14 +318,7 @@ export function CaptureEntityFields({
                     prev.scheduledDate === captureContext.initialScheduledDate
                       ? makeInheritedKey("scheduledDate", captureContext.initialScheduledDate)
                       : null;
-                  return {
-                    ...prev,
-                    scheduledDate: val,
-                    removedInheritedKeys:
-                      inheritedKey !== null && !prev.removedInheritedKeys.includes(inheritedKey)
-                        ? [...prev.removedInheritedKeys, inheritedKey]
-                        : prev.removedInheritedKeys,
-                  };
+                  return setDraftScheduledDate(prev, val, inheritedKey);
                 });
               }}
             />
@@ -340,14 +336,7 @@ export function CaptureEntityFields({
                     prev.scheduledDate === captureContext.initialScheduledDate
                       ? makeInheritedKey("scheduledDate", captureContext.initialScheduledDate)
                       : null;
-                  return {
-                    ...prev,
-                    scheduledDate: null,
-                    removedInheritedKeys:
-                      inheritedKey !== null && !prev.removedInheritedKeys.includes(inheritedKey)
-                        ? [...prev.removedInheritedKeys, inheritedKey]
-                        : prev.removedInheritedKeys,
-                  };
+                  return setDraftScheduledDate(prev, null, inheritedKey);
                 });
                 setInlinePopover(null);
               }}
@@ -366,6 +355,14 @@ export function CaptureEntityFields({
       </fieldset>
     );
   };
+
+  const isRepeatBlocked =
+    draft.entityType === "task" &&
+    (draft.fulfillsDeliverableId !== null ||
+      draft.advancesGateId !== null ||
+      draft.parentTaskId !== null);
+  const fixtureCount = draft.fixtureIds.length;
+  const canPickFixture = draft.entityType === "task" && draft.fulfillsDeliverableId === null;
 
   return (
     <>
@@ -483,6 +480,33 @@ export function CaptureEntityFields({
             </button>
             <button
               type="button"
+              disabled={isRepeatBlocked}
+              className={`${styles.chipButton} ${
+                draft.recurrence !== null ? styles.chipButtonRoutine : ""
+              }`}
+              aria-expanded={inlinePopover === "repeat"}
+              onClick={() => setInlinePopover((prev) => (prev === "repeat" ? null : "repeat"))}
+            >
+              <Repeat size={14} aria-hidden="true" />
+              <span>
+                {draft.recurrence !== null
+                  ? `Repeat: ${formatRecurrenceSummary(draft.recurrence)}`
+                  : "Repeat"}
+              </span>
+            </button>
+            {canPickFixture ? (
+              <button
+                type="button"
+                className={`${styles.chipButton} ${
+                  fixtureCount > 0 ? styles.chipButtonActive : ""
+                }`}
+                onClick={() => onOpenPicker("fixture")}
+              >
+                Fixture{fixtureCount > 0 ? ` (${fixtureCount})` : ""}
+              </button>
+            ) : null}
+            <button
+              type="button"
               className={`${styles.chipButton} ${contactCount > 0 ? styles.chipButtonActive : ""}`}
               onClick={onOpenContactPicker}
             >
@@ -493,6 +517,16 @@ export function CaptureEntityFields({
           {renderPriorityPopover()}
           {renderTypePopover()}
           {renderScheduledPopover()}
+
+          <CaptureRecurrenceSection
+            graph={graph}
+            today={today}
+            draft={draft}
+            setDraft={setDraft}
+            isRepeatPopoverOpen={inlinePopover === "repeat"}
+            onCloseRepeatPopover={() => setInlinePopover(null)}
+            isRepeatBlocked={isRepeatBlocked}
+          />
 
           {/* FULFILLS vs Prerequisite Modeling Guardrail (AC-5) */}
           {showFulfillsGuardrail && fulfillsDeliverableTitle !== null ? (

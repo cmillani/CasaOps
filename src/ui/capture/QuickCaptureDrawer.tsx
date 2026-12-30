@@ -26,52 +26,29 @@ import {
   type ActiveLayer5Picker,
   buildBlockedByOptions,
   buildCaptureContextChips,
+  buildCaptureFixtureOptions,
+  CAPTURE_ENTITY_TABS,
   getResolvedParentWarning,
 } from "./captureViewHelpers";
 import { FixtureAddWorkCaptureContent } from "./FixtureAddWorkCaptureContent";
 import styles from "./QuickCaptureDrawer.module.css";
 import {
   applyQuickCaptureDraft,
+  buildDoneTodayCaptureInput,
   buildQuickCapturePreviewGraph,
   type CaptureDraft,
   createInitialCaptureDraft,
+  hasUnresolvedBlocker,
   isCaptureDraftDirty,
   reconcileCaptureDraftWithGraph,
   resetDraftForAddAnother,
   switchCaptureEntityType,
 } from "./quickCaptureLogic";
-import type { CaptureEntityType, PendingContactDraft } from "./types";
+import type { PendingContactDraft } from "./types";
 
 export interface QuickCaptureDrawerProps {
   readonly headerAccessorySlot?: React.ReactNode;
 }
-
-const ENTITY_TABS: readonly {
-  readonly id: CaptureEntityType;
-  readonly label: string;
-  readonly hint: string;
-}[] = [
-  {
-    id: "task",
-    label: "Task",
-    hint: "A concrete action to do, buy, ask, or research",
-  },
-  {
-    id: "deliverable",
-    label: "Deliverable",
-    hint: "A physical outcome or installation to exist in the house",
-  },
-  {
-    id: "gate",
-    label: "Gate",
-    hint: "An external blocker, approval, or future calendar unlock date",
-  },
-  {
-    id: "contact",
-    label: "Contact",
-    hint: "A vendor, contractor, utility provider, or helper",
-  },
-];
 
 const SAVED_BANNER_TIMEOUT_MS = 5000;
 
@@ -124,16 +101,17 @@ function QuickCaptureDrawerContent({
     openDiscoveryExpansion,
     inspectEntity,
     commitAtomicGraphChange,
+    createRecurringTaskDoneToday,
     undoLastAction,
     lastExternalSyncSeq,
   } = useCasaOpsApp();
   const isDesktop = useIsDesktop();
 
   const [draft, setDraft] = useState<CaptureDraft>(() =>
-    createInitialCaptureDraft(captureContext, graph),
+    createInitialCaptureDraft(captureContext, graph, today),
   );
   const [baseline, setBaseline] = useState<CaptureDraft>(() =>
-    createInitialCaptureDraft(captureContext, graph),
+    createInitialCaptureDraft(captureContext, graph, today),
   );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -182,7 +160,6 @@ function QuickCaptureDrawerContent({
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     titleInputRef.current?.focus();
-
     return () => {
       if (!skipFocusRestoreRef.current && previouslyFocused?.isConnected) {
         previouslyFocused.focus();
@@ -192,15 +169,9 @@ function QuickCaptureDrawerContent({
 
   // Auto-clear Layer 4 Save & Add Another inline banner after 5000ms
   useEffect(() => {
-    if (savedBanner === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setSavedBanner(null);
-    }, SAVED_BANNER_TIMEOUT_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
+    if (savedBanner === null) return;
+    const timer = window.setTimeout(() => setSavedBanner(null), SAVED_BANNER_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
   }, [savedBanner]);
 
   // Multi-tab sync (SNAPSHOT_UPDATED): preserve typed text & staged contacts, detach deleted IDs
@@ -208,7 +179,6 @@ function QuickCaptureDrawerContent({
     if (lastExternalSyncSeq !== prevSyncSeqRef.current) {
       const previousGraph = prevGraphRef.current;
       prevSyncSeqRef.current = lastExternalSyncSeq;
-
       setDraft((currentDraft) => {
         const reconciled = reconcileCaptureDraftWithGraph(currentDraft, graph, previousGraph);
         if (reconciled.detachedLabels.length > 0) {
@@ -218,19 +188,14 @@ function QuickCaptureDrawerContent({
         }
         return reconciled.draft;
       });
-      setBaseline((currentBaseline) => {
-        return reconcileCaptureDraftWithGraph(currentBaseline, graph, previousGraph).draft;
-      });
+      setBaseline((b) => reconcileCaptureDraftWithGraph(b, graph, previousGraph).draft);
     }
     prevGraphRef.current = graph;
   }, [graph, lastExternalSyncSeq]);
 
   const requestClose = useCallback(() => {
-    if (!isDirtyRef.current) {
-      closeCapture();
-      return;
-    }
-    setPendingDismiss({ kind: "close" });
+    if (!isDirtyRef.current) closeCapture();
+    else setPendingDismiss({ kind: "close" });
   }, [closeCapture]);
 
   const requestOpenEntity = useCallback(
@@ -267,37 +232,56 @@ function QuickCaptureDrawerContent({
         titleInputRef.current?.focus();
         return;
       }
-
-      if (draft.entityType === "gate" && draft.unlockDate !== null) {
-        const dateRes = validateIsoDate(draft.unlockDate);
-        if (!dateRes.ok) {
-          setSubmitError("Unlock Date must be a valid YYYY-MM-DD date.");
-          return;
-        }
+      if (
+        draft.entityType === "gate" &&
+        draft.unlockDate !== null &&
+        !validateIsoDate(draft.unlockDate).ok
+      ) {
+        setSubmitError("Unlock Date must be a valid YYYY-MM-DD date.");
+        return;
       }
-
-      if (draft.entityType === "task" && draft.scheduledDate !== null) {
-        const dateRes = validateIsoDate(draft.scheduledDate);
-        if (!dateRes.ok) {
-          setSubmitError("Scheduled Date must be a valid YYYY-MM-DD date.");
-          return;
-        }
+      if (
+        draft.entityType === "task" &&
+        draft.scheduledDate !== null &&
+        !validateIsoDate(draft.scheduledDate).ok
+      ) {
+        setSubmitError("Scheduled Date must be a valid YYYY-MM-DD date.");
+        return;
       }
-
       if (
         (draft.entityType === "task" || draft.entityType === "gate") &&
-        draft.followUpDate !== null
+        draft.followUpDate !== null &&
+        !validateIsoDate(draft.followUpDate).ok
       ) {
-        const dateRes = validateIsoDate(draft.followUpDate);
-        if (!dateRes.ok) {
-          setSubmitError("Check-In Date must be a valid YYYY-MM-DD date.");
-          setMoreExpanded(true);
-          return;
-        }
+        setSubmitError("Check-In Date must be a valid YYYY-MM-DD date.");
+        setMoreExpanded(true);
+        return;
       }
 
       setTitleError(null);
       setIsSubmitting(true);
+
+      if (
+        mode === "save" &&
+        draft.entityType === "task" &&
+        draft.recurrence !== null &&
+        draft.alreadyDoneToday &&
+        draft.pendingContacts.length === 0 &&
+        !hasUnresolvedBlocker(graph, draft.blockedByIds)
+      ) {
+        const doneResult = await createRecurringTaskDoneToday({
+          ...buildDoneTodayCaptureInput(draft),
+          recurrence: draft.recurrence,
+        });
+        setIsSubmitting(false);
+        if (!doneResult.ok) {
+          setSubmitError(doneResult.message);
+          return;
+        }
+        captureContext.onSaved?.(doneResult.output.task.id, "task");
+        closeCapture();
+        return;
+      }
 
       const result = await commitAtomicGraphChange(
         (currentGraph, ctx, currentToday) =>
@@ -357,7 +341,7 @@ function QuickCaptureDrawerContent({
       }
 
       // Save & Add Another: reset manual overrides & inputs, preserve active tab + inherited context
-      const nextDraft = resetDraftForAddAnother(draft, captureContext, result.output.graph);
+      const nextDraft = resetDraftForAddAnother(draft, captureContext, result.output.graph, today);
       setDraft(nextDraft);
       setBaseline(nextDraft);
       setInlinePopover(null);
@@ -375,7 +359,16 @@ function QuickCaptureDrawerContent({
       });
       titleInputRef.current?.focus();
     },
-    [captureContext, closeCapture, commitAtomicGraphChange, draft, isSubmitting],
+    [
+      captureContext,
+      closeCapture,
+      commitAtomicGraphChange,
+      createRecurringTaskDoneToday,
+      draft,
+      graph,
+      isSubmitting,
+      today,
+    ],
   );
 
   const handleSubmitRef = useRef(handleSubmit);
@@ -404,7 +397,7 @@ function QuickCaptureDrawerContent({
   });
 
   const activeTabHint =
-    ENTITY_TABS.find((t) => t.id === draft.entityType)?.hint ??
+    CAPTURE_ENTITY_TABS.find((t) => t.id === draft.entityType)?.hint ??
     "A concrete action to do, buy, ask, or research";
 
   const sourceDiscoveryTask = useMemo(() => {
@@ -412,10 +405,7 @@ function QuickCaptureDrawerContent({
       return null;
     }
     const task = getOwnRecordValue(graph.tasks, draft.sourceTaskId);
-    if (task !== undefined && task.execution_type === "discovery") {
-      return task;
-    }
-    return null;
+    return task !== undefined && task.execution_type === "discovery" ? task : null;
   }, [draft.entityType, draft.sourceTaskId, graph.tasks]);
 
   const resolvedParentWarning = useMemo(
@@ -424,35 +414,30 @@ function QuickCaptureDrawerContent({
   );
 
   const duplicateContactOnContactTab = useMemo(() => {
-    if (draft.entityType !== "contact") {
-      return null;
-    }
+    if (draft.entityType !== "contact") return null;
     const normalized = draft.title.trim().toLowerCase();
-    if (normalized.length === 0) {
-      return null;
-    }
+    if (normalized.length === 0) return null;
     return (
       Object.values(graph.contacts).find((c) => c.name.trim().toLowerCase() === normalized) ?? null
     );
   }, [draft.entityType, draft.title, graph.contacts]);
 
   const indentedSpaces = useMemo(() => buildSpaceTreeOptions(graph), [graph]);
+  const sortedFixtures = useMemo(() => buildCaptureFixtureOptions(graph), [graph]);
 
   const sortedBundles = useMemo(
     () =>
-      Object.values(graph.bundles).sort((a, b) => {
-        const cmp = compareStringsDeterministic(a.title, b.title);
-        return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-      }),
+      Object.values(graph.bundles).sort(
+        (a, b) => compareStringsDeterministic(a.title, b.title) || compareIds(a.id, b.id),
+      ),
     [graph.bundles],
   );
 
   const sortedContacts = useMemo(
     () =>
-      Object.values(graph.contacts).sort((a, b) => {
-        const cmp = compareStringsDeterministic(a.name, b.name);
-        return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-      }),
+      Object.values(graph.contacts).sort(
+        (a, b) => compareStringsDeterministic(a.name, b.name) || compareIds(a.id, b.id),
+      ),
     [graph.contacts],
   );
 
@@ -690,7 +675,7 @@ function QuickCaptureDrawerContent({
           <div className={styles.body}>
             {/* 4-entity non-destructive tab switcher */}
             <div role="tablist" aria-label="Item type" className={styles.tablist}>
-              {ENTITY_TABS.map((tab) => {
+              {CAPTURE_ENTITY_TABS.map((tab) => {
                 const selected = draft.entityType === tab.id;
                 return (
                   <button
@@ -796,17 +781,22 @@ function QuickCaptureDrawerContent({
                 draft.pendingContacts.length > 0)) && (
               <div className={styles.contextChipsRow}>
                 {contextChips.map((chip) => (
-                  <span key={chip.key} className={styles.contextChip}>
+                  <span
+                    key={chip.key}
+                    className={`${styles.contextChip} ${chip.removable === false ? styles.contextChipReadOnly : ""}`}
+                  >
                     <Link2 size={13} aria-hidden="true" />
                     <span>{chip.label}</span>
-                    <button
-                      type="button"
-                      className={styles.chipRemoveButton}
-                      aria-label={`Remove ${chip.label}`}
-                      onClick={chip.onRemove}
-                    >
-                      <X size={14} aria-hidden="true" />
-                    </button>
+                    {chip.removable !== false ? (
+                      <button
+                        type="button"
+                        className={styles.chipRemoveButton}
+                        aria-label={`Remove ${chip.label}`}
+                        onClick={chip.onRemove}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </span>
                 ))}
 
@@ -845,7 +835,6 @@ function QuickCaptureDrawerContent({
               </div>
             )}
 
-            {/* Discovery task guardrail link (AC-1) */}
             {sourceDiscoveryTask !== null ? (
               <div className={styles.discoveryNotice} role="status">
                 <span>Adding follow-up steps? Use</span>
@@ -863,7 +852,6 @@ function QuickCaptureDrawerContent({
               </div>
             ) : null}
 
-            {/* Bundle-on-Gate calm guidance (AC-1) */}
             {showBundleOnGateGuidance ? (
               <div className={styles.noticeBanner} role="note">
                 Gates don&apos;t join a bundle directly. Save this gate first, then use{" "}
@@ -872,7 +860,6 @@ function QuickCaptureDrawerContent({
               </div>
             ) : null}
 
-            {/* Resolved parent warning (AC-5) */}
             {resolvedParentWarning !== null ? (
               <div className={styles.noticeBanner} role="alert">
                 {resolvedParentWarning}
@@ -922,6 +909,8 @@ function QuickCaptureDrawerContent({
 
       <CaptureLayer5Pickers
         activePicker={activePicker}
+        graph={graph}
+        today={today}
         draft={draft}
         setDraft={setDraft}
         previewGraph={previewBundle.previewGraph}
@@ -929,6 +918,7 @@ function QuickCaptureDrawerContent({
         blockedByOptions={blockedByOptions}
         sortedContacts={sortedContacts}
         indentedSpaces={indentedSpaces}
+        sortedFixtures={sortedFixtures}
         sortedBundles={sortedBundles}
         showInlineNewContact={showInlineNewContact}
         editingPendingContact={editingPendingContact}

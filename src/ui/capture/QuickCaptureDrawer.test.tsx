@@ -9,6 +9,7 @@ import {
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
   createSnapshotEnvelope,
   createSpace,
@@ -60,12 +61,20 @@ function createTestGraph(): {
   readonly taskId: EntityId;
   readonly discoveryTaskId: EntityId;
   readonly dependentTaskId: EntityId;
+  readonly fixtureId: EntityId;
 } {
   const ctx = makeCtx("fx");
   let g = createEmptyGraph();
 
   g = unwrap(createSpace(g, { id: "sp_bath", title: "Bath 1" }, ctx)).graph;
   g = unwrap(createSpace(g, { id: "sp_kitchen", title: "Kitchen" }, ctx)).graph;
+  g = unwrap(
+    createFixture(
+      g,
+      { id: "fx_fridge", title: "Fridge", space_id: "sp_kitchen", kind: "appliance" },
+      ctx,
+    ),
+  ).graph;
   g = unwrap(
     createBundle(g, { id: "bd_glass", title: "Glass Vendor Batch", kind: "vendor_quote" }, ctx),
   ).graph;
@@ -109,6 +118,7 @@ function createTestGraph(): {
     taskId: "tk_tile",
     discoveryTaskId: "tk_disc",
     dependentTaskId: "tk_gutter",
+    fixtureId: "fx_fridge",
   };
 }
 
@@ -982,5 +992,121 @@ describe("QuickCaptureDrawer", () => {
     });
     expect(screen.queryByText("Scheduled: May 15")).toBeNull();
     expect(screen.queryByText("Scheduled: May 20")).toBeNull();
+  });
+
+  it("AC-2, AC-3, AC-4: supports Repeat picker, Fixture picker with inherited room badge, and Already done today? atomic commit", async () => {
+    const user = userEvent.setup();
+    const { getApp, saveSpy } = await renderWithProvider({
+      isDesktop: false,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+    await user.type(screen.getByLabelText(/^Title/i), "Replace fridge water filter");
+
+    // Open Fixture picker directly from primary mobile chip row
+    await user.click(screen.getByRole("button", { name: /^Fixture/i }));
+    await user.click(screen.getByRole("button", { name: /Fridge · Kitchen/i }));
+    await user.click(screen.getByRole("button", { name: /Link 1 item/i }));
+
+    // Inherited room badge shown automatically without duplicate IN_SPACE
+    expect(screen.getByText(/Fixture: Fridge · Kitchen/i)).toBeInTheDocument();
+    expect(screen.getByText(/Room: Kitchen \(via fixture\)/i)).toBeInTheDocument();
+
+    // Open Repeat picker and pick Every 3 months (after done)
+    await user.click(screen.getByRole("button", { name: /^Repeat/i }));
+    await user.click(screen.getByRole("button", { name: "Every 3 months (after done)" }));
+
+    // Auto-date computed to today (Apr 10) and Already done today? toggle appears
+    expect(screen.getByRole("button", { name: /Scheduled: Apr 10/i })).toBeInTheDocument();
+    const alreadyDoneCheckbox = screen.getByLabelText(/Already done today\?/i);
+    await user.click(alreadyDoneCheckbox);
+
+    expect(screen.getByText(/Logs done today · Next due Jul 10/i)).toBeInTheDocument();
+    const noteInput = screen.getByLabelText(/Completion note/i);
+    await user.type(noteInput, "Model XWF filter");
+
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    const created = Object.values(getApp().graph.tasks).find(
+      (t) => t.title === "Replace fridge water filter",
+    );
+    expect(created).toBeDefined();
+    expect(created?.scheduled_date).toBe("2026-07-10");
+    expect(created?.recurrence).toEqual({
+      mode: "after_completion",
+      interval: 3,
+      unit: "month",
+    });
+    expect(
+      getApp().graph.edges.targets.some(
+        (e) => e.entity_id === created?.id && e.fixture_id === "fx_fridge",
+      ),
+    ).toBe(true);
+    expect(
+      getApp().graph.timeline.some(
+        (entry) =>
+          entry.entity_id === created?.id &&
+          entry.kind === "system" &&
+          entry.event.type === "occurrence_completed" &&
+          entry.event.note === "Model XWF filter",
+      ),
+    ).toBe(true);
+
+    // Atomic toast from createRecurringTaskDoneToday
+    const bar = screen.getByTestId("refinement-bar");
+    expect(within(bar).getByText(/Marked done · Next due Jul 10/i)).toBeInTheDocument();
+  });
+
+  it("AC-2: disables Repeat with visible inline mobile-safe guidance when pre-linked to FULFILLS and keeps Scheduled optional when blocked", async () => {
+    const user = userEvent.setup();
+    const { rerender: _r } = { rerender: null };
+    void _r;
+
+    const first = await renderWithProvider({
+      initialContext: { fulfillsDeliverableId: "dl_shower" },
+      isDesktop: false,
+    });
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+
+    expect(screen.getByRole("button", { name: /^Repeat/i })).toBeDisabled();
+    expect(
+      screen.getByText(
+        /Only regular tasks \(not tied to a renovation item or subtasks\) can repeat/i,
+      ),
+    ).toBeInTheDocument();
+    // Fixture chip hidden while FULFILLS is attached
+    expect(screen.queryByRole("button", { name: /^Fixture/i })).toBeNull();
+    void first;
+  });
+
+  it("AC-2, AC-3: consumes initialTitle, initialRecurrence, initialExecutionType, initialPriority, and fixtureIds from context", async () => {
+    const user = userEvent.setup();
+    await renderWithProvider({
+      initialContext: {
+        initialEntityType: "task",
+        initialTitle: "Clean dryer vent",
+        initialRecurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        initialExecutionType: "diy",
+        initialPriority: "P1",
+        fixtureIds: ["fx_fridge"],
+        sourceView: "focus_routines",
+      },
+      isDesktop: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+
+    expect(screen.getByLabelText(/^Title/i)).toHaveValue("Clean dryer vent");
+    expect(
+      screen.getByRole("button", { name: /Repeat: Every 6 months after done/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Priority: P1/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Type: DIY/i })).toBeInTheDocument();
+    expect(screen.getByText(/Fixture: Fridge · Kitchen/i)).toBeInTheDocument();
   });
 });

@@ -6,10 +6,8 @@ import {
   GitFork,
   Link2,
   MapPin,
-  MoreHorizontal,
   Pencil,
   RotateCcw,
-  Trash2,
 } from "lucide-react";
 import type React from "react";
 import {
@@ -34,6 +32,7 @@ import { describeBlockingReasons, ENTITY_TYPE_LABELS, PRIORITY_LABELS } from "..
 import { getLiveStatusPill } from "../../format/status";
 import { useCasaOpsApp } from "../../state/context";
 import styles from "../EntityInspectionDrawer.module.css";
+import { InspectorOverflowMenu, InspectorRecurringBanner } from "./InspectorRecurringBanner";
 import {
   type EntityChipRenderer,
   formatMonthDay,
@@ -112,7 +111,6 @@ export function InspectorHeaderAndBanners({
     onViewInGraph,
     openCapture,
     openBulkWireModal,
-    openDeleteEntityModal,
     openSpecsPreview,
     completeOrUnlock,
     setTaskOrDeliverableInProgress,
@@ -122,8 +120,6 @@ export function InspectorHeaderAndBanners({
     dismissCancellationReviewItem,
     dismissAllCancellationReviews,
     resumeDeferredTargets,
-    requestDeferEntity,
-    requestCancelEntity,
   } = useCasaOpsApp();
 
   // Inline disabled reason for blocked / containment-locked items
@@ -255,61 +251,18 @@ export function InspectorHeaderAndBanners({
     }
   }
 
+  const isRecurringTask = lookup.type === "task" && lookup.entity.recurrence !== null;
+
   const renderOverflowMenu = () => (
-    <div className={styles.overflowWrapper}>
-      <button
-        type="button"
-        className={styles.secondaryButton}
-        aria-label="More actions"
-        aria-haspopup="menu"
-        aria-expanded={isOverflowOpen}
-        onClick={() => setIsOverflowOpen((prev) => !prev)}
-      >
-        <MoreHorizontal size={18} aria-hidden="true" />
-      </button>
-      {isOverflowOpen && (
-        <div role="menu" className={styles.overflowMenu}>
-          {canDeferOrCancel && !isDirectlyDeferred && (
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.overflowMenuItem}
-              onClick={() => {
-                setIsOverflowOpen(false);
-                void requestDeferEntity(entityId);
-              }}
-            >
-              Pause (Defer)
-            </button>
-          )}
-          {canDeferOrCancel && (
-            <button
-              type="button"
-              role="menuitem"
-              className={`${styles.overflowMenuItem} ${styles.overflowMenuDanger}`}
-              onClick={() => {
-                setIsOverflowOpen(false);
-                void requestCancelEntity(entityId);
-              }}
-            >
-              Cancel
-            </button>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            className={`${styles.overflowMenuItem} ${styles.overflowMenuDanger}`}
-            onClick={() => {
-              setIsOverflowOpen(false);
-              openDeleteEntityModal(entityId);
-            }}
-          >
-            <Trash2 size={15} aria-hidden="true" />
-            <span>Delete {ENTITY_TYPE_LABELS[lookup.type]}</span>
-          </button>
-        </div>
-      )}
-    </div>
+    <InspectorOverflowMenu
+      entityId={entityId}
+      entityTypeLabel={ENTITY_TYPE_LABELS[lookup.type]}
+      canDeferOrCancel={canDeferOrCancel}
+      isDirectlyDeferred={isDirectlyDeferred}
+      isRecurringTask={isRecurringTask}
+      isOverflowOpen={isOverflowOpen}
+      setIsOverflowOpen={setIsOverflowOpen}
+    />
   );
 
   return (
@@ -574,7 +527,17 @@ export function InspectorHeaderAndBanners({
         )}
 
         {/* Blockable entity primary operational actions */}
-        {derivedNode !== null && (
+        {derivedNode !== null && isRecurringTask && lookup.type === "task" && (
+          <InspectorRecurringBanner
+            task={lookup.entity}
+            derivedTask={derivedTask}
+            isBusy={isBusy}
+            onApplyInitialSchedule={applyScheduledDate}
+            renderOverflowMenu={renderOverflowMenu}
+          />
+        )}
+
+        {derivedNode !== null && !isRecurringTask && (
           <>
             <div className={styles.actionBar}>
               {isResolved ? (
@@ -980,7 +943,7 @@ export function InspectorHeaderAndBanners({
         </section>
       )}
 
-      {isDirectlyDeferred && (
+      {isDirectlyDeferred && !isRecurringTask && (
         <section aria-label="Paused status" className={`${styles.banner} ${styles.bannerWarning}`}>
           <h3 className={styles.bannerTitle}>
             Paused (Deferred)

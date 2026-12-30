@@ -22,6 +22,7 @@ import { InspectorContactSection } from "./inspector/InspectorContactSection";
 import { InspectorDeletedRecovery } from "./inspector/InspectorDeletedRecovery";
 import { InspectorDetailsSection } from "./inspector/InspectorDetailsSection";
 import { InspectorHeaderAndBanners } from "./inspector/InspectorHeaderAndBanners";
+import { InspectorMaintenanceHistory } from "./inspector/InspectorMaintenanceHistory";
 import { InspectorRelationshipsSection } from "./inspector/InspectorRelationshipsSection";
 import {
   InspectorFixtureSection,
@@ -489,30 +490,20 @@ export function EntityInspectionDrawer({
     if (descEditor === null || isBusy) return;
     setIsBusy(true);
     try {
-      let ok = false;
       const patch = { description: descEditor.draft };
-      switch (lookup.type) {
-        case "space":
-          ok = await updateSpaceFields(entityId, patch);
-          break;
-        case "gate":
-          ok = await updateGateFields(entityId, patch);
-          break;
-        case "deliverable":
-          ok = await updateDeliverableFields(entityId, patch);
-          break;
-        case "task":
-          ok = await updateTaskFields(entityId, patch);
-          break;
-        case "bundle":
-          ok = await updateBundleFields(entityId, patch);
-          break;
-        case "contact":
-          break;
-      }
-      if (ok) {
-        setDescEditor(null);
-      }
+      const ok =
+        lookup.type === "space"
+          ? await updateSpaceFields(entityId, patch)
+          : lookup.type === "gate"
+            ? await updateGateFields(entityId, patch)
+            : lookup.type === "deliverable"
+              ? await updateDeliverableFields(entityId, patch)
+              : lookup.type === "task"
+                ? await updateTaskFields(entityId, patch)
+                : lookup.type === "bundle"
+                  ? await updateBundleFields(entityId, patch)
+                  : false;
+      if (ok) setDescEditor(null);
     } finally {
       setIsBusy(false);
     }
@@ -523,8 +514,7 @@ export function EntityInspectionDrawer({
     if (notesEditor === null || lookup.type !== "bundle" || isBusy) return;
     setIsBusy(true);
     try {
-      const ok = await updateBundleFields(entityId, { notes: notesEditor.draft });
-      if (ok) {
+      if (await updateBundleFields(entityId, { notes: notesEditor.draft })) {
         setNotesEditor(null);
       }
     } finally {
@@ -537,13 +527,7 @@ export function EntityInspectionDrawer({
     if (contactEditor === null || lookup.type !== "contact" || isBusy) return;
     setIsBusy(true);
     try {
-      const ok = await updateContactFields(entityId, {
-        role_or_trade: contactEditor.draft.role_or_trade,
-        phone: contactEditor.draft.phone,
-        email: contactEditor.draft.email,
-        notes: contactEditor.draft.notes,
-      });
-      if (ok) {
+      if (await updateContactFields(entityId, contactEditor.draft)) {
         setContactEditor(null);
       }
     } finally {
@@ -606,74 +590,55 @@ export function EntityInspectionDrawer({
     mode: Exclude<RelationshipPickerMode, "parent_of">,
     commit: RelationshipPickerCommit,
   ): Promise<boolean> => {
-    const edges: BatchRelationshipEdge[] = [];
-    for (const candId of commit.candidateIds) {
+    const mapEdge = (candId: EntityId): BatchRelationshipEdge => {
       switch (mode) {
         case "blocked_by":
-          edges.push({ kind: "depends_on", fromId: entityId, toId: candId });
-          break;
+          return { kind: "depends_on", fromId: entityId, toId: candId };
         case "blocks_unlocks":
-          edges.push({ kind: "depends_on", fromId: candId, toId: entityId });
-          break;
+          return { kind: "depends_on", fromId: candId, toId: entityId };
         case "work_to_deliver":
-          edges.push({ kind: "fulfills", taskId: candId, deliverableId: entityId });
-          break;
+          return { kind: "fulfills", taskId: candId, deliverableId: entityId };
         case "delivers":
-          edges.push({ kind: "fulfills", taskId: entityId, deliverableId: candId });
-          break;
+          return { kind: "fulfills", taskId: entityId, deliverableId: candId };
         case "actions_pushing_gate":
-          edges.push({ kind: "advances", taskId: candId, gateId: entityId });
-          break;
+          return { kind: "advances", taskId: candId, gateId: entityId };
         case "pushes":
-          edges.push({ kind: "advances", taskId: entityId, gateId: candId });
-          break;
+          return { kind: "advances", taskId: entityId, gateId: candId };
         case "in_space":
-          edges.push({ kind: "in_space", entityId, spaceId: candId });
-          break;
+          return { kind: "in_space", entityId, spaceId: candId };
         case "in_bundle":
-          edges.push({ kind: "in_bundle", entityId, bundleId: candId });
-          break;
+          return { kind: "in_bundle", entityId, bundleId: candId };
         case "bundle_members":
-          edges.push({ kind: "in_bundle", entityId: candId, bundleId: entityId });
-          break;
+          return { kind: "in_bundle", entityId: candId, bundleId: entityId };
       }
-    }
-    for (const override of commit.blockedByOverrides) {
-      edges.push({
-        kind: "depends_on",
-        fromId: override.deliverableId,
-        toId: override.taskId,
-      });
-    }
+    };
+    const edges: BatchRelationshipEdge[] = [
+      ...commit.candidateIds.map(mapEdge),
+      ...commit.blockedByOverrides.map(
+        (o): BatchRelationshipEdge => ({
+          kind: "depends_on",
+          fromId: o.deliverableId,
+          toId: o.taskId,
+        }),
+      ),
+    ];
 
-    if (edges.length === 0) {
-      return true;
-    }
+    if (edges.length === 0) return true;
 
-    if (edges.length === 1) {
+    if (edges.length === 1 && edges[0] !== undefined) {
       const only = edges[0];
-      if (only !== undefined) {
-        let ok = false;
-        switch (only.kind) {
-          case "depends_on":
-            ok = await addDependencyEdge(only.fromId, only.toId);
-            break;
-          case "fulfills":
-            ok = await addFulfillsEdge(only.taskId, only.deliverableId);
-            break;
-          case "advances":
-            ok = await addAdvancesEdge(only.taskId, only.gateId);
-            break;
-          case "in_space":
-            ok = await addInSpaceEdge(only.entityId, only.spaceId);
-            break;
-          case "in_bundle":
-            ok = await addInBundleEdge(only.entityId, only.bundleId);
-            break;
-        }
-        if (ok) setActivePicker(null);
-        return ok;
-      }
+      const ok =
+        only.kind === "depends_on"
+          ? await addDependencyEdge(only.fromId, only.toId)
+          : only.kind === "fulfills"
+            ? await addFulfillsEdge(only.taskId, only.deliverableId)
+            : only.kind === "advances"
+              ? await addAdvancesEdge(only.taskId, only.gateId)
+              : only.kind === "in_space"
+                ? await addInSpaceEdge(only.entityId, only.spaceId)
+                : await addInBundleEdge(only.entityId, only.bundleId);
+      if (ok) setActivePicker(null);
+      return ok;
     }
 
     const count = edges.length;
@@ -746,12 +711,28 @@ export function EntityInspectionDrawer({
 
   const applyScheduledDate = async (nextDate: IsoDate | null) => {
     if (lookup.type !== "task") return;
-    const taskTitle = lookup.entity.title;
+    const taskEntity = lookup.entity;
+    const taskTitle = taskEntity.title;
+    const snappedRecurrence =
+      nextDate !== null &&
+      taskEntity.scheduled_date === null &&
+      taskEntity.recurrence !== null &&
+      taskEntity.recurrence.mode === "fixed_calendar"
+        ? { ...taskEntity.recurrence, anchor_date: nextDate }
+        : undefined;
     setIsBusy(true);
     try {
       await commitAtomicGraphChange(
         (currentGraph, ctx) =>
-          updateTask(currentGraph, entityId, { scheduled_date: nextDate }, ctx),
+          updateTask(
+            currentGraph,
+            entityId,
+            {
+              scheduled_date: nextDate,
+              ...(snappedRecurrence !== undefined ? { recurrence: snappedRecurrence } : {}),
+            },
+            ctx,
+          ),
         () => {
           const label =
             nextDate !== null
@@ -988,6 +969,7 @@ export function EntityInspectionDrawer({
           <InspectorDetailsSection
             entityId={entityId}
             lookup={lookup}
+            derivedTask={derivedTask}
             derivedGate={derivedGate}
             isResolved={isResolved}
             isBusy={isBusy}
@@ -1015,10 +997,12 @@ export function EntityInspectionDrawer({
             applyScheduledDate={applyScheduledDate}
           />
 
-          {/* Extension Slot */}
+          {lookup.type === "task" && derivedTask?.has_occurrence_history === true && (
+            <InspectorMaintenanceHistory taskId={entityId} isBusy={isBusy} />
+          )}
+
           {extraSectionsSlot?.(entityId)}
 
-          {/* Full Append-Only Activity Timeline (non-Contact entities; Contact has elevated timeline above Completed) */}
           {lookup.type !== "contact" && (
             <section ref={activitySectionRef} className={styles.section}>
               <h3 className={styles.sectionTitle}>Activity Timeline</h3>

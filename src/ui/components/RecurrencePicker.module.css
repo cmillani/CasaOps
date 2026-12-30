@@ -1,0 +1,291 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-elevated);
+  color: var(--color-ink);
+}
+
+.disabledNotice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-status-blocked-border);
+  background: var(--color-status-blocked-bg);
+  color: var(--color-status-blocked-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sectionLabel {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.presetButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.presetButtonActive {
+  border-color: var(--color-status-routine-border);
+  background: var(--color-status-routine-bg);
+  color: var(--color-status-routine-ink);
+}
+
+.presetButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.presetButton:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.modeGroup {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+@media (min-width: 520px) {
+  .modeGroup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.modeButton {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--touch-target-min);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.modeButtonActive {
+  border-color: var(--color-status-routine-border);
+  background: var(--color-status-routine-bg);
+  color: var(--color-status-routine-ink);
+}
+
+.modeButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.modeButton:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.modeTitle {
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.modeHelper {
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+  line-height: 1.35;
+}
+
+.modeButtonActive .modeHelper {
+  color: var(--color-status-routine-ink);
+}
+
+.intervalRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.inlineText {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.stepperGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.stepperButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.stepperButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.stepperButton:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.numberInput {
+  width: 68px;
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.select {
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.weekdayGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(var(--touch-target-min), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+@media (min-width: 520px) {
+  .weekdayGrid {
+    grid-template-columns: repeat(7, minmax(var(--touch-target-min), 1fr));
+  }
+}
+
+.weekdayButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weekdayButtonActive {
+  border-color: var(--color-status-routine-border);
+  background: var(--color-status-routine-bg);
+  color: var(--color-status-routine-ink);
+}
+
+.weekdayButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.weekdayButton:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.presetButton:focus-visible,
+.modeButton:focus-visible,
+.stepperButton:focus-visible,
+.weekdayButton:focus-visible,
+.numberInput:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.anchorRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.helperNote {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+  line-height: 1.4;
+}
+
+.previewBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-status-routine-border);
+  background: var(--color-status-routine-bg);
+  color: var(--color-status-routine-ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.previewText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

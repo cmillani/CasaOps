@@ -15,12 +15,44 @@ import type { PrecedenceCandidateOption } from "../precedence/PrecedenceCandidat
 import type { CaptureContext } from "../state/context";
 import { type CaptureDraft, makeInheritedKey } from "./quickCaptureLogic";
 
-export type ActiveLayer5Picker = "contact" | "space" | "bundle" | "blocked_by" | null;
-export type ActiveInlinePopover = "priority" | "type" | "scheduled" | null;
+import type { CaptureEntityType } from "./types";
+
+export type ActiveLayer5Picker = "contact" | "space" | "fixture" | "bundle" | "blocked_by" | null;
+export type ActiveInlinePopover = "priority" | "type" | "scheduled" | "repeat" | null;
+
+export const CAPTURE_ENTITY_TABS: readonly {
+  readonly id: CaptureEntityType;
+  readonly label: string;
+  readonly hint: string;
+}[] = [
+  { id: "task", label: "Task", hint: "A concrete action to do, buy, ask, or research" },
+  {
+    id: "deliverable",
+    label: "Deliverable",
+    hint: "A physical outcome or installation to exist in the house",
+  },
+  {
+    id: "gate",
+    label: "Gate",
+    hint: "An external blocker, approval, or future calendar unlock date",
+  },
+  { id: "contact", label: "Contact", hint: "A vendor, contractor, utility provider, or helper" },
+];
+
+export function buildCaptureFixtureOptions(graph: CasaOpsGraph) {
+  return Object.values(graph.fixtures)
+    .map((fixture) => ({
+      id: fixture.id,
+      title: fixture.title,
+      spaceTitle: getOwnRecordValue(graph.spaces, fixture.space_id)?.title ?? null,
+    }))
+    .sort((a, b) => compareStringsDeterministic(a.title, b.title) || compareIds(a.id, b.id));
+}
 
 export interface CaptureContextChip {
   readonly key: string;
   readonly label: string;
+  readonly removable?: boolean;
   readonly onRemove: () => void;
 }
 
@@ -202,7 +234,46 @@ export function buildCaptureContextChips(
   }
 
   if (draft.entityType === "task") {
-    if (draft.fulfillsDeliverableId !== null) {
+    if (draft.fulfillsDeliverableId === null) {
+      const inheritedFixtureSpaceIds = new Set<EntityId>();
+      for (const fixtureId of draft.fixtureIds) {
+        const fixture = getOwnRecordValue(graph.fixtures, fixtureId);
+        if (fixture === undefined) continue;
+        const spaceTitle = getOwnRecordValue(graph.spaces, fixture.space_id)?.title ?? null;
+        const displayLabel =
+          spaceTitle !== null
+            ? `Fixture: ${fixture.title} · ${spaceTitle}`
+            : `Fixture: ${fixture.title}`;
+        chips.push({
+          key: `fixture:${fixtureId}`,
+          label: displayLabel,
+          onRemove: () => {
+            setDraft((prev) => ({
+              ...prev,
+              fixtureIds: prev.fixtureIds.filter((id) => id !== fixtureId),
+              removedInheritedKeys: captureContext.fixtureIds?.includes(fixtureId)
+                ? [...prev.removedInheritedKeys, makeInheritedKey("fixture", fixtureId)]
+                : prev.removedInheritedKeys,
+            }));
+          },
+        });
+        if (!draft.spaceIds.includes(fixture.space_id)) {
+          inheritedFixtureSpaceIds.add(fixture.space_id);
+        }
+      }
+      for (const inheritedSpaceId of inheritedFixtureSpaceIds) {
+        const spaceTitle = getOwnRecordValue(graph.spaces, inheritedSpaceId)?.title;
+        if (spaceTitle === undefined) continue;
+        chips.push({
+          key: `fixture-room:${inheritedSpaceId}`,
+          label: `Room: ${spaceTitle} (via fixture)`,
+          removable: false,
+          onRemove: () => undefined,
+        });
+      }
+    }
+
+    if (draft.recurrence === null && draft.fulfillsDeliverableId !== null) {
       const delivId = draft.fulfillsDeliverableId;
       const title = getEntityTitle(graph, delivId);
       if (title !== null) {
@@ -223,7 +294,7 @@ export function buildCaptureContextChips(
       }
     }
 
-    if (draft.prerequisiteForDeliverableId !== null) {
+    if (draft.recurrence === null && draft.prerequisiteForDeliverableId !== null) {
       const delivId = draft.prerequisiteForDeliverableId;
       const title = getEntityTitle(graph, delivId);
       if (title !== null) {
@@ -244,7 +315,7 @@ export function buildCaptureContextChips(
       }
     }
 
-    if (draft.advancesGateId !== null) {
+    if (draft.recurrence === null && draft.advancesGateId !== null) {
       const gateId = draft.advancesGateId;
       const title = getEntityTitle(graph, gateId);
       if (title !== null) {
@@ -265,7 +336,7 @@ export function buildCaptureContextChips(
       }
     }
 
-    if (draft.parentTaskId !== null) {
+    if (draft.recurrence === null && draft.parentTaskId !== null) {
       const parentId = draft.parentTaskId;
       const title = getEntityTitle(graph, parentId);
       if (title !== null) {
