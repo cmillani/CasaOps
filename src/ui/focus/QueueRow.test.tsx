@@ -457,4 +457,40 @@ describe("QueueRow", () => {
     expect(pausedSched).toHaveAttribute("data-tone", "neutral");
     expect(pausedFollowUp).toHaveAttribute("data-tone", "neutral");
   });
+
+  it("AC-6: displays repeat schedule pill and Needs due date chip for recurring tasks", () => {
+    restoreViewport = mockViewport("desktop");
+    const ts = DEFAULT_NOW;
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_rec: {
+          id: "tk_rec",
+          title: "Replace HVAC Filter",
+          status: "todo",
+          priority: "P2",
+          execution_type: "diy",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: null,
+          recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+          description: "",
+          created_at: ts,
+          updated_at: ts,
+        },
+      },
+    };
+    const ctx = createMockAppContext({ graph, today: "2026-04-10" });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <QueueRow entityId="tk_rec" dateContext="do-now" actions={null} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByText("Every 3 months after done")).toBeInTheDocument();
+    const needsChip = screen.getByText("Needs due date");
+    expect(needsChip).toHaveAttribute("data-tone", "nudge");
+  });
 });

@@ -133,7 +133,7 @@
 .modeTablist {
   display: flex;
   align-items: stretch;
-  gap: 0.375rem;
+  gap: 0.25rem;
   padding: 0.25rem;
   border-radius: 0.75rem;
   background: var(--color-surface-subtle);
@@ -149,23 +149,36 @@
   align-items: center;
   align-content: center;
   justify-content: center;
-  gap: 0.375rem;
-  padding: 0.4rem 0.75rem;
+  gap: 0.25rem;
+  padding: 0.4rem 0.35rem;
   border: none;
   border-radius: 0.55rem;
   background: transparent;
   color: var(--color-ink-muted);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
+}
+
+@media (min-width: 480px) {
+  .modeTablist {
+    gap: 0.375rem;
+  }
+
+  .modeTab {
+    gap: 0.375rem;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.9rem;
+  }
 }
 
 .calendarBadge {
   display: inline-flex;
   align-items: center;
-  padding: 0.125rem 0.45rem;
+  max-width: 100%;
+  padding: 0.125rem 0.4rem;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   white-space: nowrap;
 }

@@ -8,6 +8,7 @@ import {
   type IsoDate,
   type RootBlocker,
 } from "../../domain";
+import { RoutineCatchUpPopover } from "../components/RoutineCatchUpPopover";
 import { formatShortDate } from "../format/dates";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./BlockedSegment.module.css";
@@ -76,8 +77,10 @@ export function BlockedSegment(): React.JSX.Element {
     updateFocusSession,
     inspectEntity,
     resumeDeferredTargets,
+    resumeOrReopenRoutine,
   } = useCasaOpsApp();
   const [expandedBlockersForId, setExpandedBlockersForId] = useState<EntityId | null>(null);
+  const [resumeCatchUpTaskId, setResumeCatchUpTaskId] = useState<EntityId | null>(null);
 
   const activeFilterCount = countActiveFilters(focusSession.blocked);
   const commonFilterCount =
@@ -106,6 +109,9 @@ export function BlockedSegment(): React.JSX.Element {
       },
     }));
   };
+
+  const resumeCatchUpTask =
+    resumeCatchUpTaskId !== null ? getOwnRecordValue(graph.tasks, resumeCatchUpTaskId) : undefined;
 
   return (
     <div className={styles.container}>
@@ -340,7 +346,15 @@ export function BlockedSegment(): React.JSX.Element {
                               type="button"
                               className={styles.actionPrimary}
                               onClick={() => {
-                                void resumeDeferredTargets([entry.entity_id]);
+                                if (
+                                  task !== undefined &&
+                                  task.recurrence !== null &&
+                                  (task.scheduled_date === null || task.scheduled_date < today)
+                                ) {
+                                  setResumeCatchUpTaskId(task.id);
+                                } else {
+                                  void resumeDeferredTargets([entry.entity_id]);
+                                }
                               }}
                             >
                               Resume
@@ -396,6 +410,19 @@ export function BlockedSegment(): React.JSX.Element {
             )
           ) : null}
         </section>
+      ) : null}
+
+      {resumeCatchUpTask !== undefined ? (
+        <RoutineCatchUpPopover
+          task={resumeCatchUpTask}
+          today={today}
+          mode="resume"
+          onConfirm={(scheduledDate) => {
+            void resumeOrReopenRoutine(resumeCatchUpTask.id, scheduledDate);
+            setResumeCatchUpTaskId(null);
+          }}
+          onClose={() => setResumeCatchUpTaskId(null)}
+        />
       ) : null}
     </div>
   );

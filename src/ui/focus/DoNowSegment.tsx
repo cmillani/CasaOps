@@ -12,6 +12,11 @@ import { hasReachableContactChannel } from "../format/contacts";
 import { formatUnlockDate } from "../format/dates";
 import { WAITING_ON_PAUSED_WORK_LABEL } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import {
+  DoNowPrimaryActions,
+  getResolvedPrerequisiteCaption,
+  UpcomingRoutinesFooter,
+} from "./DoNowRoutineHelpers";
 import styles from "./DoNowSegment.module.css";
 import { FilterBar } from "./FilterBar";
 import { clearDoNowFilters, countActiveFilters, filterDoNowIds } from "./filters";
@@ -26,24 +31,17 @@ function resolveResumeTargets(
   derived: DerivedGraphState,
 ): readonly EntityId[] {
   const seen = new Set<EntityId>();
-  const targets: EntityId[] = [];
-
   for (const stepId of deferredIds) {
     const task = getOwnRecordValue(graph.tasks, stepId);
-    const stepTargets: readonly EntityId[] =
-      task !== undefined && task.status === "deferred"
+    const stepTargets =
+      task?.status === "deferred"
         ? [stepId]
         : (getOwnRecordValue(derived.tasks, stepId)?.deferred_via_ids ?? []);
-
     for (const targetId of stepTargets) {
-      if (!seen.has(targetId)) {
-        seen.add(targetId);
-        targets.push(targetId);
-      }
+      seen.add(targetId);
     }
   }
-
-  return targets;
+  return [...seen];
 }
 
 function getContactActionKind(
@@ -97,6 +95,8 @@ export function DoNowSegment({
     focusSession,
     updateFocusSession,
     completeOrUnlock,
+    completeRecurringTask,
+    updateTaskFields,
     handOffEntity,
     openCapture,
     openDiscoveryExpansion,
@@ -105,6 +105,7 @@ export function DoNowSegment({
     dismissCancellationReviewItem,
     inspectEntity,
     navigateFocusSegment,
+    navigateFocusRoutines,
     openQuickSearch,
   } = useCasaOpsApp();
   const isDesktop = useIsDesktop();
@@ -132,30 +133,21 @@ export function DoNowSegment({
     if (explicit !== undefined) {
       return explicit;
     }
-    if (!isDesktop && totalStripItems > 4 && key !== firstNonEmptyStrip) {
-      return true;
-    }
-    return false;
+    return !isDesktop && totalStripItems > 4 && key !== firstNonEmptyStrip;
   };
 
   const toggleStripCollapsed = (key: StripKey) => {
     const nextCollapsed = !isStripCollapsed(key);
     updateFocusSession((prev) => ({
       ...prev,
-      stripCollapsed: {
-        ...prev.stripCollapsed,
-        [key]: nextCollapsed,
-      },
+      stripCollapsed: { ...prev.stripCollapsed, [key]: nextCollapsed },
     }));
   };
 
   const toggleStripShowAll = (key: StripKey) => {
     updateFocusSession((prev) => ({
       ...prev,
-      expandedStrips: {
-        ...prev.expandedStrips,
-        [key]: !prev.expandedStrips[key],
-      },
+      expandedStrips: { ...prev.expandedStrips, [key]: !prev.expandedStrips[key] },
     }));
   };
 
@@ -185,21 +177,25 @@ export function DoNowSegment({
 
   const readyCollapsed = isStripCollapsed("ready");
   const visibleReady = focusSession.expandedStrips.ready ? readyItems : readyItems.slice(0, 3);
-
   const needsCollapsed = isStripCollapsed("needsNextAction");
   const visibleNeeds = focusSession.expandedStrips.needsNextAction
     ? needsItems
     : needsItems.slice(0, 3);
-
   const reviewCollapsed = isStripCollapsed("review");
   const visibleReview = focusSession.expandedStrips.review ? reviewItems : reviewItems.slice(0, 3);
 
   const renderActionableRow = (entityId: EntityId): React.JSX.Element => {
     const isGate = getOwnRecordValue(graph.gates, entityId) !== undefined;
     const task = getOwnRecordValue(graph.tasks, entityId);
+    const derivedTask = getOwnRecordValue(derived.tasks, entityId);
     const isEligibleDiscovery =
       task !== undefined && task.execution_type === "discovery" && task.status !== "canceled";
     const contactAction = getContactActionKind(entityId, isGate, graph, derived);
+    const needsSchedule = derivedTask?.recurring_urgency === "needs_schedule";
+    const routineSubtitle =
+      task !== undefined && task.recurrence !== null && needsSchedule
+        ? (getResolvedPrerequisiteCaption(entityId, graph) ?? undefined)
+        : undefined;
 
     return (
       <div key={entityId} data-testid="actionable-row">
@@ -207,17 +203,20 @@ export function DoNowSegment({
           entityId={entityId}
           showUnlockSingle={focusSession.doNow.sortMode === "most_unlocks_first"}
           dateContext="do-now"
+          subtitle={routineSubtitle}
           actions={
             <>
-              <button
-                type="button"
-                className={styles.actionPrimary}
-                onClick={() => {
-                  void completeOrUnlock(entityId);
-                }}
-              >
-                {isGate ? "Unlock" : "Done"}
-              </button>
+              <DoNowPrimaryActions
+                entityId={entityId}
+                taskTitle={task?.title ?? entityId}
+                isGate={isGate}
+                recurrence={task?.recurrence ?? null}
+                needsSchedule={needsSchedule}
+                today={today}
+                onCompleteOrUnlock={completeOrUnlock}
+                onCompleteRecurring={completeRecurringTask}
+                onSetDueDate={(id, date) => updateTaskFields(id, { scheduled_date: date })}
+              />
               <button
                 type="button"
                 className={styles.actionSecondary}
@@ -242,10 +241,7 @@ export function DoNowSegment({
                   type="button"
                   className={styles.actionSecondary}
                   onClick={() =>
-                    onOpenQuickContact({
-                      entityId,
-                      entityType: isGate ? "gate" : "task",
-                    })
+                    onOpenQuickContact({ entityId, entityType: isGate ? "gate" : "task" })
                   }
                 >
                   Contact
@@ -255,12 +251,7 @@ export function DoNowSegment({
                 <button
                   type="button"
                   className={styles.actionSecondary}
-                  onClick={() =>
-                    onOpenQuickContact({
-                      entityId,
-                      entityType: "task",
-                    })
-                  }
+                  onClick={() => onOpenQuickContact({ entityId, entityType: "task" })}
                 >
                   Vendors ({contactAction.count})
                 </button>
@@ -805,6 +796,11 @@ export function DoNowSegment({
             </div>
           </div>
         )}
+
+        <UpcomingRoutinesFooter
+          count={derived.queues.upcoming_routines.length}
+          onViewRoutines={() => navigateFocusRoutines()}
+        />
 
         {resolvedCount > 0 ? (
           <div className={styles.footerRow}>

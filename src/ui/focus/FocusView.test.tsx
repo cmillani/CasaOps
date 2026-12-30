@@ -475,13 +475,17 @@ describe("FocusView", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    const modeTablist = screen.getByRole("tablist", { name: /Focus mode/i });
+    const modeTablist = screen.getByRole("tablist", { name: /Focus views/i });
     expect(modeTablist).toBeInTheDocument();
 
     const queuesTab = screen.getByRole("tab", { name: "Queues" });
     const calendarTab = screen.getByRole("tab", { name: /Calendar, 1 overdue/i });
+    const routinesTab = screen.getByRole("tab", { name: "Routines" });
     expect(queuesTab).toHaveAttribute("aria-selected", "true");
     expect(calendarTab).toHaveAttribute("aria-selected", "false");
+    expect(routinesTab).toHaveAttribute("aria-selected", "false");
+    // Routines tab is intentionally badge-free
+    expect(routinesTab.textContent).toBe("Routines");
 
     // DailyReminderBanner appears in Queues mode
     expect(screen.getByRole("region", { name: /Daily reminder summary/i })).toBeInTheDocument();
@@ -529,5 +533,56 @@ describe("FocusView", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Queues" }));
     expect(navigateFocusQueues).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires badge-free Routines tab to navigateFocusRoutines and renders RoutinesView in routines mode (AC-7)", () => {
+    restoreViewport = mockViewport("desktop");
+    const graph = buildFocusBadgeGraph();
+    const navigateFocusRoutines = vi.fn();
+
+    const queuesCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      navigateFocusRoutines,
+    });
+
+    const { rerender } = render(
+      <CasaOpsAppContext.Provider value={queuesCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const routinesTab = screen.getByRole("tab", { name: "Routines" });
+    expect(routinesTab.textContent).toBe("Routines");
+    fireEvent.click(routinesTab);
+    expect(navigateFocusRoutines).toHaveBeenCalledTimes(1);
+
+    const routinesCtx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      navigateFocusRoutines,
+      route: {
+        pillar: "focus",
+        focusMode: "routines",
+        focusSegment: "waiting",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+    });
+
+    rerender(
+      <CasaOpsAppContext.Provider value={routinesCtx}>
+        <FocusView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    expect(screen.getByRole("tab", { name: "Routines" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Routines" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: /Daily reminder summary/i }),
+    ).not.toBeInTheDocument();
   });
 });

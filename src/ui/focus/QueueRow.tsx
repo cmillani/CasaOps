@@ -14,6 +14,7 @@ import { computeScheduleConflict } from "../../domain/calendar";
 import { type DateTone, diffIsoDays, formatCheckInDate, formatShortDate } from "../format/dates";
 import { ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS, formatPriorityTooltip } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
+import { RoutineSchedulePill } from "./DoNowRoutineHelpers";
 import styles from "./QueueRow.module.css";
 
 export interface QueueRowProps {
@@ -429,6 +430,17 @@ export function QueueRow({
   if (isDeferredDisplay) {
     dateChips.push(...resolveDeferredDateChips(entityId, graph, today));
   } else {
+    if (
+      task !== undefined &&
+      task.recurrence !== null &&
+      derivedTask?.recurring_urgency === "needs_schedule"
+    ) {
+      dateChips.push({
+        key: "needs-schedule",
+        text: "Needs due date",
+        tone: "nudge",
+      });
+    }
     const scheduledChip = resolveScheduledChip(entityId, graph, derived, today);
     if (scheduledChip !== null) {
       dateChips.push(scheduledChip);
@@ -465,6 +477,9 @@ export function QueueRow({
               {EXECUTION_TYPE_LABELS[task?.execution_type ?? "tbd"]}
             </span>
           )}
+          {task !== undefined && task.recurrence !== null ? (
+            <RoutineSchedulePill recurrence={task.recurrence} />
+          ) : null}
           {showUnlocks ? (
             <span className={styles.unlocksBadge}>Unlocks {derivedNode.blast_radius.total}</span>
           ) : null}

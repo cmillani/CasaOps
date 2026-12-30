@@ -116,17 +116,20 @@ test.describe("Reminders & Calendar End-to-End Flows (#18)", () => {
     const reminderBanner = page.getByRole("region", { name: /Daily reminder summary/i });
     await expect(reminderBanner).toBeVisible();
 
-    // Equal tab heights on Queues | Calendar even with multi-word CalendarToggleBadge on 360px mobile
+    // Equal tab heights on Queues | Calendar | Routines even with multi-word CalendarToggleBadge on 360px mobile
     const tabHeights = await page.evaluate(() => {
-      const modeTablist = document.querySelector('[role="tablist"][aria-label="Focus mode"]');
+      const modeTablist = document.querySelector('[role="tablist"][aria-label="Focus views"]');
       if (!modeTablist) return null;
       const tabs = Array.from(modeTablist.querySelectorAll('[role="tab"]'));
       return tabs.map((tab) => tab.getBoundingClientRect().height);
     });
     expect(tabHeights).not.toBeNull();
-    expect(tabHeights?.length).toBe(2);
+    expect(tabHeights?.length).toBe(3);
     if (tabHeights !== null) {
-      expect(Math.abs((tabHeights[0] ?? 0) - (tabHeights[1] ?? 0))).toBeLessThanOrEqual(1);
+      const first = tabHeights[0] ?? 0;
+      for (const h of tabHeights) {
+        expect(Math.abs(first - h)).toBeLessThanOrEqual(1);
+      }
     }
 
     // Switch to Calendar -> DailyReminderBanner hides

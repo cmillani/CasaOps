@@ -33,6 +33,7 @@ import {
   type StorageAdapter,
   type StorageError,
 } from "../../storage";
+import { OccurrenceNotePopoverHost } from "../components/OccurrenceNotePopover";
 import {
   type ExploreUiSessionState,
   loadExploreSessionState,
@@ -93,8 +94,13 @@ import { useBackupAndStorageActions } from "./useBackupAndStorageActions";
 import { useBlueprintActions } from "./useBlueprintActions";
 import { useCalendarAndReminderActions } from "./useCalendarAndReminderActions";
 import { useEntityCrudActions } from "./useEntityCrudActions";
+import { useRecurrenceActions } from "./useRecurrenceActions";
 import { useTodayDate } from "./useTodayDate";
 import { useWorkflowActions } from "./useWorkflowActions";
+
+function clearRefinementUndoFlags(state: RefinementState): RefinementState {
+  return { ...state, canUndo: false, undoLabel: null, canUndoNote: false, flipUndoLabel: null };
+}
 
 export interface CasaOpsAppProviderProps {
   readonly dependencies: CasaOpsRuntimeDependencies;
@@ -253,18 +259,13 @@ export function CasaOpsAppProvider({
 
   const sweepOrphanedMedia = useCallback(async () => {
     const targetGraph = effectiveGraphRef.current;
-    const retainedIds = new Set<EntityId>(pendingMediaPutIdsRef.current);
-    if (undoSnapshotRef.current !== null) {
-      for (const id of referencedMediaIds(undoSnapshotRef.current.previousGraph)) {
-        retainedIds.add(id);
-      }
-    }
-    const rollbackMediaIds = preImportBackupRef.current?.summary?.referenced_media_ids;
-    if (rollbackMediaIds !== undefined) {
-      for (const id of rollbackMediaIds) {
-        retainedIds.add(id);
-      }
-    }
+    const retainedIds = new Set<EntityId>([
+      ...pendingMediaPutIdsRef.current,
+      ...(undoSnapshotRef.current !== null
+        ? referencedMediaIds(undoSnapshotRef.current.previousGraph)
+        : []),
+      ...(preImportBackupRef.current?.summary?.referenced_media_ids ?? []),
+    ]);
     const res = await cleanupOrphanedMedia(
       mediaStoreRef.current,
       referencedMediaIds(targetGraph),
@@ -408,13 +409,7 @@ export function CasaOpsAppProvider({
           setErrorNotice(null);
           const activeRefinement = refinementRef.current;
           if (activeRefinement !== null) {
-            const clearedUndo: RefinementState = {
-              ...activeRefinement,
-              canUndo: false,
-              undoLabel: null,
-              canUndoNote: false,
-              flipUndoLabel: null,
-            };
+            const clearedUndo = clearRefinementUndoFlags(activeRefinement);
             refinementRef.current = clearedUndo;
             setRefinement(clearedUndo);
           }
@@ -425,13 +420,7 @@ export function CasaOpsAppProvider({
             activeRefinement.targetEntityId !== null &&
             hasEntityId(nextGraph, activeRefinement.targetEntityId)
           ) {
-            const preserved: RefinementState = {
-              ...activeRefinement,
-              canUndo: false,
-              undoLabel: null,
-              canUndoNote: false,
-              flipUndoLabel: null,
-            };
+            const preserved = clearRefinementUndoFlags(activeRefinement);
             refinementRef.current = preserved;
             setRefinement(preserved);
           } else {
@@ -624,13 +613,7 @@ export function CasaOpsAppProvider({
         if (saved.error.code === "REVISION_CONFLICT") {
           undoSnapshotRef.current = null;
           if (refinementRef.current !== null) {
-            const clearedUndo: RefinementState = {
-              ...refinementRef.current,
-              canUndo: false,
-              undoLabel: null,
-              canUndoNote: false,
-              flipUndoLabel: null,
-            };
+            const clearedUndo = clearRefinementUndoFlags(refinementRef.current);
             refinementRef.current = clearedUndo;
             setRefinement(clearedUndo);
           }
@@ -1084,6 +1067,7 @@ export function CasaOpsAppProvider({
     scheduleExistingTask,
     clearCalendarCheckIn,
   } = useCalendarAndReminderActions(runtime);
+  const recurrence = useRecurrenceActions(runtime);
 
   // Derived graph & freshness memoization
   const derived = useMemo(
@@ -1186,6 +1170,7 @@ export function CasaOpsAppProvider({
       navigateFocusSegment: router.navigateFocusSegment,
       navigateFocusQueues: router.navigateFocusQueues,
       navigateFocusCalendar: router.navigateFocusCalendar,
+      navigateFocusRoutines: router.navigateFocusRoutines,
       setCalendarStart: router.setCalendarStart,
       navigateExplorePerspective: router.navigateExplorePerspective,
       navigateToBlueprintMap: router.navigateToBlueprintMap,
@@ -1364,6 +1349,7 @@ export function CasaOpsAppProvider({
       rescheduleCalendarCard,
       scheduleExistingTask,
       clearCalendarCheckIn,
+      ...recurrence.actions,
     }),
     [
       acceptAllBlueprintReview,
@@ -1491,6 +1477,7 @@ export function CasaOpsAppProvider({
       putBlueprintMedia,
       quickSearchOpen,
       quickSearchOptions,
+      recurrence.actions,
       refinement,
       refinementAutoDismissMs,
       rejectBlueprintRegion,
@@ -1533,6 +1520,7 @@ export function CasaOpsAppProvider({
       router.navigateExplorePerspective,
       router.navigateFocusCalendar,
       router.navigateFocusQueues,
+      router.navigateFocusRoutines,
       router.navigateFocusSegment,
       router.navigatePillar,
       router.navigateToBlueprintMap,
@@ -1579,5 +1567,15 @@ export function CasaOpsAppProvider({
     ],
   );
 
-  return <CasaOpsAppContext.Provider value={contextValue}>{children}</CasaOpsAppContext.Provider>;
+  return (
+    <CasaOpsAppContext.Provider value={contextValue}>
+      {children}
+      <OccurrenceNotePopoverHost
+        graph={effectiveGraph}
+        target={recurrence.occurrenceNoteTarget}
+        onEditNote={recurrence.actions.editRecurringOccurrenceNote}
+        onClose={recurrence.closeOccurrenceNotePopover}
+      />
+    </CasaOpsAppContext.Provider>
+  );
 }

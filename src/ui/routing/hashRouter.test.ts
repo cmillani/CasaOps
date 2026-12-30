@@ -1065,4 +1065,76 @@ describe("useHashRouter hook", () => {
     expect(flow.current.drawerStack).toEqual(["gate_7"]);
     expect(window.location.hash).toBe("#/focus/calendar?inspect=gate_7");
   });
+
+  it("parses and serializes #/focus/routines and #/focus/routines?inspect=<id> and restores last Focus segment (AC-7)", () => {
+    expect(parseHashRoute("#/focus/routines")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "routines",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: null,
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    expect(parseHashRoute("#/focus/routines?inspect=task_filter")).toEqual({
+      route: {
+        pillar: "focus",
+        focusMode: "routines",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: "task_filter",
+        graphFocusId: null,
+        graphMode: null,
+      },
+      needsNormalization: false,
+    });
+
+    expect(
+      serializeHashRoute({
+        pillar: "focus",
+        focusMode: "routines",
+        focusSegment: "blocked",
+        calendarStart: null,
+        explorePerspective: "spaces",
+        inspectId: "task_filter",
+        graphFocusId: null,
+        graphMode: null,
+      }),
+    ).toBe("#/focus/routines?inspect=task_filter");
+
+    // Visit Blocked -> switch to Routines -> open inspect -> switch back to Queues restores Blocked
+    window.history.replaceState(null, "", "/CasaOps/#/focus/do-now");
+    const { result } = renderHook(() => useHashRouter());
+
+    act(() => {
+      result.current.navigateFocusSegment("blocked");
+    });
+    expect(window.location.hash).toBe("#/focus/blocked");
+
+    act(() => {
+      result.current.navigateFocusRoutines();
+    });
+    expect(result.current.route.pillar).toBe("focus");
+    expect(result.current.route.focusMode).toBe("routines");
+    expect(result.current.route.focusSegment).toBe("blocked");
+    expect(window.location.hash).toBe("#/focus/routines");
+
+    act(() => {
+      result.current.openInspect("task_filter");
+    });
+    expect(window.location.hash).toBe("#/focus/routines?inspect=task_filter");
+
+    act(() => {
+      result.current.navigateFocusQueues();
+    });
+    expect(result.current.route.focusMode).toBe("queues");
+    expect(result.current.route.focusSegment).toBe("blocked");
+    expect(window.location.hash).toBe("#/focus/blocked?inspect=task_filter");
+  });
 });

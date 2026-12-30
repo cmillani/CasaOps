@@ -4,6 +4,7 @@ import type { CalendarToggleBadge } from "../../domain";
 import { CalendarView } from "../calendar/CalendarView";
 import { ProgressSpinner } from "../components/ProgressIndicator";
 import { DailyReminderBanner } from "../reminders/DailyReminderBanner";
+import { RoutinesView } from "../routines/RoutinesView";
 import type { FocusSegment } from "../routing/hashRouter";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
@@ -35,6 +36,7 @@ export function FocusView(): React.JSX.Element {
     navigateFocusSegment,
     navigateFocusQueues,
     navigateFocusCalendar,
+    navigateFocusRoutines,
     setCalendarStart,
     openCapture,
     openImportModal,
@@ -149,13 +151,15 @@ export function FocusView(): React.JSX.Element {
     );
   }
 
+  const isQueuesMode = route.focusMode === "queues";
   const isCalendarMode = route.focusMode === "calendar";
+  const isRoutinesMode = route.focusMode === "routines";
   const activeSegment = route.focusSegment;
   const waitingOverdue = derived.focus_badges.waiting_overdue_count;
   const deferredConflicts = derived.focus_badges.deferred_conflict_count;
   const calendarBadge = reminderEvaluation.calendar_toggle_badge;
   const showDailyReminderBanner =
-    !isCalendarMode &&
+    isQueuesMode &&
     reminderEvaluation.in_app_items.length > 0 &&
     reminderEvaluation.digest_headline !== null &&
     !reminderLedger.banner_dismissed;
@@ -237,12 +241,12 @@ export function FocusView(): React.JSX.Element {
         </div>
       ) : null}
 
-      <div className={styles.modeTablist} role="tablist" aria-label="Focus mode">
+      <div className={styles.modeTablist} role="tablist" aria-label="Focus views">
         <button
           type="button"
           role="tab"
-          aria-selected={!isCalendarMode}
-          className={`${styles.modeTab} ${!isCalendarMode ? (styles.tabSelected ?? "") : ""}`}
+          aria-selected={isQueuesMode}
+          className={`${styles.modeTab} ${isQueuesMode ? (styles.tabSelected ?? "") : ""}`}
           onClick={navigateFocusQueues}
         >
           <span>Queues</span>
@@ -264,6 +268,16 @@ export function FocusView(): React.JSX.Element {
               {calendarBadge.text}
             </span>
           ) : null}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isRoutinesMode}
+          className={`${styles.modeTab} ${isRoutinesMode ? (styles.tabSelected ?? "") : ""}`}
+          onClick={() => navigateFocusRoutines()}
+        >
+          <span>Routines</span>
         </button>
       </div>
 
@@ -296,6 +310,10 @@ export function FocusView(): React.JSX.Element {
             onClearCheckIn={clearCalendarCheckIn}
             hasActiveBrowserAlerts={hasActiveBrowserAlerts}
           />
+        </div>
+      ) : isRoutinesMode ? (
+        <div role="tabpanel" aria-label="Routines" className={styles.tabpanel}>
+          <RoutinesView />
         </div>
       ) : (
         <>

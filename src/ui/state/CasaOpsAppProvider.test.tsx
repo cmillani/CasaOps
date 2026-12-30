@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -3617,6 +3617,148 @@ describe("CasaOpsAppProvider", () => {
       expect(result.current.reminderLedger.banner_dismissed).toBe(false);
       expect(result.current.reminderLedger.notified_keys).toEqual([]);
       expect(result.current.reminderPrefs.scheduled_lead_days).toBe(0);
+    });
+  });
+
+  describe("Recurring maintenance actions & OccurrenceNotePopover (AC-4, AC-7)", () => {
+    it("commits completeRecurringTask with [Add note], [View <date>], and [Undo], edits note via OccurrenceNotePopover, skips, creates done today, reverts, and atomically resumes/reopens", async () => {
+      const storage = createCasaOpsMemoryStorage({
+        clock: () => FIXED_NOW,
+        localDateClock: () => FIXED_TODAY,
+      });
+      let g = createEmptyGraph();
+      g = unwrap(
+        createTask(
+          g,
+          {
+            id: "tk_rec_1",
+            title: "Replace HVAC Filter",
+            scheduled_date: FIXED_TODAY,
+            recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        createTask(
+          g,
+          {
+            id: "tk_rec_paused",
+            title: "Descale Coffee Maker",
+            scheduled_date: "2026-09-01",
+            recurrence: { mode: "after_completion", interval: 2, unit: "month" },
+          },
+          { now: FIXED_NOW },
+        ),
+      ).graph;
+      g = unwrap(
+        transitionStatus(
+          g,
+          "tk_rec_paused",
+          "deferred",
+          {
+            now: FIXED_NOW,
+            nextId: () => "tl_seed_pause",
+          },
+          FIXED_TODAY,
+        ),
+      ).graph;
+      await seedStorage(storage, g);
+
+      let seq = 0;
+      const { result } = renderHook(() => useCasaOpsApp(), {
+        wrapper: createWrapper({
+          storage,
+          clock: () => FIXED_NOW,
+          localDateClock: () => FIXED_TODAY,
+          idGenerator: () => `gen_rec_${++seq}`,
+        }),
+      });
+      await waitFor(() => expect(result.current.bootStatus).toBe("volatile_ready"));
+
+      // 1. completeRecurringTask with viewDateOnToast emits [Add note] + [View <date>] + [Undo]
+      const completed = await act(async () =>
+        result.current.completeRecurringTask("tk_rec_1", { viewDateOnToast: true }),
+      );
+      expect(completed.ok).toBe(true);
+      if (!completed.ok) return;
+      expect(result.current.refinement?.summary).toContain("Marked done · Next due");
+      expect(result.current.refinement?.canUndo).toBe(true);
+      expect(result.current.refinement?.promotions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            label: "Add note",
+            kind: "add_occurrence_note",
+            entityId: "tk_rec_1",
+            entryId: completed.output.timeline_entry_id,
+          }),
+          expect.objectContaining({
+            kind: "jump_calendar_date",
+            calendarDate: completed.output.next_scheduled_date,
+          }),
+        ]),
+      );
+
+      // 2. Open OccurrenceNotePopover via openOccurrenceNotePopover and save note
+      act(() => {
+        result.current.openOccurrenceNotePopover({
+          taskId: "tk_rec_1",
+          entryId: completed.output.timeline_entry_id,
+        });
+      });
+      expect(
+        screen.getByText("Tip: Save reusable part specs in Description or Specs"),
+      ).toBeInTheDocument();
+      fireEvent.change(screen.getByRole("textbox", { name: "Maintenance note" }), {
+        target: { value: "Installed MERV 11 filter" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      await waitFor(() => {
+        const entry = result.current.graph.timeline.find(
+          (e) => e.id === completed.output.timeline_entry_id,
+        );
+        expect(
+          entry?.kind === "system" && entry.event.type === "occurrence_completed"
+            ? entry.event.note
+            : undefined,
+        ).toBe("Installed MERV 11 filter");
+      });
+
+      // 3. skipRecurringTask advances due date & undoLatestRecurringOccurrence reverts it
+      const skipped = await act(async () => result.current.skipRecurringTask("tk_rec_1"));
+      expect(skipped.ok).toBe(true);
+      expect(result.current.refinement?.summary).toContain("Skipped cycle · Next due");
+
+      const reverted = await act(async () =>
+        result.current.undoLatestRecurringOccurrence("tk_rec_1"),
+      );
+      expect(reverted.ok).toBe(true);
+      if (reverted.ok) {
+        expect(reverted.output.restored_scheduled_date).toBe(true);
+      }
+
+      // 4. createRecurringTaskDoneToday creates routine + initial completion atomically
+      const created = await act(async () =>
+        result.current.createRecurringTaskDoneToday({
+          title: "Test Smoke Alarms",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+          completion_note: "Replaced 9V batteries",
+        }),
+      );
+      expect(created.ok).toBe(true);
+      expect(result.current.refinement?.summary).toContain("Marked done · Next due");
+
+      // 5. resumeOrReopenRoutine atomically transitions status + scheduled_date with single Undo
+      const resumed = await act(async () =>
+        result.current.resumeOrReopenRoutine("tk_rec_paused", FIXED_TODAY),
+      );
+      expect(resumed.ok).toBe(true);
+      expect(result.current.graph.tasks.tk_rec_paused?.status).toBe("todo");
+      expect(result.current.graph.tasks.tk_rec_paused?.scheduled_date).toBe(FIXED_TODAY);
+
+      await act(async () => result.current.undoLastAction());
+      expect(result.current.graph.tasks.tk_rec_paused?.status).toBe("deferred");
+      expect(result.current.graph.tasks.tk_rec_paused?.scheduled_date).toBe("2026-09-01");
     });
   });
 });

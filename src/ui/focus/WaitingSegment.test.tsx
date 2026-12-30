@@ -371,4 +371,50 @@ describe("WaitingSegment", () => {
     expect(screen.getByRole("button", { name: "Pick Date" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
   });
+
+  it("AC-6: shows repeat schedule pill on external recurring task and wires Mark done directly to completeRecurringTask", () => {
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      tasks: {
+        tk_rec_wait: {
+          id: "tk_rec_wait",
+          title: "Annual Chimney Sweep",
+          status: "todo",
+          priority: "P2",
+          execution_type: "vendor",
+          ball_in_court: "external",
+          parent_id: null,
+          follow_up_date: "2026-04-12",
+          scheduled_date: "2026-04-15",
+          recurrence: { mode: "after_completion", interval: 1, unit: "year" },
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+    };
+    const completeRecurringTask = vi.fn(async () => ({ ok: false as const, message: "noop" }));
+    const completeOrUnlock = vi.fn(async () => true);
+
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      completeRecurringTask,
+      completeOrUnlock,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <WaitingSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const row = screen.getByText("Annual Chimney Sweep").closest("[data-entity-id]") as HTMLElement;
+    expect(within(row).getByText("Yearly after done")).toBeInTheDocument();
+    expect(within(row).getByText("Scheduled · Apr 15")).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByRole("button", { name: "Mark done" }));
+    expect(completeRecurringTask).toHaveBeenCalledWith("tk_rec_wait");
+    expect(completeOrUnlock).not.toHaveBeenCalled();
+  });
 });
