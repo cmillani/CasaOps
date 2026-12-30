@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedBoundingBox, Region } from "../../domain";
 import {
+  computeEditVisibleLabelRegionIds,
   computeFitTransform,
+  computeVisibleLabelRegionIds,
   findHitCandidatesAtPoint,
+  getRegionLabelMetrics,
   normalizedBoxScreenSize,
   screenToNormalizedPoint,
   unionBoundingBoxes,
@@ -266,6 +269,173 @@ describe("viewportEngine", () => {
       expect(
         findHitCandidatesAtPoint([lShapedRoom], 350, 150, transform, 1000, 1000).map((r) => r.id),
       ).toEqual(["reg_l_room"]);
+    });
+  });
+
+  describe("semantic-zoom label LOD & collision culling (#145)", () => {
+    const kitchenRoom: Region = {
+      id: "reg_kitchen",
+      floor_id: "floor_1",
+      kind: "room",
+      label: "Kitchen",
+      status: "confirmed",
+      polygon: [
+        [0.05, 0.05],
+        [0.45, 0.05],
+        [0.45, 0.45],
+        [0.05, 0.45],
+      ],
+    };
+    const sinkComp: Region = {
+      id: "reg_sink",
+      floor_id: "floor_1",
+      kind: "component",
+      label: "Kitchen Sink",
+      status: "confirmed",
+      polygon: [
+        [0.1, 0.1],
+        [0.16, 0.1],
+        [0.16, 0.14],
+        [0.1, 0.14],
+      ],
+    };
+    const fridgeComp: Region = {
+      id: "reg_fridge",
+      floor_id: "floor_1",
+      kind: "component",
+      label: "Tall Refrigerator Unit",
+      status: "confirmed",
+      polygon: [
+        [0.11, 0.105],
+        [0.17, 0.105],
+        [0.17, 0.145],
+        [0.11, 0.145],
+      ],
+    };
+
+    it("hides component labels in zoomed-out Overview while keeping room labels", () => {
+      const visible = computeVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp, fridgeComp],
+        transform: { tx: 0, ty: 0, scale: 0.35 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        focusKind: "none",
+        focusedRegionIds: new Set(),
+        openCountByRegionId: { reg_sink: 2 },
+        anchorByRegionId: new Map([
+          ["reg_kitchen", [0.25, 0.25]],
+          ["reg_sink", [0.13, 0.12]],
+          ["reg_fridge", [0.14, 0.125]],
+        ]),
+      });
+
+      expect(visible.has("reg_kitchen")).toBe(true);
+      expect(visible.has("reg_sink")).toBe(false);
+      expect(visible.has("reg_fridge")).toBe(false);
+    });
+
+    it("reveals non-overlapping component labels when room is focused or zoomed in, culling overlapping lower-priority components", () => {
+      const visible = computeVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp, fridgeComp],
+        transform: { tx: 0, ty: 0, scale: 0.8 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        focusKind: "room",
+        focusedRegionIds: new Set(["reg_kitchen"]),
+        openCountByRegionId: { reg_sink: 3, reg_fridge: 0 },
+        anchorByRegionId: new Map([
+          ["reg_kitchen", [0.35, 0.35]],
+          ["reg_sink", [0.13, 0.12]],
+          ["reg_fridge", [0.14, 0.125]],
+        ]),
+      });
+
+      // Room + higher-priority component (reg_sink with 3 open) stay; overlapping reg_fridge is culled
+      expect(visible.has("reg_kitchen")).toBe(true);
+      expect(visible.has("reg_sink")).toBe(true);
+      expect(visible.has("reg_fridge")).toBe(false);
+    });
+
+    it("gates Overview zoomed-in component labels on >= 1.65x zoom AND >= 44x22px screen size", () => {
+      const tinyComp: Region = {
+        id: "reg_outlet",
+        floor_id: "floor_1",
+        kind: "component",
+        label: "Outlet",
+        status: "confirmed",
+        polygon: [
+          [0.8, 0.8],
+          [0.82, 0.8],
+          [0.82, 0.82],
+          [0.8, 0.82],
+        ],
+      };
+      // scale 0.9 / baseFitScale 0.35 = 2.57x (>= 1.65x)
+      // sinkComp = 0.06*1000*0.9 = 54px x 28.8px (>= 44x22) -> visible
+      // tinyComp = 0.02*1000*0.9 = 18px x 14.4px (< 44x22) -> hidden
+      const visible = computeVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp, tinyComp],
+        transform: { tx: 0, ty: 0, scale: 0.9 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        focusKind: "none",
+        focusedRegionIds: new Set(),
+        openCountByRegionId: {},
+        anchorByRegionId: new Map([
+          ["reg_kitchen", [0.35, 0.35]],
+          ["reg_sink", [0.13, 0.12]],
+          ["reg_outlet", [0.81, 0.81]],
+        ]),
+      });
+
+      expect(visible.has("reg_sink")).toBe(true);
+      expect(visible.has("reg_outlet")).toBe(false);
+    });
+
+    it("uses compact metrics for component labels compared to room labels", () => {
+      const roomMetrics = getRegionLabelMetrics("Kitchen", "room");
+      const compMetrics = getRegionLabelMetrics("Tall Refrigerator Unit", "component");
+      expect(compMetrics.height).toBeLessThan(roomMetrics.height);
+      expect(compMetrics.text.length).toBeLessThanOrEqual(14);
+    });
+
+    it("declutters edit-mode labels during interaction and hides zoomed-out unselected components", () => {
+      const idleVisible = computeEditVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp],
+        transform: { tx: 0, ty: 0, scale: 0.35 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        selectedRegionId: null,
+        isInteracting: false,
+      });
+      expect(idleVisible.has("reg_kitchen")).toBe(true);
+      expect(idleVisible.has("reg_sink")).toBe(false);
+
+      const selectedVisible = computeEditVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp],
+        transform: { tx: 0, ty: 0, scale: 0.35 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        selectedRegionId: "reg_sink",
+        isInteracting: false,
+      });
+      expect(selectedVisible.has("reg_sink")).toBe(true);
+
+      const draggingVisible = computeEditVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp],
+        transform: { tx: 0, ty: 0, scale: 0.35 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        selectedRegionId: "reg_sink",
+        isInteracting: true,
+      });
+      expect(draggingVisible.size).toBe(0);
     });
   });
 });

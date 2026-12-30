@@ -19,15 +19,17 @@ import styles from "./BlueprintCanvas.module.css";
 import {
   COMPONENT_FOCUS_MAX_ZOOM_MULTIPLIER,
   computeFitTransform,
+  computeRegionLabelAnchors,
+  computeVisibleLabelRegionIds,
   findHitCandidatesAtPoint,
   formatTransformCss,
+  getRegionLabelMetrics,
   MAX_ZOOM_SCALE_MULTIPLIER,
   MIN_HIT_TARGET_PX,
   MIN_ZOOM_SCALE_MULTIPLIER,
   normalizedBoxScreenSize,
+  partitionRegionsByFocus,
   ROOM_FOCUS_MAX_ZOOM_MULTIPLIER,
-  SMALL_ROOM_LABEL_MIN_HEIGHT_PX,
-  SMALL_ROOM_LABEL_MIN_WIDTH_PX,
   screenToNormalizedPoint,
   unionBoundingBoxes,
   type ViewportInsets,
@@ -69,6 +71,7 @@ export interface BlueprintCanvasProps {
   readonly reducedMotion?: boolean;
   readonly editOverlaySlot?: (ctx: {
     readonly transform: ViewportTransform;
+    readonly baseFitScale: number;
     readonly planWidth: number;
     readonly planHeight: number;
     readonly stageMountEl: HTMLDivElement | null;
@@ -92,7 +95,6 @@ const KEYBOARD_PAN_STEP_PX = 48;
 const ZOOM_STEP_FACTOR = 1.25;
 const FLY_TO_DURATION_MS = 220;
 const WHEEL_COMMIT_DEBOUNCE_MS = 140;
-const MAX_LABEL_CHARS = 18;
 
 function polygonToSvgPoints(
   polygon: readonly NormalizedPoint[],
@@ -113,13 +115,6 @@ function polygonToSvgPathSubpath(
   return `${polygon
     .map(([x, y], index) => `${index === 0 ? "M" : "L"} ${x * planWidth} ${y * planHeight}`)
     .join(" ")} Z`;
-}
-
-function truncateSvgLabel(label: string): string {
-  if (label.length <= MAX_LABEL_CHARS) {
-    return label;
-  }
-  return `${label.slice(0, MAX_LABEL_CHARS - 1)}…`;
 }
 
 function formatOpenCountBadge(count: number): string {
@@ -1034,41 +1029,84 @@ export function BlueprintCanvas({
 
   const invScale = 1 / Math.max(1e-4, committedTransform.scale);
 
-  const visibleComponentCentroids = useMemo(() => {
-    const pts: NormalizedPoint[] = [];
-    for (const region of visibleRegions) {
-      if (region.kind === "component") {
-        const c = polygonCentroid(region.polygon);
-        if (c !== null) {
-          pts.push(c);
-        }
+  const labelAnchors = useMemo(
+    () => computeRegionLabelAnchors(visibleRegions, planWidth, planHeight),
+    [visibleRegions, planWidth, planHeight],
+  );
+
+  const focusedRegionIds = useMemo(() => {
+    const ids = new Set<EntityId>();
+    if (mode !== "explore") {
+      return ids;
+    }
+    if (focus.kind === "room" || focus.kind === "component") {
+      ids.add(focus.regionId);
+    } else if (focus.kind === "item") {
+      for (const id of focus.highlightedRegionIds) {
+        ids.add(id);
       }
     }
-    return pts;
-  }, [visibleRegions]);
+    return ids;
+  }, [mode, focus]);
 
-  const isForegroundRegion = (region: Region): boolean => {
-    if (!hasExploreFocus) {
-      return true;
+  const openCountByRegionId = useMemo(() => {
+    const counts: Record<EntityId, number> = {};
+    for (const region of visibleRegions) {
+      counts[region.id] =
+        region.status === "suggested" ? 0 : (rollupsByRegionId[region.id]?.open ?? 0);
     }
-    if (focus.kind === "room") {
-      return region.id === focus.regionId || region.kind === "component";
-    }
-    if (focus.kind === "component") {
-      return region.id === focus.regionId || focusedComponentParentRoom?.id === region.id;
-    }
-    if (focus.kind === "item") {
-      return highlightedItemRegionSet.has(region.id);
-    }
-    return true;
-  };
+    return counts;
+  }, [visibleRegions, rollupsByRegionId]);
 
-  const backgroundRegions = hasExploreFocus
-    ? visibleRegions.filter((region) => !isForegroundRegion(region))
-    : [];
-  const foregroundRegions = hasExploreFocus
-    ? visibleRegions.filter((region) => isForegroundRegion(region))
-    : visibleRegions;
+  const effectiveFocusKind =
+    mode === "explore" && (focus.kind !== "room" || focusedRoom !== undefined)
+      ? focus.kind
+      : "none";
+
+  const { backgroundRegions, foregroundRegions, dimmedRegionIds } = useMemo(
+    () =>
+      partitionRegionsByFocus({
+        regions: visibleRegions,
+        hasExploreFocus,
+        focusKind: focus.kind,
+        ...(focus.kind === "room" || focus.kind === "component"
+          ? { focusRegionId: focus.regionId }
+          : {}),
+        ...(focusedComponentParentRoom !== undefined
+          ? { focusedComponentParentRoomId: focusedComponentParentRoom.id }
+          : {}),
+        highlightedItemRegionIds: highlightedItemRegionSet,
+      }),
+    [hasExploreFocus, visibleRegions, focus, focusedComponentParentRoom, highlightedItemRegionSet],
+  );
+
+  const visibleLabelRegionIds = useMemo(
+    () =>
+      computeVisibleLabelRegionIds({
+        regions: visibleRegions,
+        transform: committedTransform,
+        baseFitScale: baseFitTransform.scale,
+        planWidth,
+        planHeight,
+        focusKind: effectiveFocusKind,
+        focusedRegionIds,
+        dimmedRegionIds,
+        openCountByRegionId,
+        anchorByRegionId: labelAnchors,
+      }),
+    [
+      visibleRegions,
+      committedTransform,
+      baseFitTransform.scale,
+      planWidth,
+      planHeight,
+      effectiveFocusKind,
+      focusedRegionIds,
+      dimmedRegionIds,
+      openCountByRegionId,
+      labelAnchors,
+    ],
+  );
 
   const renderRoomTintLayer = (regionList: readonly Region[], isDimmed: boolean) => {
     if (!layers.priorityTint) {
@@ -1113,73 +1151,24 @@ export function BlueprintCanvas({
     const showPriorityTint =
       layers.priorityTint && !isSuggested && hasOpenWork && region.kind === "room";
 
-    const isFocused =
-      mode === "explore" &&
-      ((focus.kind === "room" && focus.regionId === region.id) ||
-        (focus.kind === "component" && focus.regionId === region.id) ||
-        (focus.kind === "item" && highlightedItemRegionSet.has(region.id)));
-
+    const isFocused = focusedRegionIds.has(region.id);
     const isPulsing =
       mode === "explore" &&
       focus.kind === "component" &&
       focus.regionId === region.id &&
       !effectiveReducedMotion;
-
     const isParentDashed =
       mode === "explore" &&
       focus.kind === "component" &&
       focusedComponentParentRoom?.id === region.id;
 
     const screenSize = normalizedBoxScreenSize(bbox, committedTransform, planWidth, planHeight);
-    const showLabel =
-      isFocused ||
-      region.kind === "component" ||
-      (screenSize.width >= SMALL_ROOM_LABEL_MIN_WIDTH_PX &&
-        screenSize.height >= SMALL_ROOM_LABEL_MIN_HEIGHT_PX);
-
+    const showLabel = visibleLabelRegionIds.has(region.id);
+    const showSuggestedTag = isSuggested && (region.kind === "room" || showLabel || isFocused);
     const needsExpandedHitArea =
       screenSize.width < MIN_HIT_TARGET_PX || screenSize.height < MIN_HIT_TARGET_PX;
 
-    let labelAnchor: NormalizedPoint = centroid;
-    if (region.kind === "room" && visibleComponentCentroids.length > 0) {
-      const innerComponents = visibleComponentCentroids.filter((pt) =>
-        pointInPolygon(pt, region.polygon),
-      );
-      if (innerComponents.length > 0) {
-        const midX = (bbox.min_x + bbox.max_x) / 2;
-        const rawCandidates: readonly NormalizedPoint[] = [
-          centroid,
-          [midX, bbox.min_y + bbox.height * 0.22],
-          [midX, bbox.max_y - bbox.height * 0.25],
-          [bbox.min_x + bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
-          [bbox.max_x - bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
-          [bbox.min_x + bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
-          [bbox.max_x - bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
-        ];
-        const candidates = rawCandidates.filter((pt) => pointInPolygon(pt, region.polygon));
-
-        let bestPoint = centroid;
-        let bestMinDist = -1;
-        for (const cand of candidates) {
-          let minDist = Number.POSITIVE_INFINITY;
-          for (const comp of innerComponents) {
-            const dist = Math.hypot(
-              (cand[0] - comp[0]) * planWidth,
-              (cand[1] - comp[1]) * planHeight,
-            );
-            if (dist < minDist) {
-              minDist = dist;
-            }
-          }
-          if (minDist > bestMinDist + 1) {
-            bestMinDist = minDist;
-            bestPoint = cand;
-          }
-        }
-        labelAnchor = bestPoint;
-      }
-    }
-
+    const labelAnchor = labelAnchors.get(region.id) ?? centroid;
     const cx = labelAnchor[0] * planWidth;
     const cy = labelAnchor[1] * planHeight;
     const bboxWidthPlan = bbox.width * planWidth;
@@ -1204,10 +1193,11 @@ export function BlueprintCanvas({
       .filter(Boolean)
       .join(" ");
 
-    const displayLabel = truncateSvgLabel(region.label);
-    const labelPillWidth = Math.max(44, displayLabel.length * 7 + 14);
+    const labelMetrics = getRegionLabelMetrics(region.label, region.kind);
+    const isComponentLabel = region.kind === "component";
     const showPinnedLabel =
       mode === "explore" && focus.kind === "component" && focus.regionId === region.id;
+    const badgeOffsetPx = isComponentLabel ? 19 : 22;
 
     return (
       // biome-ignore lint/a11y/useSemanticElements: SVG <g> cannot use HTML <button>; AC-16 requires focusable role="button" regions.
@@ -1243,23 +1233,29 @@ export function BlueprintCanvas({
         {showLabel && !showPinnedLabel && (
           <g
             data-testid={`region-label-${region.id}`}
+            data-label-kind={region.kind}
             transform={`translate(${cx}, ${cy}) scale(${invScale})`}
           >
             <rect
-              x={-labelPillWidth / 2}
-              y={-11}
-              width={labelPillWidth}
-              height={22}
-              rx={4}
-              className={styles.labelPill}
+              x={-labelMetrics.width / 2}
+              y={-labelMetrics.height / 2}
+              width={labelMetrics.width}
+              height={labelMetrics.height}
+              rx={labelMetrics.rx}
+              className={isComponentLabel ? styles.componentLabelPill : styles.labelPill}
             />
-            <text x={0} y={4} textAnchor="middle" className={styles.labelText}>
-              {displayLabel}
+            <text
+              x={0}
+              y={isComponentLabel ? 3.5 : 4}
+              textAnchor="middle"
+              className={isComponentLabel ? styles.componentLabelText : styles.labelText}
+            >
+              {labelMetrics.text}
             </text>
           </g>
         )}
 
-        {isSuggested && (
+        {showSuggestedTag && (
           <g
             data-testid={`suggested-tag-${region.id}`}
             transform={`translate(${cx}, ${cy + 20 * invScale}) scale(${invScale})`}
@@ -1274,7 +1270,7 @@ export function BlueprintCanvas({
         {!isSuggested && layers.openWorkBadges && hasOpenWork && effectiveRollup !== undefined && (
           <g
             data-testid={`open-badge-${region.id}`}
-            transform={`translate(${cx}, ${cy + (showLabel ? 22 * invScale : 0)}) scale(${invScale})`}
+            transform={`translate(${cx}, ${cy + (showLabel && !showPinnedLabel ? badgeOffsetPx * invScale : 0)}) scale(${invScale})`}
           >
             <rect x={-16} y={-10} width={32} height={20} rx={10} className={styles.openBadgeBg} />
             <text x={0} y={4} textAnchor="middle" className={styles.openBadgeText}>
@@ -1319,8 +1315,8 @@ export function BlueprintCanvas({
     }
     const bbox = polygonBoundingBox(focusedComponent.polygon);
     const centroid = polygonCentroid(focusedComponent.polygon);
-    const displayLabel = truncateSvgLabel(focusedComponent.label);
-    const labelPillWidth = Math.max(44, displayLabel.length * 7 + 16);
+    const metrics = getRegionLabelMetrics(focusedComponent.label, "room");
+    const labelPillWidth = metrics.width + 2;
     const cx = centroid[0] * planWidth;
     // Place clearly above the component (or just inside top if near plan top edge) on topmost SVG layer so no room border bisects it.
     const rawY = bbox.min_y * planHeight - 16 * invScale;
@@ -1340,7 +1336,7 @@ export function BlueprintCanvas({
           className={styles.pinnedLabelPill}
         />
         <text x={0} y={4} textAnchor="middle" className={styles.pinnedLabelText}>
-          {displayLabel}
+          {metrics.text}
         </text>
       </g>
     );
@@ -1472,6 +1468,7 @@ export function BlueprintCanvas({
         <div className={styles.editOverlayContainer} data-canvas-ui="true">
           {editOverlaySlot({
             transform: committedTransform,
+            baseFitScale: baseFitTransform.scale,
             planWidth,
             planHeight,
             stageMountEl: editStageMountEl,

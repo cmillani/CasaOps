@@ -131,6 +131,22 @@
   pointer-events: none;
 }
 
+.componentLabelPill {
+  fill: var(--color-surface-subtle);
+  fill-opacity: 0.92;
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.componentLabelText {
+  fill: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
 .confirmBody {
   margin: 0;
   font-size: 0.875rem;

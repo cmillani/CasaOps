@@ -262,7 +262,11 @@ A floor whose `media` Blob is not in local storage (another synced device, or a 
 - A compact **legend** (toolbar *?* toggle, open by default on first visit) explains the tint scale (*"Most urgent open item: P0 … P3"*), the open-count badge, the blocked marker, and the *Suggested* / *Needs review* styles.
 - While suggested rooms remain, the Overview shows a notice *"N rooms not counted until reviewed"* linking to the review queue, so totals never silently undercount.
 - Each room with open work shows a badge `N` (open count) plus a blocked marker when `blocked > 0`.
-- **Small-room labels** are hidden until their on-screen polygon bounding box is at least `56×24px`; badges remain visible at every zoom level.
+- **Small-room labels** are hidden until their on-screen polygon bounding box is at least `56×24px`; room badges remain visible at every zoom level.
+- **Component label semantic zoom (LOD) & visual hierarchy (`#145`):**
+  - Component text labels and `Suggested` tags are **hidden when zoomed out in Overview** (`zoom < 1.65×` floor fit) so mobile overview maps stay clean and legible; component polygons and open-work badges remain visible and tappable.
+  - Component labels reveal as **compact secondary pills** (`10px` font, visually subordinate to `12px` room pills) when the parent room is focused (guarded by collision culling), when zoomed in `>= 1.65×` fit (bounding box `>= 44×22px`), or when directly focused (pinned label).
+  - Deterministic screen-space **collision culling** prevents non-focused component labels from overlapping room labels or higher-priority component labels (priority: focused > room > higher open-work count > larger polygon area > id).
 - Labels render at a constant on-screen size (`>= 10px`) regardless of zoom.
 
 ### 6.3 Focus Visuals (selection must be unmistakable)
@@ -330,6 +334,7 @@ A list (desktop panel tab / mobile sheet segment) of `getUnmappedOpenItems`, sor
 - Finishing a **component** asks only for its title (prefilled from the label if any) and creates the `Fixture` with `space_id` from `resolveFixtureSpace` (§2.5); on `needs_space` the flow ends in a `Space` picker; the user can always override.
 - Rename, change kind, bind/unbind entity, delete region. Every geometry edit is a single undoable mutation committed on pointer-up (no per-pixel persistence).
 - **Touch targets:** every region exposes a hit area of at least `44×44px` on screen (expanded invisibly around small polygons); when hit areas overlap at the tap point, a small chooser lists the candidates smallest-first.
+- **Edit-mode label decluttering (`#145`):** while dragging geometry or drawing a new shape, region labels hide so the floor plan remains unobstructed; otherwise only the selected region, sufficiently large unselected rooms (`>= 56×24px`), and sufficiently large unselected components (`>= 44×22px` at zoomed-in scale) display labels.
 
 ### 6.9 Performance Contract
 - The plan image is decoded and drawn once per floor; regions render as one SVG (or canvas) layer.

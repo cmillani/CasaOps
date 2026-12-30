@@ -1,9 +1,11 @@
 import {
+  type EntityId,
   type NormalizedBoundingBox,
   type NormalizedPoint,
   pointInPolygon,
   polygonArea,
   polygonBoundingBox,
+  polygonCentroid,
   type Region,
 } from "../../domain";
 
@@ -21,8 +23,13 @@ export interface ViewportInsets {
 }
 
 export const MIN_HIT_TARGET_PX = 44;
-export const SMALL_ROOM_LABEL_MIN_WIDTH_PX = 56;
-export const SMALL_ROOM_LABEL_MIN_HEIGHT_PX = 24;
+const SMALL_ROOM_LABEL_MIN_WIDTH_PX = 56;
+const SMALL_ROOM_LABEL_MIN_HEIGHT_PX = 24;
+const COMPONENT_LABEL_MIN_WIDTH_PX = 44;
+const COMPONENT_LABEL_MIN_HEIGHT_PX = 22;
+const COMPONENT_LABEL_ZOOM_MULTIPLIER = 1.65;
+const ROOM_LABEL_MAX_CHARS = 18;
+const COMPONENT_LABEL_MAX_CHARS = 14;
 export const ROOM_FOCUS_MAX_ZOOM_MULTIPLIER = 2;
 export const COMPONENT_FOCUS_MAX_ZOOM_MULTIPLIER = 2.6;
 export const MIN_ZOOM_SCALE_MULTIPLIER = 0.5;
@@ -253,4 +260,326 @@ export function findHitCandidatesAtPoint(
   });
 
   return hits.map((entry) => entry.region);
+}
+
+export interface LabelPillMetrics {
+  readonly text: string;
+  readonly width: number;
+  readonly height: number;
+  readonly rx: number;
+}
+
+export function getRegionLabelMetrics(label: string, kind: Region["kind"]): LabelPillMetrics {
+  if (kind === "component") {
+    const text =
+      label.length <= COMPONENT_LABEL_MAX_CHARS
+        ? label
+        : `${label.slice(0, COMPONENT_LABEL_MAX_CHARS - 1)}…`;
+    return {
+      text,
+      width: Math.max(40, Math.round(text.length * 6.4 + 14)),
+      height: 17,
+      rx: 8.5,
+    };
+  }
+  const text =
+    label.length <= ROOM_LABEL_MAX_CHARS ? label : `${label.slice(0, ROOM_LABEL_MAX_CHARS - 1)}…`;
+  return {
+    text,
+    width: Math.max(44, text.length * 7 + 14),
+    height: 22,
+    rx: 4,
+  };
+}
+
+export function computeRegionLabelAnchors(
+  regions: readonly Region[],
+  planWidth: number,
+  planHeight: number,
+): ReadonlyMap<EntityId, NormalizedPoint> {
+  const componentCentroids: NormalizedPoint[] = [];
+  for (const region of regions) {
+    if (region.kind === "component") {
+      componentCentroids.push(polygonCentroid(region.polygon));
+    }
+  }
+
+  const anchors = new Map<EntityId, NormalizedPoint>();
+  for (const region of regions) {
+    const centroid = polygonCentroid(region.polygon);
+    if (region.kind !== "room" || componentCentroids.length === 0) {
+      anchors.set(region.id, centroid);
+      continue;
+    }
+
+    const innerComponents = componentCentroids.filter((pt) => pointInPolygon(pt, region.polygon));
+    if (innerComponents.length === 0) {
+      anchors.set(region.id, centroid);
+      continue;
+    }
+
+    const bbox = polygonBoundingBox(region.polygon);
+    const midX = (bbox.min_x + bbox.max_x) / 2;
+    const rawCandidates: readonly NormalizedPoint[] = [
+      centroid,
+      [midX, bbox.min_y + bbox.height * 0.22],
+      [midX, bbox.max_y - bbox.height * 0.25],
+      [bbox.min_x + bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
+      [bbox.max_x - bbox.width * 0.3, bbox.min_y + bbox.height * 0.25],
+      [bbox.min_x + bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
+      [bbox.max_x - bbox.width * 0.3, bbox.max_y - bbox.height * 0.25],
+    ];
+    const candidates = rawCandidates.filter((pt) => pointInPolygon(pt, region.polygon));
+
+    let bestPoint = centroid;
+    let bestMinDist = -1;
+    for (const cand of candidates) {
+      let minDist = Number.POSITIVE_INFINITY;
+      for (const comp of innerComponents) {
+        const dist = Math.hypot((cand[0] - comp[0]) * planWidth, (cand[1] - comp[1]) * planHeight);
+        if (dist < minDist) {
+          minDist = dist;
+        }
+      }
+      if (minDist > bestMinDist + 1) {
+        bestMinDist = minDist;
+        bestPoint = cand;
+      }
+    }
+    anchors.set(region.id, bestPoint);
+  }
+
+  return anchors;
+}
+
+interface ScreenRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+function rectsOverlap(a: ScreenRect, b: ScreenRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+export function computeVisibleLabelRegionIds(params: {
+  readonly regions: readonly Region[];
+  readonly transform: ViewportTransform;
+  readonly baseFitScale: number;
+  readonly planWidth: number;
+  readonly planHeight: number;
+  readonly focusKind: "none" | "room" | "component" | "item";
+  readonly focusedRegionIds: ReadonlySet<EntityId>;
+  readonly dimmedRegionIds?: ReadonlySet<EntityId>;
+  readonly openCountByRegionId: Readonly<Record<EntityId, number>>;
+  readonly anchorByRegionId: ReadonlyMap<EntityId, NormalizedPoint>;
+}): ReadonlySet<EntityId> {
+  const {
+    regions,
+    transform,
+    baseFitScale,
+    planWidth,
+    planHeight,
+    focusKind,
+    focusedRegionIds,
+    dimmedRegionIds,
+    openCountByRegionId,
+    anchorByRegionId,
+  } = params;
+
+  const zoomRatio = transform.scale / Math.max(MIN_SCALE_FLOOR, baseFitScale);
+
+  interface Candidate {
+    readonly region: Region;
+    readonly isFocused: boolean;
+    readonly isDimmed: boolean;
+    readonly openCount: number;
+    readonly area: number;
+    readonly rect: ScreenRect;
+  }
+
+  const candidates: Candidate[] = [];
+  const collisionPadPx = 2;
+
+  for (const region of regions) {
+    const isFocused = focusedRegionIds.has(region.id);
+    const isDimmed = dimmedRegionIds?.has(region.id) === true;
+    const bbox = polygonBoundingBox(region.polygon);
+    const screenSize = normalizedBoxScreenSize(bbox, transform, planWidth, planHeight);
+
+    let eligible = isFocused;
+    if (!eligible) {
+      if (region.kind === "room") {
+        eligible =
+          screenSize.width >= SMALL_ROOM_LABEL_MIN_WIDTH_PX &&
+          screenSize.height >= SMALL_ROOM_LABEL_MIN_HEIGHT_PX;
+      } else if (focusKind === "room") {
+        eligible = true;
+      } else {
+        eligible =
+          zoomRatio >= COMPONENT_LABEL_ZOOM_MULTIPLIER &&
+          screenSize.width >= COMPONENT_LABEL_MIN_WIDTH_PX &&
+          screenSize.height >= COMPONENT_LABEL_MIN_HEIGHT_PX;
+      }
+    }
+
+    if (!eligible) {
+      continue;
+    }
+
+    const anchor = anchorByRegionId.get(region.id) ?? polygonCentroid(region.polygon);
+    const metrics = getRegionLabelMetrics(region.label, region.kind);
+    const sx = anchor[0] * planWidth * transform.scale + transform.tx;
+    const sy = anchor[1] * planHeight * transform.scale + transform.ty;
+    const halfW = metrics.width / 2 + collisionPadPx;
+    const halfH = metrics.height / 2 + collisionPadPx;
+
+    candidates.push({
+      region,
+      isFocused,
+      isDimmed,
+      openCount: openCountByRegionId[region.id] ?? 0,
+      area: polygonArea(region.polygon),
+      rect: {
+        left: sx - halfW,
+        top: sy - halfH,
+        right: sx + halfW,
+        bottom: sy + halfH,
+      },
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.isFocused !== b.isFocused) return a.isFocused ? -1 : 1;
+    if (a.region.kind !== b.region.kind) return a.region.kind === "room" ? -1 : 1;
+    if (a.openCount !== b.openCount) return b.openCount - a.openCount;
+    if (Math.abs(a.area - b.area) > 1e-12) return b.area - a.area;
+    return a.region.id.localeCompare(b.region.id);
+  });
+
+  const visible = new Set<EntityId>();
+  const placedRoomRects: ScreenRect[] = [];
+  const placedComponentRects: ScreenRect[] = [];
+
+  for (const cand of candidates) {
+    const mustKeep = cand.isFocused || cand.region.kind === "room";
+    if (!mustKeep) {
+      const collidesComponent = placedComponentRects.some((placed) =>
+        rectsOverlap(placed, cand.rect),
+      );
+      const collidesRoom =
+        focusKind !== "room" && placedRoomRects.some((placed) => rectsOverlap(placed, cand.rect));
+      if (collidesComponent || collidesRoom) {
+        continue;
+      }
+    }
+    visible.add(cand.region.id);
+    if (!cand.isDimmed) {
+      if (cand.region.kind === "room") {
+        placedRoomRects.push(cand.rect);
+      } else {
+        placedComponentRects.push(cand.rect);
+      }
+    }
+  }
+
+  return visible;
+}
+
+export function partitionRegionsByFocus(params: {
+  readonly regions: readonly Region[];
+  readonly hasExploreFocus: boolean;
+  readonly focusKind: "none" | "room" | "component" | "item";
+  readonly focusRegionId?: EntityId;
+  readonly focusedComponentParentRoomId?: EntityId;
+  readonly highlightedItemRegionIds: ReadonlySet<EntityId>;
+}): {
+  readonly backgroundRegions: readonly Region[];
+  readonly foregroundRegions: readonly Region[];
+  readonly dimmedRegionIds: ReadonlySet<EntityId>;
+} {
+  const {
+    regions,
+    hasExploreFocus,
+    focusKind,
+    focusRegionId,
+    focusedComponentParentRoomId,
+    highlightedItemRegionIds,
+  } = params;
+  if (!hasExploreFocus) {
+    return { backgroundRegions: [], foregroundRegions: regions, dimmedRegionIds: new Set() };
+  }
+  const backgroundRegions: Region[] = [];
+  const foregroundRegions: Region[] = [];
+  const dimmedRegionIds = new Set<EntityId>();
+  for (const region of regions) {
+    const isForeground =
+      focusKind === "room"
+        ? region.id === focusRegionId || region.kind === "component"
+        : focusKind === "component"
+          ? region.id === focusRegionId || focusedComponentParentRoomId === region.id
+          : focusKind === "item"
+            ? highlightedItemRegionIds.has(region.id)
+            : true;
+    if (isForeground) {
+      foregroundRegions.push(region);
+    } else {
+      backgroundRegions.push(region);
+      dimmedRegionIds.add(region.id);
+    }
+  }
+  return { backgroundRegions, foregroundRegions, dimmedRegionIds };
+}
+
+export function computeEditVisibleLabelRegionIds(params: {
+  readonly regions: readonly Region[];
+  readonly transform: ViewportTransform;
+  readonly baseFitScale: number;
+  readonly planWidth: number;
+  readonly planHeight: number;
+  readonly selectedRegionId: EntityId | null;
+  readonly isInteracting: boolean;
+}): ReadonlySet<EntityId> {
+  const {
+    regions,
+    transform,
+    baseFitScale,
+    planWidth,
+    planHeight,
+    selectedRegionId,
+    isInteracting,
+  } = params;
+
+  const visible = new Set<EntityId>();
+  if (isInteracting) {
+    return visible;
+  }
+
+  const zoomRatio = transform.scale / Math.max(MIN_SCALE_FLOOR, baseFitScale);
+
+  for (const region of regions) {
+    if (region.id === selectedRegionId) {
+      visible.add(region.id);
+      continue;
+    }
+    const bbox = polygonBoundingBox(region.polygon);
+    const screenSize = normalizedBoxScreenSize(bbox, transform, planWidth, planHeight);
+    if (region.kind === "room") {
+      if (
+        screenSize.width >= SMALL_ROOM_LABEL_MIN_WIDTH_PX &&
+        screenSize.height >= SMALL_ROOM_LABEL_MIN_HEIGHT_PX
+      ) {
+        visible.add(region.id);
+      }
+    } else if (
+      zoomRatio >= COMPONENT_LABEL_ZOOM_MULTIPLIER &&
+      screenSize.width >= COMPONENT_LABEL_MIN_WIDTH_PX &&
+      screenSize.height >= COMPONENT_LABEL_MIN_HEIGHT_PX
+    ) {
+      visible.add(region.id);
+    }
+  }
+
+  return visible;
 }
