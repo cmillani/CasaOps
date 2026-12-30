@@ -243,8 +243,8 @@ export class IndexedDbConnectionManager<TError> {
   clearCachedConnection(targetDb?: IDBDatabase): void {
     if (targetDb === undefined || this.db === targetDb) {
       this.db = null;
+      this.dbPromise = null;
     }
-    this.dbPromise = null;
   }
 
   async trackOperation<T>(
@@ -349,7 +349,7 @@ export class IndexedDbConnectionManager<TError> {
         clearBlockedTimer();
         clearOpenTimer();
         this.pendingCancelCallbacks.delete(cancelOnClose);
-        if (!result.ok && this.dbPromise === openPromise) {
+        if (this.dbPromise === openPromise) {
           this.dbPromise = null;
         }
         resolve(result);
@@ -426,6 +426,13 @@ export class IndexedDbConnectionManager<TError> {
           this.clearCachedConnection(openedDb);
         };
 
+        if (this.db !== null && this.db !== openedDb) {
+          try {
+            this.db.close();
+          } catch {
+            // Ignore close failure on superseded handle
+          }
+        }
         this.db = openedDb;
         finish(ok(openedDb));
       };

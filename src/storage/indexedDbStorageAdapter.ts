@@ -295,7 +295,7 @@ class IdbTransactionDriver implements StorageTransactionDriver {
       transactionTimeoutMs: isPositiveSafeInteger(options.transactionTimeoutMs)
         ? options.transactionTimeoutMs
         : DEFAULT_TRANSACTION_TIMEOUT_MS,
-      hasExplicitIndexedDb: "indexedDB" in options,
+      hasExplicitIndexedDb: "indexedDB" in options && options.indexedDB !== undefined,
       explicitIndexedDb: options.indexedDB,
       attachLifecycleListeners: configError === null,
       onUpgradeNeeded: ensureCasaOpsObjectStores,

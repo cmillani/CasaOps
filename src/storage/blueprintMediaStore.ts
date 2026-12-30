@@ -461,7 +461,8 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
       openBlockedTimeoutMs: options?.openBlockedTimeoutMs ?? DEFAULT_OPEN_BLOCKED_TIMEOUT_MS,
       openTimeoutMs: options?.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
       transactionTimeoutMs: options?.transactionTimeoutMs ?? DEFAULT_TRANSACTION_TIMEOUT_MS,
-      hasExplicitIndexedDb: options !== undefined && "indexedDB" in options,
+      hasExplicitIndexedDb:
+        options !== undefined && "indexedDB" in options && options.indexedDB !== undefined,
       explicitIndexedDb: options?.indexedDB,
       attachLifecycleListeners: this.configError === null,
       onUpgradeNeeded: ensureCasaOpsObjectStores,
