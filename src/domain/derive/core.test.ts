@@ -1136,3 +1136,217 @@ describe("deriveCoreState — Synthetic Domain Model Graph (docs/domain-model.md
     expect(core.tasks.T_CYC_1?.is_blocked).toBe(false);
   });
 });
+
+describe("deriveCoreState — Recurring Maintenance State & Priority Isolation (AC-2)", () => {
+  const MONTHLY_RULE = {
+    mode: "after_completion",
+    interval: 1,
+    unit: "month",
+  } as const;
+
+  it("isolates recurring task priority from propagating upstream over outgoing DEPENDS_ON", () => {
+    const graph = buildTestGraph({
+      gates: [makeGate("G_PERMIT", { status: "locked", priority: null })],
+      deliverables: [makeDeliverable("D_HVAC", { status: "planned", priority: "P3" })],
+      tasks: [
+        makeTask("T_REC_P0", {
+          status: "todo",
+          priority: "P0",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: null,
+        }),
+        makeTask("T_REC_DEFERRED", {
+          status: "deferred",
+          priority: "P0",
+          recurrence: MONTHLY_RULE,
+        }),
+      ],
+      edges: {
+        depends_on: [
+          { from_id: "T_REC_P0", to_id: "D_HVAC" },
+          { from_id: "T_REC_DEFERRED", to_id: "D_HVAC" },
+          { from_id: "D_HVAC", to_id: "G_PERMIT" },
+        ],
+      },
+    });
+
+    const core = runCore(graph, "2026-05-10");
+
+    // Recurring P0 must NOT elevate D_HVAC or G_PERMIT above P3
+    expect(core.deliverables.D_HVAC?.effective_priority).toBe("P3");
+    expect(core.deliverables.D_HVAC?.is_priority_inherited).toBe(false);
+    expect(core.gates.G_PERMIT?.effective_priority).toBe("P3");
+    expect(core.gates.G_PERMIT?.priority_source_id).toBe("D_HVAC");
+
+    // Recurring task keeps its own priority and never inherits
+    expect(core.tasks.T_REC_P0?.effective_priority).toBe("P0");
+    expect(core.tasks.T_REC_P0?.priority_source_id).toBe("T_REC_P0");
+    expect(core.tasks.T_REC_P0?.is_priority_inherited).toBe(false);
+    expect(core.tasks.T_REC_P0?.is_blocked).toBe(true);
+
+    expect(core.tasks.T_REC_DEFERRED?.effective_priority).toBe("P0");
+    expect(core.tasks.T_REC_DEFERRED?.is_priority_inherited).toBe(false);
+  });
+
+  it("derives recurring_urgency and is_within_recurring_lead_window across all lifecycle and date states", () => {
+    const today = "2026-05-10";
+    const graph = buildTestGraph({
+      deliverables: [makeDeliverable("D_OPEN", { status: "planned", priority: "P2" })],
+      tasks: [
+        makeTask("T_NEEDS_SCHED", { recurrence: MONTHLY_RULE, scheduled_date: null }),
+        makeTask("T_OVERDUE", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-09" }),
+        makeTask("T_TODAY", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-10" }),
+        makeTask("T_COMING_1D", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-11" }),
+        makeTask("T_COMING_7D", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-17" }),
+        makeTask("T_FAR_8D", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-18" }),
+        makeTask("T_IN_PROGRESS_FAR", {
+          status: "in_progress",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-06-01",
+        }),
+        makeTask("T_BLOCKED", { recurrence: MONTHLY_RULE, scheduled_date: "2026-05-01" }),
+        makeTask("T_PAUSED", {
+          status: "deferred",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-05-01",
+        }),
+        makeTask("T_RETIRED", {
+          status: "canceled",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-05-01",
+        }),
+        makeTask("T_ONE_TIME", { recurrence: null, scheduled_date: "2026-05-10" }),
+      ],
+      edges: {
+        depends_on: [{ from_id: "T_BLOCKED", to_id: "D_OPEN" }],
+      },
+    });
+
+    const core = runCore(graph, today);
+
+    expect(core.tasks.T_NEEDS_SCHED).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: true,
+      recurring_urgency: "needs_schedule",
+    });
+    expect(core.tasks.T_OVERDUE).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: true,
+      recurring_urgency: "overdue",
+    });
+    expect(core.tasks.T_TODAY).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: true,
+      recurring_urgency: "due_today",
+    });
+    expect(core.tasks.T_COMING_1D).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: true,
+      recurring_urgency: "coming_up",
+    });
+    expect(core.tasks.T_COMING_7D).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: true,
+      recurring_urgency: "coming_up",
+    });
+    expect(core.tasks.T_FAR_8D).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: "far_future",
+    });
+    expect(core.tasks.T_IN_PROGRESS_FAR).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: "far_future",
+    });
+    expect(core.tasks.T_BLOCKED).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: null,
+    });
+    expect(core.tasks.T_PAUSED).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: null,
+    });
+    expect(core.tasks.T_RETIRED).toMatchObject({
+      is_recurring: true,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: null,
+    });
+    expect(core.tasks.T_ONE_TIME).toMatchObject({
+      is_recurring: false,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: null,
+    });
+  });
+
+  it("computes last_completed_on, occurrence_completion_count, and has_occurrence_history even after conversion or retirement", () => {
+    const graph = buildTestGraph({
+      tasks: [
+        makeTask("T_CONVERTED", { recurrence: null, status: "todo" }),
+        makeTask("T_SKIP_ONLY", { recurrence: MONTHLY_RULE, status: "canceled" }),
+        makeTask("T_NO_HIST", { recurrence: MONTHLY_RULE, status: "todo" }),
+      ],
+      timeline: [
+        {
+          id: "tl-1",
+          entity_id: "T_CONVERTED",
+          created_at: "2026-04-01T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-04-15",
+            previous_scheduled_date: "2026-04-15",
+            next_scheduled_date: "2026-05-15",
+          },
+        },
+        {
+          // Backdated earlier entry logged later in timeline; max completed_on must still be 2026-04-15
+          id: "tl-2",
+          entity_id: "T_CONVERTED",
+          created_at: "2026-04-20T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-03-10",
+            previous_scheduled_date: "2026-03-10",
+            next_scheduled_date: "2026-04-10",
+          },
+        },
+        {
+          id: "tl-3",
+          entity_id: "T_SKIP_ONLY",
+          created_at: "2026-04-05T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_skipped",
+            skipped_on: "2026-04-05",
+            previous_scheduled_date: "2026-04-05",
+            next_scheduled_date: "2026-05-05",
+          },
+        },
+      ],
+    });
+
+    const core = runCore(graph, "2026-05-10");
+
+    expect(core.tasks.T_CONVERTED).toMatchObject({
+      is_recurring: false,
+      last_completed_on: "2026-04-15",
+      occurrence_completion_count: 2,
+      has_occurrence_history: true,
+    });
+    expect(core.tasks.T_SKIP_ONLY).toMatchObject({
+      is_recurring: true,
+      last_completed_on: null,
+      occurrence_completion_count: 0,
+      has_occurrence_history: true,
+    });
+    expect(core.tasks.T_NO_HIST).toMatchObject({
+      last_completed_on: null,
+      occurrence_completion_count: 0,
+      has_occurrence_history: false,
+    });
+  });
+});

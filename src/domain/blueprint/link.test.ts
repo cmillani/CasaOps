@@ -180,6 +180,7 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
     // Row 2: Deliverable + Component -> add_targets
     expect(resolveMapLink(g, "d-loose", "reg-sink")).toEqual({
       action: "add_targets",
+      entity_id: "d-loose",
       deliverable_id: "d-loose",
       fixture_id: "f-sink",
     });
@@ -421,5 +422,64 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
       applyMapLink(base, { kind: "targets", deliverable_id: "missing", fixture_id: "f-sink" }, ctx)
         .ok,
     ).toBe(false);
+  });
+
+  it("links recurring tasks directly to confirmed Component Fixture regions via add_targets (AC-3)", () => {
+    const ctx = makeCtx();
+    const base = buildBaseGraph();
+    const baseTask = base.tasks["t-loose"];
+    if (baseTask === undefined) {
+      throw new Error("Missing t-loose fixture");
+    }
+    const g: CasaOpsGraph = {
+      ...base,
+      tasks: {
+        ...base.tasks,
+        "t-rec": {
+          ...baseTask,
+          id: "t-rec",
+          title: "Clean Fridge Coils",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        },
+      },
+    };
+
+    // Recurring task + Component with existing open deliverable STILL resolves directly to add_targets (no FULFILLS)
+    const res = resolveMapLink(g, "t-rec", "reg-fridge");
+    expect(res).toMatchObject({
+      action: "add_targets",
+      entity_id: "t-rec",
+      fixture_id: "f-fridge",
+    });
+
+    // Recurring task + Component without open deliverable ALSO resolves directly to add_targets (no prompt_create_or_room)
+    expect(resolveMapLink(g, "t-rec", "reg-sink")).toMatchObject({
+      action: "add_targets",
+      entity_id: "t-rec",
+      fixture_id: "f-sink",
+    });
+
+    // Already targeting f-fridge -> noop already_linked
+    const alreadyLinkedGraph: CasaOpsGraph = {
+      ...g,
+      edges: {
+        ...g.edges,
+        targets: [...g.edges.targets, { entity_id: "t-rec", fixture_id: "f-fridge" }],
+      },
+    };
+    expect(resolveMapLink(alreadyLinkedGraph, "t-rec", "reg-fridge")).toEqual({
+      action: "noop",
+      reason: "already_linked",
+    });
+
+    // applyMapLink accepts entity_id on targets kind
+    const appliedDeliverable = unwrap(
+      applyMapLink(g, { kind: "targets", entity_id: "d-loose", fixture_id: "f-sink" }, ctx),
+    );
+    expect(
+      appliedDeliverable.graph.edges.targets.some(
+        (e) => e.entity_id === "d-loose" && e.fixture_id === "f-sink",
+      ),
+    ).toBe(true);
   });
 });

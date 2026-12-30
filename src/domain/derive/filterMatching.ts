@@ -69,6 +69,14 @@ export function createFilterMatchIndex(graph: CasaOpsGraph): FilterMatchIndex {
   for (const edge of graph.edges.in_space) {
     addToSetMap(inSpace, edge.entity_id, edge.space_id);
   }
+  for (const edge of graph.edges.targets) {
+    if (Object.hasOwn(graph.tasks, edge.entity_id)) {
+      const fixture = getOwnRecordValue(graph.fixtures, edge.fixture_id);
+      if (fixture !== undefined) {
+        addToSetMap(inSpace, edge.entity_id, fixture.space_id);
+      }
+    }
+  }
   for (const edge of graph.edges.in_bundle) {
     addToSetMap(inBundle, edge.entity_id, edge.bundle_id);
   }
@@ -391,4 +399,90 @@ export function buildSpaceTreeOptions(graph: CasaOpsGraph): readonly SpaceTreeOp
   }
 
   return options;
+}
+
+/**
+ * Shared pure text search matcher for Tasks (consumed by `buildRoutinesViewModel`
+ * and `Explore -> Tasks`). Matches case-insensitively across `title`, `description`,
+ * `reference_specs` (`label` & `value`), linked `Space`/`Fixture`/`Contact`/`Bundle`
+ * titles (including inherited `TARGETS -> Fixture.space_id`), and `occurrence_completed`
+ * / `occurrence_skipped` `event.note`.
+ */
+export function matchesTaskSearchQuery(
+  graph: CasaOpsGraph,
+  taskId: EntityId,
+  rawQuery: string,
+): boolean {
+  const task = getOwnRecordValue(graph.tasks, taskId);
+  if (task === undefined) {
+    return false;
+  }
+  const needle = rawQuery.trim().toLowerCase();
+  if (needle.length === 0) {
+    return true;
+  }
+
+  const contains = (value: string | undefined): boolean =>
+    value?.toLowerCase().includes(needle) ?? false;
+
+  if (contains(task.title) || contains(task.description)) {
+    return true;
+  }
+
+  for (const spec of graph.reference_specs) {
+    if (spec.entity_id === taskId && (contains(spec.label) || contains(spec.value))) {
+      return true;
+    }
+  }
+
+  for (const edge of graph.edges.in_space) {
+    if (edge.entity_id === taskId) {
+      if (contains(getOwnRecordValue(graph.spaces, edge.space_id)?.title)) {
+        return true;
+      }
+    }
+  }
+
+  for (const edge of graph.edges.targets) {
+    if (edge.entity_id === taskId) {
+      const fixture = getOwnRecordValue(graph.fixtures, edge.fixture_id);
+      if (
+        fixture !== undefined &&
+        (contains(fixture.title) ||
+          contains(getOwnRecordValue(graph.spaces, fixture.space_id)?.title))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  for (const edge of graph.edges.in_bundle) {
+    if (edge.entity_id === taskId) {
+      if (contains(getOwnRecordValue(graph.bundles, edge.bundle_id)?.title)) {
+        return true;
+      }
+    }
+  }
+
+  for (const edge of graph.edges.has_contact) {
+    if (edge.entity_id === taskId && edge.role !== "rejected") {
+      if (contains(getOwnRecordValue(graph.contacts, edge.contact_id)?.name)) {
+        return true;
+      }
+    }
+  }
+
+  for (const entry of graph.timeline) {
+    if (entry.entity_id !== taskId || entry.kind !== "system") {
+      continue;
+    }
+    if (
+      (entry.event.type === "occurrence_completed" || entry.event.type === "occurrence_skipped") &&
+      contains(entry.event.note)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }

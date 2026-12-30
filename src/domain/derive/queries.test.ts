@@ -943,4 +943,103 @@ describe("getTaskInheritedSpaceSpecs", () => {
       expect(tier3Res.value.map((item) => item.space_id)).toEqual(["S_FULF"]);
     }
   });
+
+  it("resolves Tier 1 targeted_fixture specs alongside direct_space, deduplicates shared spaces, and gates Tier 5 bundle fallback (AC-3)", () => {
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      spaces: {
+        S_KITCHEN: makeSpace("S_KITCHEN", "Kitchen"),
+        S_LAUNDRY: makeSpace("S_LAUNDRY", "Laundry"),
+        S_GARAGE: makeSpace("S_GARAGE", "Garage"),
+      },
+      fixtures: {
+        FX_FRIDGE: {
+          id: "FX_FRIDGE",
+          title: "Fridge",
+          kind: "appliance",
+          space_id: "S_KITCHEN",
+          created_at: T0,
+          updated_at: T0,
+        },
+        FX_WASHER: {
+          id: "FX_WASHER",
+          title: "Washer",
+          kind: "appliance",
+          space_id: "S_LAUNDRY",
+          created_at: T0,
+          updated_at: T0,
+        },
+      },
+      bundles: { B_1: makeBundle("B_1", "Appliances") },
+      deliverables: { D_GARAGE: makeDeliverable("D_GARAGE", "Garage Work") },
+      tasks: {
+        T_TARGET_ONLY: makeTask("T_TARGET_ONLY", "Clean Washer Filter"),
+        T_BOTH: makeTask("T_BOTH", "Clean Fridge & Washer"),
+      },
+      edges: {
+        ...createEmptyGraph().edges,
+        in_space: [
+          { entity_id: "D_GARAGE", space_id: "S_GARAGE" },
+          { entity_id: "T_BOTH", space_id: "S_KITCHEN" },
+        ],
+        targets: [
+          { entity_id: "T_TARGET_ONLY", fixture_id: "FX_WASHER" },
+          { entity_id: "T_BOTH", fixture_id: "FX_FRIDGE" },
+          { entity_id: "T_BOTH", fixture_id: "FX_WASHER" },
+        ],
+        in_bundle: [
+          { entity_id: "D_GARAGE", bundle_id: "B_1" },
+          { entity_id: "T_TARGET_ONLY", bundle_id: "B_1" },
+        ],
+      },
+      reference_specs: [
+        {
+          id: "SP_K",
+          entity_id: "S_KITCHEN",
+          kind: "note",
+          label: "Breaker",
+          value: "Circuit 4",
+          created_at: T0,
+          updated_at: T0,
+        },
+        {
+          id: "SP_L",
+          entity_id: "S_LAUNDRY",
+          kind: "note",
+          label: "Shutoff",
+          value: "Behind washer",
+          created_at: T0,
+          updated_at: T0,
+        },
+        {
+          id: "SP_G",
+          entity_id: "S_GARAGE",
+          kind: "note",
+          label: "Panel",
+          value: "Subpanel B",
+          created_at: T0,
+          updated_at: T0,
+        },
+      ],
+    };
+
+    // T_TARGET_ONLY gets S_LAUNDRY via targeted_fixture AND Tier 5 (S_GARAGE) is gated off
+    const targetOnly = getTaskInheritedSpaceSpecs(graph, "T_TARGET_ONLY");
+    expect(targetOnly.ok).toBe(true);
+    if (targetOnly.ok) {
+      expect(targetOnly.value.map((i) => ({ space: i.space_id, source: i.source }))).toEqual([
+        { space: "S_LAUNDRY", source: "targeted_fixture" },
+      ]);
+    }
+
+    // T_BOTH deduplicates S_KITCHEN (preserving direct_space) and includes S_LAUNDRY as targeted_fixture at Tier 1
+    const both = getTaskInheritedSpaceSpecs(graph, "T_BOTH");
+    expect(both.ok).toBe(true);
+    if (both.ok) {
+      expect(both.value.map((i) => ({ space: i.space_id, source: i.source }))).toEqual([
+        { space: "S_KITCHEN", source: "direct_space" },
+        { space: "S_LAUNDRY", source: "targeted_fixture" },
+      ]);
+    }
+  });
 });

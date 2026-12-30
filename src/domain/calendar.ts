@@ -1,4 +1,9 @@
 import {
+  buildRecurringOccurrenceCards,
+  formatTaskScheduleSummary,
+  isBlockedRecurringPastScheduled,
+} from "./calendarRecurrence";
+import {
   createFilterMatchIndex,
   expandSpaceFilterIds,
   type FilterMatchIndex,
@@ -673,20 +678,21 @@ function buildTaskCards(
   }
 
   const kindsByDate = new Map<IsoDate, CalendarEntryKind[]>();
-  if (task.scheduled_date !== null) {
+  if (
+    task.scheduled_date !== null &&
+    (isCompleted || !isBlockedRecurringPastScheduled(task, derivedTask.is_blocked, today))
+  ) {
     pushMapArray(kindsByDate, task.scheduled_date, "scheduled");
   }
   if (task.follow_up_date !== null) {
     pushMapArray(kindsByDate, task.follow_up_date, "follow_up");
   }
-
   if (kindsByDate.size === 0) {
     return [];
   }
-
   let computedConflict: ScheduleDateConflict | null | undefined;
   const cards: CalendarCard[] = [];
-
+  const scheduleSummary = formatTaskScheduleSummary(task);
   for (const [date, rawKinds] of kindsByDate.entries()) {
     if (isCompleted && (date < windowStart || date > windowEnd)) {
       continue;
@@ -696,11 +702,9 @@ function buildTaskCards(
     if (primaryKind === undefined) {
       continue;
     }
-
     const hasScheduled = kinds.includes("scheduled");
     let conflict: ScheduleDateConflict | null = null;
     let blockedContext: BlockedCardContext | null = null;
-
     if (!isCompleted && hasScheduled && derivedTask.is_blocked) {
       if (computedConflict === undefined) {
         computedConflict = computeScheduleConflictWithAdjacency(
@@ -715,7 +719,6 @@ function buildTaskCards(
         blockedContext = buildBlockedContext(graph, derived, task.id);
       }
     }
-
     cards.push({
       card_id: `${task.id}:${date}`,
       entity_id: task.id,
@@ -739,8 +742,8 @@ function buildTaskCards(
       blocked_context: blockedContext,
       is_overdue: !isCompleted && date < today,
       is_today: date === today,
-      is_recurring: false,
-      schedule_summary: null,
+      is_recurring: task.recurrence !== null,
+      schedule_summary: scheduleSummary,
       is_recurring_occurrence: false,
     });
   }
@@ -829,7 +832,6 @@ export function buildCalendarViewModel(
   const windowEnd = addIsoDays(windowStart, windowDays - 1);
   const filters = options.filters ?? {};
   const includeCompleted = filters.include_completed === true;
-
   const conflictAdj = buildConflictAdjacency(graph);
   const filterIndex = createFilterMatchIndex(graph);
   const expandedSpaces =
@@ -846,10 +848,8 @@ export function buildCalendarViewModel(
       : null;
   const spaceMemo = new Map<EntityId, boolean>();
   const bundleMemo = new Map<EntityId, boolean>();
-
   const allCards: CalendarCard[] = [];
   let activeUndatedTaskCount = 0;
-
   for (const task of Object.values(graph.tasks)) {
     const derivedTask = getOwnRecordValue(derived.tasks, task.id);
     if (
@@ -861,34 +861,26 @@ export function buildCalendarViewModel(
     ) {
       activeUndatedTaskCount += 1;
     }
-
-    const taskCards = buildTaskCards(
-      graph,
-      derived,
-      conflictAdj,
-      task,
-      today,
-      windowStart,
-      windowEnd,
-      includeCompleted,
+    allCards.push(
+      ...buildTaskCards(
+        graph,
+        derived,
+        conflictAdj,
+        task,
+        today,
+        windowStart,
+        windowEnd,
+        includeCompleted,
+      ),
     );
-    for (const card of taskCards) {
-      allCards.push(card);
-    }
   }
-
   for (const gate of Object.values(graph.gates)) {
-    const gateCards = buildGateCards(
-      derived,
-      gate,
-      today,
-      windowStart,
-      windowEnd,
-      includeCompleted,
+    allCards.push(
+      ...buildGateCards(derived, gate, today, windowStart, windowEnd, includeCompleted),
     );
-    for (const card of gateCards) {
-      allCards.push(card);
-    }
+  }
+  if (includeCompleted) {
+    allCards.push(...buildRecurringOccurrenceCards(graph, derived, today, windowStart, windowEnd));
   }
 
   const matchingCards = allCards.filter((card) =>

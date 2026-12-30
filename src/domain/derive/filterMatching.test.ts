@@ -26,6 +26,7 @@ import {
   matchesBundleFilter,
   matchesContactFilter,
   matchesSpaceFilter,
+  matchesTaskSearchQuery,
 } from "./filterMatching";
 
 const NOW = "2026-05-01T10:00:00Z";
@@ -276,5 +277,134 @@ describe("filterMatching", () => {
       { id: "sp_a", title: "Alpha", depth: 0 },
       { id: "sp_b", title: "Beta", depth: 0 },
     ]);
+  });
+
+  it("inherits read-only Space context from TARGETS -> Fixture.space_id in matchesSpaceFilter (AC-3)", () => {
+    const { graph } = buildFilterFixtureGraph();
+    const withFixtureTarget: CasaOpsGraph = {
+      ...graph,
+      fixtures: {
+        fx_pantry_fridge: {
+          id: "fx_pantry_fridge",
+          title: "Beverage Cooler",
+          kind: "appliance",
+          space_id: "sp_pantry",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      edges: {
+        ...graph.edges,
+        targets: [{ entity_id: "tk_orphan", fixture_id: "fx_pantry_fridge" }],
+      },
+    };
+
+    const index = createFilterMatchIndex(withFixtureTarget);
+    const homeSet = expandSpaceFilterIds(withFixtureTarget, ["sp_home"], index);
+    const kitchenSet = expandSpaceFilterIds(withFixtureTarget, ["sp_kitchen"], index);
+    const pantrySet = expandSpaceFilterIds(withFixtureTarget, ["sp_pantry"], index);
+    const garageSet = expandSpaceFilterIds(withFixtureTarget, ["sp_garage"], index);
+
+    expect(matchesSpaceFilter(index, "tk_orphan", pantrySet)).toBe(true);
+    expect(matchesSpaceFilter(index, "tk_orphan", kitchenSet)).toBe(true);
+    expect(matchesSpaceFilter(index, "tk_orphan", homeSet)).toBe(true);
+    expect(matchesSpaceFilter(index, "tk_orphan", garageSet)).toBe(false);
+  });
+
+  it("matchesTaskSearchQuery searches title, description, reference_specs, linked entities (including inherited Fixture space), and occurrence notes (AC-7)", () => {
+    const { graph } = buildFilterFixtureGraph();
+    const taskBase = graph.tasks.tk_orphan;
+    if (taskBase === undefined) {
+      throw new Error("Missing tk_orphan");
+    }
+    const richGraph: CasaOpsGraph = {
+      ...graph,
+      fixtures: {
+        fx_ac: {
+          id: "fx_ac",
+          title: "Heat Pump Mini-Split",
+          kind: "appliance",
+          space_id: "sp_pantry",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      tasks: {
+        ...graph.tasks,
+        tk_orphan: {
+          ...taskBase,
+          title: "Clean AC Filters",
+          description: "Rinse washable mesh screen",
+          recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+        },
+      },
+      edges: {
+        ...graph.edges,
+        targets: [{ entity_id: "tk_orphan", fixture_id: "fx_ac" }],
+        in_bundle: [...graph.edges.in_bundle, { entity_id: "tk_orphan", bundle_id: "bd_plumb" }],
+        has_contact: [
+          ...graph.edges.has_contact,
+          { entity_id: "tk_orphan", contact_id: "ct_alice", role: null },
+          { entity_id: "tk_orphan", contact_id: "ct_rej", role: "rejected" },
+        ],
+      },
+      reference_specs: [
+        {
+          id: "rs_1",
+          entity_id: "tk_orphan",
+          kind: "note",
+          label: "Filter Cartridge",
+          value: "MERV-13 20x25",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      ],
+      timeline: [
+        {
+          id: "tl_done",
+          entity_id: "tk_orphan",
+          created_at: NOW,
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-04-20",
+            previous_scheduled_date: "2026-04-20",
+            next_scheduled_date: "2026-05-20",
+            note: "Found minor dust buildup near louver",
+          },
+        },
+        {
+          id: "tl_skip",
+          entity_id: "tk_orphan",
+          created_at: NOW,
+          kind: "system",
+          event: {
+            type: "occurrence_skipped",
+            skipped_on: "2026-03-20",
+            previous_scheduled_date: "2026-03-20",
+            next_scheduled_date: "2026-04-20",
+            note: "Away during spring trip",
+          },
+        },
+      ],
+    };
+
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "   ")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "missing_task", "")).toBe(false);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "clean ac")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "washable mesh")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "cartridge")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "merv-13")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "mini-split")).toBe(true);
+    // Inherited space from TARGETS -> Fixture.space_id
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "pantry")).toBe(true);
+    // Linked bundle and non-rejected contact
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "plumbing")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "alice")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "rejected")).toBe(false);
+    // Occurrence completed & skipped notes
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "louver")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "spring trip")).toBe(true);
+    expect(matchesTaskSearchQuery(richGraph, "tk_orphan", "nonexistent token")).toBe(false);
   });
 });

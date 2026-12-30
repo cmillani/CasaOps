@@ -313,8 +313,14 @@ export function getTaskInheritedSpaceSpecs(
     }
   };
 
-  // Tier 1: direct IN_SPACE on Task
+  // Tier 1: direct IN_SPACE on Task & direct TARGETS -> Fixture.space_id
   recordEntitySpaces(taskId, "direct_space");
+  for (const fixtureId of index.taskTargets.get(taskId) ?? []) {
+    const fixture = getOwnRecordValue(graph.fixtures, fixtureId);
+    if (fixture !== undefined) {
+      recordSpace(fixture.space_id, "targeted_fixture");
+    }
+  }
 
   // Tier 2: Task ancestor chain's IN_SPACE (visited-guarded)
   const visitedTasks = new Set<EntityId>([taskId]);

@@ -232,14 +232,20 @@ export function evaluateReminders(
       continue;
     }
 
+    const suppressRecurringScheduled = task.recurrence !== null && derivedTask.is_blocked;
+    const suppressPastRecurringConflict =
+      suppressRecurringScheduled && task.scheduled_date !== null && task.scheduled_date < today;
     const hasConflict =
-      task.scheduled_date !== null && derivedTask.is_blocked && evaluateConflict(task.id) !== null;
+      task.scheduled_date !== null &&
+      derivedTask.is_blocked &&
+      !suppressPastRecurringConflict &&
+      evaluateConflict(task.id) !== null;
     if (hasConflict) {
       scheduleConflictCount += 1;
     }
 
     const cuesByDate = new Map<IsoDate, { urgency: ReminderUrgency; kinds: CalendarEntryKind[] }>();
-    if (task.scheduled_date !== null) {
+    if (task.scheduled_date !== null && !suppressRecurringScheduled) {
       const urgency = resolveUrgency(task.scheduled_date, today, tomorrow, allowTomorrowScheduled);
       if (urgency !== null) {
         pushDateKind(cuesByDate, task.scheduled_date, urgency, "scheduled");
