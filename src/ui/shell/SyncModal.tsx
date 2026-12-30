@@ -16,6 +16,7 @@ import type { CasaOpsPayloadSummary } from "../../storage";
 import type { SyncConflictState } from "../../storage/syncAdapter";
 import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
 import { formatPayloadSummaryWithTotal } from "../format/payloadSummary";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./SyncModal.module.css";
@@ -26,15 +27,6 @@ const MAX_DIFF_ROWS = 5;
 export interface SyncModalProps {
   readonly slowActionHintMs?: number;
 }
-
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(", ");
 
 interface DiffRowEntry {
   readonly key: string;
@@ -224,7 +216,6 @@ export function SyncModal({
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const [eraseLocal, setEraseLocal] = useState(false);
@@ -336,84 +327,24 @@ export function SyncModal({
     }
   }, [busy, resolvedView, handleDecideLater, handleCloseModal]);
 
-  // Save opener focus once on open and restore it on close (never overwritten across mode switches)
-  useEffect(() => {
-    if (!isVisible) {
-      return;
-    }
-    const activeEl = document.activeElement;
-    previousFocusRef.current = activeEl instanceof HTMLElement ? activeEl : null;
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: isVisible,
+    initialFocus: "container",
+    preventScroll: true,
+    focusResetKey: resolvedMode,
+    onEscape: handleDismiss,
+  });
 
-    return () => {
-      const previous = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, [isVisible]);
-
-  // Focus dialog container with preventScroll and reset body scrollTop to 0 so mobile never pre-scrolls
+  // Reset body scrollTop to 0 across mode switches so mobile never pre-scrolls
   useEffect(() => {
     if (!isVisible || resolvedMode === null) {
       return;
-    }
-    const dialogEl = dialogRef.current;
-    if (dialogEl !== null) {
-      dialogEl.focus({ preventScroll: true });
     }
     if (bodyRef.current !== null) {
       bodyRef.current.scrollTop = 0;
     }
   }, [isVisible, resolvedMode]);
-
-  // Keyboard Escape + focus trap inside dialog
-  useEffect(() => {
-    if (!isVisible) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        handleDismiss();
-        return;
-      }
-
-      if (event.key !== "Tab") {
-        return;
-      }
-      const dialogEl = dialogRef.current;
-      if (dialogEl === null) {
-        return;
-      }
-      const focusables = Array.from(dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-      if (focusables.length === 0) {
-        event.preventDefault();
-        dialogEl.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (first === undefined || last === undefined) {
-        return;
-      }
-      const current = document.activeElement;
-      if (event.shiftKey) {
-        if (current === first || current === dialogEl || !dialogEl.contains(current)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (current === last || !dialogEl.contains(current)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [isVisible, handleDismiss]);
 
   if (resolvedView === null) {
     return null;

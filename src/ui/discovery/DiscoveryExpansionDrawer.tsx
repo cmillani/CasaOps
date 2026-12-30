@@ -16,6 +16,7 @@ import {
 import { InlineNewContactForm } from "../capture/InlineNewContactForm";
 import type { PendingContactDraft } from "../capture/types";
 import { BALL_IN_COURT_LABELS, EXECUTION_TYPE_LABELS, PRIORITY_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { StagedOptionPickerSheet } from "../pickers/StagedOptionPickerSheet";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import {
@@ -79,9 +80,6 @@ const EXECUTION_TYPES: readonly ExecutionType[] = [
 ];
 
 const PRIORITIES: readonly Priority[] = ["P0", "P1", "P2", "P3"];
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const ALLOWED_CHECK: CandidateEdgeCheck = { allowed: true };
 
@@ -440,67 +438,20 @@ export function DiscoveryExpansionDrawer(
   requestCloseRef.current = requestClose;
 
   // Layer 4 capture-phase Escape (strictly guarded when Layer 5 picker is open) + Tab focus trap
-  useEffect(() => {
-    if (discoveryExpansionTaskId === null) {
-      return;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // Never intercept keyboard events while a Layer 5 picker/sheet is open
-      if (activePickerRef.current !== null) {
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: discoveryExpansionTaskId !== null,
+    suspended: activePicker !== null,
+    initialFocus: "none",
+    restoreFocus: false,
+    onEscape: () => {
+      if (showDiscardConfirmRef.current) {
+        setShowDiscardConfirm(false);
         return;
       }
-
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-        if (showDiscardConfirmRef.current) {
-          setShowDiscardConfirm(false);
-          return;
-        }
-        requestCloseRef.current();
-        return;
-      }
-
-      if (event.key === "Tab" && dialogRef.current !== null) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        );
-        if (focusable.length === 0) {
-          event.preventDefault();
-          dialogRef.current.focus();
-          return;
-        }
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        const activeInside =
-          document.activeElement !== null && dialogRef.current.contains(document.activeElement);
-
-        if (!activeInside) {
-          event.preventDefault();
-          if (event.shiftKey) {
-            last?.focus();
-          } else {
-            first?.focus();
-          }
-          return;
-        }
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [discoveryExpansionTaskId]);
+      requestCloseRef.current();
+    },
+  });
 
   const updateRow = useCallback(
     (tempKey: string, updater: (row: DiscoveryDraftRow) => DiscoveryDraftRow) => {

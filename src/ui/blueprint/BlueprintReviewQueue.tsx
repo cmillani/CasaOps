@@ -1,15 +1,8 @@
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import {
-  type CasaOpsGraph,
-  compareIds,
-  compareStringsDeterministic,
-  type EntityId,
-  normalizeLabel,
-  type Region,
-  resolveFixtureSpace,
-} from "../../domain";
+import { type CasaOpsGraph, type EntityId, type Region, resolveFixtureSpace } from "../../domain";
 import styles from "./BlueprintReviewQueue.module.css";
+import { BlueprintSpacePickerModal } from "./BlueprintSpacePickerModal";
 
 export interface BlueprintReviewQueueProps {
   readonly graph: CasaOpsGraph;
@@ -51,7 +44,7 @@ export function BlueprintReviewQueue({
   const [spaceQuery, setSpaceQuery] = useState("");
 
   useEffect(() => {
-    if (!showAcceptAllDialog && spacePickerRegion === null) {
+    if (!showAcceptAllDialog) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -59,17 +52,13 @@ export function BlueprintReviewQueue({
         return;
       }
       event.preventDefault();
-      if (spacePickerRegion !== null) {
-        setSpacePickerRegion(null);
-      } else if (showAcceptAllDialog) {
-        setShowAcceptAllDialog(false);
-      }
+      setShowAcceptAllDialog(false);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [showAcceptAllDialog, spacePickerRegion]);
+  }, [showAcceptAllDialog]);
 
   const activeIndex = useMemo(() => {
     if (reviewRegions.length === 0) {
@@ -103,17 +92,7 @@ export function BlueprintReviewQueue({
     };
   }, [graph, reviewRegions]);
 
-  const sortedSpaces = useMemo(() => {
-    const queryNorm = normalizeLabel(spaceQuery);
-    const list = Object.values(graph.spaces).filter((space) =>
-      queryNorm.length === 0 ? true : normalizeLabel(space.title).includes(queryNorm),
-    );
-    list.sort((a, b) => {
-      const cmp = compareStringsDeterministic(a.title.toLowerCase(), b.title.toLowerCase());
-      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-    });
-    return list;
-  }, [graph.spaces, spaceQuery]);
+  const allSpaces = useMemo(() => Object.values(graph.spaces), [graph.spaces]);
 
   if (reviewRegions.length === 0 && planReplacedBannerCount <= 0) {
     return null;
@@ -332,57 +311,20 @@ export function BlueprintReviewQueue({
       )}
 
       {spacePickerRegion !== null && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="review-space-picker-title"
-          >
-            <h3 id="review-space-picker-title" className={styles.modalTitle}>
-              Pick a room for {spacePickerRegion.label}
-            </h3>
-            <input
-              type="search"
-              className={styles.searchInput}
-              placeholder="Search spaces..."
-              aria-label="Search spaces"
-              value={spaceQuery}
-              onChange={(event) => setSpaceQuery(event.target.value)}
-            />
-            <div className={styles.spaceList}>
-              {sortedSpaces.map((space) => (
-                <button
-                  key={space.id}
-                  type="button"
-                  className={styles.spaceOption}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    const regionId = spacePickerRegion.id;
-                    setSpacePickerRegion(null);
-                    onConfirmSuggested(regionId, space.id);
-                  }}
-                >
-                  <span className={styles.spaceOptionLabel} title={space.title}>
-                    {space.title}
-                  </span>
-                </button>
-              ))}
-              {sortedSpaces.length === 0 && (
-                <p className={styles.modalBody}>No matching spaces found.</p>
-              )}
-            </div>
-            <div className={styles.modalActions}>
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={() => setSpacePickerRegion(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <BlueprintSpacePickerModal
+          title={`Pick a room for ${spacePickerRegion.label}`}
+          titleId="review-space-picker-title"
+          spaces={allSpaces}
+          query={spaceQuery}
+          onQueryChange={setSpaceQuery}
+          onSelectSpace={(space) => {
+            const regionId = spacePickerRegion.id;
+            setSpacePickerRegion(null);
+            onConfirmSuggested(regionId, space.id);
+          }}
+          onCancel={() => setSpacePickerRegion(null)}
+          emptyMessage="No matching spaces found."
+        />
       )}
     </div>
   );

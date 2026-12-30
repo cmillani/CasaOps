@@ -13,9 +13,9 @@ import {
   getEntityTitle,
 } from "../../domain";
 import { BUNDLE_KIND_LABELS, ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { computeBlockingImpactPreview } from "../pickers/blockingImpactPreview";
 import { MultiSelectDirtyGuard, MultiSelectPickerFooter } from "../pickers/MultiSelectPickerChrome";
-import { useLayer5DialogTrap } from "../pickers/useLayer5DialogTrap";
 import { useStagedMultiSelect } from "../pickers/useStagedMultiSelect";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import { getCandidateDimReason } from "../precedence/cycleFormatting";
@@ -195,8 +195,8 @@ export function RelationshipPicker({
     staged.requestClose();
   };
 
-  useLayer5DialogTrap({
-    dialogRef,
+  useModalDialogTrap({
+    containerRef: dialogRef,
     initialFocusRef: searchInputRef,
     onEscape: () => {
       if (pendingAdvisory !== null) {
