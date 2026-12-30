@@ -102,7 +102,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .selectField {
@@ -112,10 +112,27 @@
   min-width: 0;
 }
 
+.desktopControls .selectField {
+  flex-direction: row;
+  align-items: center;
+}
+
 .fieldLabel {
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--color-ink-muted);
+}
+
+.desktopControls .fieldLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .select {
@@ -127,7 +144,7 @@
   background: var(--color-surface);
   color: var(--color-ink);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
 }
 
 .retiredToggle {
@@ -140,9 +157,14 @@
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-ink);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.retiredToggle input {
+  accent-color: var(--color-accent);
 }
 
 .clearButton {

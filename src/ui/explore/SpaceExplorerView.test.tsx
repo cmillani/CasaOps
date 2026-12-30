@@ -44,7 +44,7 @@ describe("SpaceExplorerView", () => {
 
     expect(screen.getByText(/No rooms or zones added yet/i)).toBeInTheDocument();
 
-    fireEvent.click(requireItem(screen.getAllByRole("button", { name: /\+ New Space/i }), 0));
+    fireEvent.click(requireItem(screen.getAllByRole("button", { name: /^New Space$/i }), 0));
     expect(openCreateModal).toHaveBeenCalledWith({ kind: "space", parentSpaceId: null });
 
     fireEvent.click(screen.getByRole("button", { name: /Import JSON Backup/i }));
@@ -67,7 +67,7 @@ describe("SpaceExplorerView", () => {
       screen.queryByRole("button", { name: /Load Sample Household/i }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(requireItem(screen.getAllByRole("button", { name: /\+ New Space/i }), 0));
+    fireEvent.click(requireItem(screen.getAllByRole("button", { name: /^New Space$/i }), 0));
     expect(openCreateModal).toHaveBeenCalledWith({ kind: "space", parentSpaceId: null });
   });
 
@@ -324,5 +324,94 @@ describe("SpaceExplorerView", () => {
     // + Sub-space opens Create Space modal with parentSpaceId
     fireEvent.click(within(parentItem).getByRole("button", { name: /\+ Sub-space/i }));
     expect(openCreateModal).toHaveBeenCalledWith({ kind: "space", parentSpaceId: "S_PARENT" });
+  });
+
+  it("keeps renovation progress accurate and shows overdue vs due maintenance pills (AC-5)", () => {
+    const graph = buildTestGraph({
+      spaces: [
+        makeSpace("S_DUE", { title: "Laundry" }),
+        makeSpace("S_OVERDUE", { title: "Kitchen" }),
+      ],
+      deliverables: [makeDeliverable("D_KIT_DONE", { title: "Install cabinets", status: "done" })],
+      tasks: [
+        makeTask("T_DUE", {
+          title: "Clean lint trap",
+          scheduled_date: "2026-06-01",
+          recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+        }),
+        makeTask("T_OVERDUE", {
+          title: "Replace water filter",
+          scheduled_date: "2026-05-20",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        }),
+      ],
+      edges: {
+        in_space: [
+          { entity_id: "D_KIT_DONE", space_id: "S_OVERDUE" },
+          { entity_id: "T_DUE", space_id: "S_DUE" },
+          { entity_id: "T_OVERDUE", space_id: "S_OVERDUE" },
+        ],
+      },
+    });
+
+    renderSpaces({ graph, today: "2026-06-01" });
+
+    const kitchenItem = screen.getByRole("listitem", { name: /Kitchen/i });
+    expect(within(kitchenItem).getByText("1 / 1 done")).toBeInTheDocument();
+    expect(within(kitchenItem).getByText("1 routine")).toBeInTheDocument();
+    expect(within(kitchenItem).queryByText("1 task")).not.toBeInTheDocument();
+    const overduePill = within(kitchenItem).getByText("1 maintenance overdue");
+    expect(overduePill).toHaveAttribute("data-maintenance-tone", "overdue");
+
+    const laundryItem = screen.getByRole("listitem", { name: /Laundry/i });
+    expect(within(laundryItem).getByText("1 routine")).toBeInTheDocument();
+    const duePill = within(laundryItem).getByText("1 maintenance due");
+    expect(duePill).toHaveAttribute("data-maintenance-tone", "due");
+
+    expect(screen.getByRole("button", { name: /^New Space$/i })).toBeInTheDocument();
+  });
+
+  it("excludes FULFILLS tasks and same-space child subtasks from direct task counts so deliverables + tasks match SpaceRollup 1-to-1", () => {
+    const graph = buildTestGraph({
+      spaces: [makeSpace("S_BATH", { title: "Primary Bath" })],
+      deliverables: [
+        makeDeliverable("D_VANITY", {
+          title: "Primary Bath Vanity Upgrade",
+          status: "in_progress",
+        }),
+      ],
+      tasks: [
+        makeTask("T_FULFILL", { title: "Install double vanity", status: "todo" }),
+        makeTask("T_STANDALONE", { title: "Paint trim", status: "todo" }),
+        makeTask("T_SUBTASK", {
+          title: "Sand baseboards",
+          status: "todo",
+          parent_id: "T_STANDALONE",
+        }),
+        makeTask("T_ROUTINE", {
+          title: "Reseal vanity silicone",
+          status: "todo",
+          recurrence: { mode: "after_completion", interval: 1, unit: "year" },
+        }),
+      ],
+      edges: {
+        fulfills: [{ task_id: "T_FULFILL", deliverable_id: "D_VANITY" }],
+        in_space: [
+          { entity_id: "D_VANITY", space_id: "S_BATH" },
+          { entity_id: "T_FULFILL", space_id: "S_BATH" },
+          { entity_id: "T_STANDALONE", space_id: "S_BATH" },
+          { entity_id: "T_SUBTASK", space_id: "S_BATH" },
+          { entity_id: "T_ROUTINE", space_id: "S_BATH" },
+        ],
+      },
+    });
+
+    renderSpaces({ graph, today: "2026-06-01" });
+
+    const bathItem = screen.getByRole("listitem", { name: /Primary Bath/i });
+    // Rollup has 2 renovation items (1 deliverable + 1 top-level standalone task)
+    expect(within(bathItem).getByText("0 / 2 done")).toBeInTheDocument();
+    // Direct summary matches 1-to-1: 1 deliverable · 1 task · 1 routine (FULFILLS task & child subtask not double-counted)
+    expect(within(bathItem).getByText("1 deliverable · 1 task · 1 routine")).toBeInTheDocument();
   });
 });

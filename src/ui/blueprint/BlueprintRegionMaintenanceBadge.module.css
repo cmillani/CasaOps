@@ -1,0 +1,31 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.badgeOverdue {
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  border-color: var(--color-status-overdue-border);
+}
+
+.badgeDue {
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+  border-color: var(--color-status-calendar-border);
+}
+
+.badgeText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

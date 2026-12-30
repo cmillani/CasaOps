@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CalendarCard } from "../../domain/calendar";
 import { CalendarDayCard, type CalendarDayCardProps } from "./CalendarDayCard";
@@ -264,5 +264,105 @@ describe("CalendarDayCard", () => {
 
     rerender(<CalendarDayCard {...props} highlight="same" />);
     expect(screen.getByText("Same item")).toBeInTheDocument();
+  });
+
+  it("enforces recurring card safety across check-in-only, scheduled-only, coalesced, and historical occurrence cards (AC-7)", async () => {
+    const onCompleteRecurring = vi.fn().mockResolvedValue(true);
+    const onClearCheckIn = vi.fn().mockResolvedValue(true);
+
+    // 1. Check-in-only recurring card: Reschedule + Clear check-in ONLY (never Mark done / Actions)
+    const { rerender, props } = renderCard({
+      card: makeCard({
+        primary_kind: "follow_up",
+        kinds: ["follow_up"],
+        is_recurring: true,
+        schedule_summary: "Every 6 mo after done",
+      }),
+      onCompleteRecurring,
+      onClearCheckIn,
+    });
+
+    expect(screen.getByText("Every 6 mo after done")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reschedule/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Clear check-in for/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark .* done/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Actions for/i })).not.toBeInTheDocument();
+
+    // 2. Scheduled-only recurring card: Reschedule + Mark done (calling onCompleteRecurring)
+    const scheduledCard = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled"],
+      is_recurring: true,
+      schedule_summary: "Monthly on the 14th",
+    });
+    rerender(
+      <CalendarDayCard
+        {...props}
+        card={scheduledCard}
+        nextCompleteDate="2026-06-14"
+        onCompleteRecurring={onCompleteRecurring}
+        onClearCheckIn={onClearCheckIn}
+      />,
+    );
+
+    expect(screen.getByText("Monthly on the 14th")).toBeInTheDocument();
+    const markDoneBtn = screen.getByRole("button", { name: "Mark Install hallway sconce done" });
+    const rescheduleBtn = screen.getByTestId("calendar-reschedule-btn");
+    expect(markDoneBtn).toHaveTextContent("Mark done");
+    expect(
+      markDoneBtn.compareDocumentPosition(rescheduleBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(markDoneBtn);
+    expect(onCompleteRecurring).toHaveBeenCalledWith(scheduledCard);
+    await waitFor(() => {
+      expect(markDoneBtn).toBeEnabled();
+    });
+
+    // 3. Coalesced recurring card: Actions opens 2-option popover (Mark done -> next vs Clear check-in only)
+    onCompleteRecurring.mockClear();
+    const coalescedCard = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled", "follow_up"],
+      is_recurring: true,
+      schedule_summary: "Monthly on the 14th",
+    });
+    rerender(
+      <CalendarDayCard
+        {...props}
+        card={coalescedCard}
+        nextCompleteDate="2026-06-14"
+        onCompleteRecurring={onCompleteRecurring}
+        onClearCheckIn={onClearCheckIn}
+      />,
+    );
+
+    const actionsBtn = screen.getByRole("button", { name: "Actions for Install hallway sconce" });
+    fireEvent.click(actionsBtn);
+    expect(screen.getByRole("dialog", { name: "Routine actions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Mark done → Jun 14/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Clear check-in only/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Clear check-in only/i }));
+    await waitFor(() => {
+      expect(onClearCheckIn).toHaveBeenCalledWith(coalescedCard);
+    });
+
+    // 4. Historical occurrence_completed card: muted with Routine done badge and zero actions
+    rerender(
+      <CalendarDayCard
+        {...props}
+        card={makeCard({
+          is_completed: true,
+          is_recurring: true,
+          is_recurring_occurrence: true,
+          schedule_summary: "Every 6 mo after done",
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Routine done")).toBeInTheDocument();
+    expect(screen.queryByTestId("calendar-reschedule-btn")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark .* done/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Actions for/i })).not.toBeInTheDocument();
   });
 });

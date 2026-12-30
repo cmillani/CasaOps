@@ -526,6 +526,10 @@ export function CaptureEntityFields({
             isRepeatPopoverOpen={inlinePopover === "repeat"}
             onCloseRepeatPopover={() => setInlinePopover(null)}
             isRepeatBlocked={isRepeatBlocked}
+            hideOffPreset={
+              captureContext.initialRecurrence !== undefined ||
+              captureContext.sourceView === "focus_routines"
+            }
           />
 
           {/* FULFILLS vs Prerequisite Modeling Guardrail (AC-5) */}

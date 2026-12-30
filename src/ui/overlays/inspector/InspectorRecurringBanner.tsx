@@ -42,8 +42,6 @@ export function InspectorRecurringBanner({
     skipRecurringTask,
     resumeOrReopenRoutine,
     requestDeferEntity,
-    handOffEntity,
-    takeTurnEntity,
   } = useCasaOpsApp();
 
   const [inlineMode, setInlineMode] = useState<"none" | "complete" | "skip">("none");
@@ -244,29 +242,6 @@ export function InspectorRecurringBanner({
             <Pause size={15} aria-hidden="true" />
             <span>Pause routine</span>
           </button>
-          {task.ball_in_court === "me" ? (
-            <button
-              type="button"
-              className={drawerStyles.secondaryButton}
-              disabled={disabled}
-              onClick={() => {
-                void handOffEntity(task.id);
-              }}
-            >
-              Hand Off
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={drawerStyles.secondaryButton}
-              disabled={disabled}
-              onClick={() => {
-                void takeTurnEntity(task.id);
-              }}
-            >
-              My Turn
-            </button>
-          )}
           {renderOverflowMenu()}
         </div>
       ) : (

@@ -26,6 +26,9 @@ export interface CalendarReschedulePopoverProps {
   readonly onDismiss: () => void;
   readonly onSubmit: (request: CalendarRescheduleRequest) => Promise<boolean>;
   readonly onViewInGraph?: (entityId: EntityId) => void;
+  readonly nextSkipDate?: IsoDate | null;
+  readonly onSkipRecurring?: (card: CalendarCard) => Promise<boolean>;
+  readonly onPauseRoutine?: (card: CalendarCard) => Promise<boolean>;
 }
 
 const POPOVER_WIDTH = 288;
@@ -48,6 +51,9 @@ export function CalendarReschedulePopover({
   onDismiss,
   onSubmit,
   onViewInGraph,
+  nextSkipDate = null,
+  onSkipRecurring,
+  onPauseRoutine,
 }: CalendarReschedulePopoverProps): React.JSX.Element | null {
   const isDesktop = useIsDesktop();
   const isCoalesced = card.kinds.length > 1;
@@ -182,6 +188,28 @@ export function CalendarReschedulePopover({
     }
     void handleCommit(activeTarget, customDate);
   };
+
+  const handleRecurringAction = async (fn: () => Promise<boolean>): Promise<void> => {
+    if (isSubmitting) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const ok = await fn();
+      if (ok) {
+        onDismiss();
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const isRecurringScheduledTarget = card.is_recurring && activeTarget === "primary";
+  const isRecurringBothTarget = card.is_recurring && activeTarget === "both";
+  const blockerTitle =
+    card.conflict?.blocker_title ?? card.blocked_context?.blocker_title ?? "prerequisite";
+  const skipButtonLabel =
+    nextSkipDate !== null ? `Skip cycle (→ ${formatShortDate(nextSkipDate, today)})` : "Skip cycle";
 
   const primaryFieldLabel = card.entity_type === "task" ? "Scheduled date" : "Unlock date";
   const clearButtonLabel = isCoalesced
@@ -330,17 +358,52 @@ export function CalendarReschedulePopover({
             Watch if passive and dateless).
           </p>
         )}
+        {isRecurringScheduledTarget && card.is_blocked && (
+          <p className={styles.gateReassurance}>Waiting on {blockerTitle}</p>
+        )}
+        {isRecurringScheduledTarget && (
+          <div className={styles.footerRow}>
+            <button
+              type="button"
+              className={styles.graphLinkButton}
+              disabled={isSubmitting || card.is_blocked || onSkipRecurring === undefined}
+              title={card.is_blocked ? `Waiting on ${blockerTitle}` : undefined}
+              onClick={() => {
+                if (onSkipRecurring !== undefined) {
+                  void handleRecurringAction(() => onSkipRecurring(card));
+                }
+              }}
+            >
+              {skipButtonLabel}
+            </button>
+            <button
+              type="button"
+              className={styles.clearButton}
+              disabled={isSubmitting || card.is_blocked || onPauseRoutine === undefined}
+              title={card.is_blocked ? `Waiting on ${blockerTitle}` : undefined}
+              onClick={() => {
+                if (onPauseRoutine !== undefined) {
+                  void handleRecurringAction(() => onPauseRoutine(card));
+                }
+              }}
+            >
+              Pause routine
+            </button>
+          </div>
+        )}
         <div className={styles.footerRow}>
-          <button
-            type="button"
-            className={styles.clearButton}
-            disabled={isSubmitting}
-            onClick={() => {
-              void handleCommit(activeTarget, null);
-            }}
-          >
-            {clearButtonLabel}
-          </button>
+          {!isRecurringScheduledTarget && !isRecurringBothTarget && (
+            <button
+              type="button"
+              className={styles.clearButton}
+              disabled={isSubmitting}
+              onClick={() => {
+                void handleCommit(activeTarget, null);
+              }}
+            >
+              {clearButtonLabel}
+            </button>
+          )}
           {onViewInGraph !== undefined && (
             <button
               type="button"

@@ -181,11 +181,10 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
     expect(resolveMapLink(g, "d-loose", "reg-sink")).toEqual({
       action: "add_targets",
       entity_id: "d-loose",
-      deliverable_id: "d-loose",
       fixture_id: "f-sink",
     });
     const afterRow2 = unwrap(
-      applyMapLink(g, { kind: "targets", deliverable_id: "d-loose", fixture_id: "f-sink" }, ctx),
+      applyMapLink(g, { kind: "targets", entity_id: "d-loose", fixture_id: "f-sink" }, ctx),
     );
     expect(resolveMapLink(afterRow2.graph, "d-loose", "reg-sink")).toEqual({
       action: "noop",
@@ -419,8 +418,7 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
       applyMapLink(base, { kind: "in_space", entity_id: "missing", space_id: "s-kitchen" }, ctx).ok,
     ).toBe(false);
     expect(
-      applyMapLink(base, { kind: "targets", deliverable_id: "missing", fixture_id: "f-sink" }, ctx)
-        .ok,
+      applyMapLink(base, { kind: "targets", entity_id: "missing", fixture_id: "f-sink" }, ctx).ok,
     ).toBe(false);
   });
 
@@ -446,33 +444,39 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
 
     // Recurring task + Component with existing open deliverable STILL resolves directly to add_targets (no FULFILLS)
     const res = resolveMapLink(g, "t-rec", "reg-fridge");
-    expect(res).toMatchObject({
+    expect(res).toEqual({
       action: "add_targets",
       entity_id: "t-rec",
       fixture_id: "f-fridge",
     });
 
     // Recurring task + Component without open deliverable ALSO resolves directly to add_targets (no prompt_create_or_room)
-    expect(resolveMapLink(g, "t-rec", "reg-sink")).toMatchObject({
+    expect(resolveMapLink(g, "t-rec", "reg-sink")).toEqual({
       action: "add_targets",
       entity_id: "t-rec",
       fixture_id: "f-sink",
     });
 
+    // applyMapLink links the recurring task directly via TARGETS without creating any Deliverable
+    const beforeDeliverableCount = Object.keys(g.deliverables).length;
+    const appliedRecurring = unwrap(
+      applyMapLink(g, { kind: "targets", entity_id: "t-rec", fixture_id: "f-fridge" }, ctx),
+    );
+    expect(appliedRecurring.created_deliverable_id).toBeUndefined();
+    expect(Object.keys(appliedRecurring.graph.deliverables)).toHaveLength(beforeDeliverableCount);
+    expect(
+      appliedRecurring.graph.edges.targets.some(
+        (e) => e.entity_id === "t-rec" && e.fixture_id === "f-fridge",
+      ),
+    ).toBe(true);
+
     // Already targeting f-fridge -> noop already_linked
-    const alreadyLinkedGraph: CasaOpsGraph = {
-      ...g,
-      edges: {
-        ...g.edges,
-        targets: [...g.edges.targets, { entity_id: "t-rec", fixture_id: "f-fridge" }],
-      },
-    };
-    expect(resolveMapLink(alreadyLinkedGraph, "t-rec", "reg-fridge")).toEqual({
+    expect(resolveMapLink(appliedRecurring.graph, "t-rec", "reg-fridge")).toEqual({
       action: "noop",
       reason: "already_linked",
     });
 
-    // applyMapLink accepts entity_id on targets kind
+    // applyMapLink accepts entity_id on targets kind for deliverables as well
     const appliedDeliverable = unwrap(
       applyMapLink(g, { kind: "targets", entity_id: "d-loose", fixture_id: "f-sink" }, ctx),
     );

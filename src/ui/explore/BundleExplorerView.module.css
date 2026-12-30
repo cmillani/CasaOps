@@ -233,6 +233,18 @@
   border-color: var(--color-priority-p3);
 }
 
+.routineDuePill {
+  background: var(--color-status-calendar-bg);
+  color: var(--color-status-calendar-ink);
+  border-color: var(--color-status-calendar-border);
+}
+
+.routineOverduePill {
+  background: var(--color-status-overdue-bg);
+  color: var(--color-status-overdue-ink);
+  border-color: var(--color-status-overdue-border);
+}
+
 .rollupRow {
   display: flex;
   flex-wrap: wrap;

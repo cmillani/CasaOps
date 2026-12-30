@@ -38,11 +38,10 @@ The feature ships in **two phases inside this single spec**:
 
 ### Out of Scope & Clean Boundaries
 - **No in-browser ML segmentation** in Phase 1 (detection arrives only via import).
-- **No recurring maintenance scheduling on `Fixture`** (future hook, Issue `#19`).
 - **No 3D, measurements, scale calibration, or CAD/DWG parsing.**
 - **No multiple concurrent plan versions per floor** (exactly one current plan per floor; history is out of scope).
 - **No room merge/split flow, no automatic plan alignment or polygon reshaping after replacement, no rectangle drawing tool** (deferred backlog).
-- **No direct `Task → Fixture` edge:** tasks reach fixtures only through a `Deliverable` (§6.4 *Add work* makes that one step).
+- **Non-recurring `Task → Fixture` work still routes through `Deliverable`:** one-off renovation tasks reach fixtures through `FULFILLS` on a targeting `Deliverable` (§6.4 *Add work* makes that one step), while standalone recurring maintenance tasks link directly via `TARGETS` (`{ entity_id, fixture_id }`, see [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md)).
 - **No media inside the Firestore graph document** (`docs/specs/client-side-sync.md` keeps media excluded; Phase 2 uses Storage references only).
 - **No new top-level navigation pillar:** the map lives inside `Explore → Space` (§4.1), preserving the 3-pillar cap of `docs/ux-views.md` §2.
 
@@ -86,13 +85,15 @@ export interface Fixture {
   - Linked items: `move_items_to` re-points `IN_SPACE` edges from `Deliverable`s/`Task`s on affected `Space`s to that `Space` (deduplicated); without it, those edges are removed and the items themselves are kept. `DeleteEntityDialog` defaults the item target to the fixture target when one is chosen (e.g., merging *Dining* into *Kitchen*).
   - `simulateDeleteImpact` additionally reports `affected_fixture_ids`, `unbound_region_ids`, and `cleared_floor_ids`, and the dialog states the counts (*"3 items will lose this room · 2 fixtures will move to Kitchen"*).
   - On **every** `Space` deletion, room regions bound to an affected `Space` are **unbound** (kept as *unbound room regions*) and `FloorPlan.space_id` referencing it is cleared.
-- Deleting a `Fixture` removes its `TARGETS` edges and unbinds (but keeps) its region, which becomes an *unbound component region*.
+- Deleting a `Fixture` removes its `TARGETS` edges, materializes `IN_SPACE(taskId, fixture.space_id)` for targeting `Task`s lacking another link to that space (preserving room context for maintenance routines), and unbinds (but keeps) its region, which becomes an *unbound component region*.
 
-### 2.2 `TARGETS` Edge (`Deliverable → Fixture`, `N:N`)
+### 2.2 `TARGETS` Edge (`Deliverable | standalone Task → Fixture`, `N:N`)
 
-- Meaning: *"this physical outcome installs, replaces, repairs, or modifies this fixture."*
+- Persisted shape (migrated `v3 → v4` in [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md)): `{ readonly entity_id: EntityId; readonly fixture_id: EntityId }` supporting both `Deliverable → Fixture` and standalone `Task → Fixture` (mutually exclusive with `FULFILLS`).
+- Meaning: *"this physical outcome or ongoing maintenance task installs, replaces, repairs, or maintains this fixture."*
 - **Never propagates blocking** and is excluded from `G_prec`.
-- A `Deliverable` targeting a `Fixture` gains **derived** spatial context from `fixture.space_id`; views display it as a read-only chip without duplicating `IN_SPACE` (consistent with `docs/domain-model.md` §6.6).
+- A `Deliverable` or `Task` targeting a `Fixture` gains **derived** spatial context from `fixture.space_id`; views display it as a read-only chip without duplicating `IN_SPACE` (consistent with `docs/domain-model.md` §6.6).
+- **Direct recurring `Task → Fixture` map linking & maintenance counters:** `resolveMapLink` / `applyMapLink` links recurring `Task`s directly onto confirmed Component `Fixture` regions via `add_targets` without prompting to create a `Deliverable`. `RegionRollup` computes deduplicated `recurring_total`, `recurring_due_count`, and `recurring_overdue_count` (excluding recurring tasks from renovation open/actionable/blocked/waiting counts), and `BlueprintRegionPanel` displays a calm maintenance badge (`overdue` vs. `due` tone) on component regions when `recurring_due_count > 0`.
 
 ### 2.3 Floor Plans & Regions
 

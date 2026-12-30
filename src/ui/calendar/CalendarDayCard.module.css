@@ -152,6 +152,13 @@
   border-color: var(--color-border-strong);
 }
 
+.routinePill {
+  gap: 4px;
+  background: var(--color-status-routine-bg);
+  color: var(--color-status-routine-ink);
+  border-color: var(--color-status-routine-border);
+}
+
 .titleButton {
   display: block;
   width: 100%;

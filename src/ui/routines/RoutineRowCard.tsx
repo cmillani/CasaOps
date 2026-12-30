@@ -87,8 +87,9 @@ function getDuePill(
     return { label: "Due today", className: styles.pillCalendar ?? "" };
   }
   if (row.days_until_due !== null && row.days_until_due > 0 && row.days_until_due <= 7) {
+    const relative = row.days_until_due === 1 ? "In 1 day" : `In ${row.days_until_due} days`;
     return {
-      label: row.days_until_due === 1 ? "In 1 day" : `In ${row.days_until_due} days`,
+      label: `${relative} · ${formatShortDate(row.scheduled_date, today)}`,
       className: styles.pillNeutral ?? "",
     };
   }

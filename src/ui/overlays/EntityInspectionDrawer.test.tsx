@@ -3055,4 +3055,46 @@ describe("EntityInspectionDrawer", () => {
       }),
     );
   });
+
+  it("places Maintenance History above relationships, omits Blocks / Unlocks, and renders compact Blocked By · None on recurring Task Detail", () => {
+    const ctx = { now: NOW, nextId: () => "rec_det_1" };
+    const taskRes = createTask(
+      createEmptyGraph(),
+      {
+        id: "tk_rec_fold",
+        title: "Replace Fridge Water Filter",
+        scheduled_date: TODAY,
+        recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+      },
+      ctx,
+    );
+    if (!taskRes.ok) throw new Error(taskRes.error.message);
+    const graph = {
+      ...taskRes.value.graph,
+      timeline: [
+        {
+          id: "tl_fold_1",
+          entity_id: "tk_rec_fold",
+          kind: "system" as const,
+          created_at: NOW,
+          event: {
+            type: "occurrence_completed" as const,
+            completed_on: "2026-01-10",
+            previous_scheduled_date: "2026-01-10",
+            next_scheduled_date: TODAY,
+            note: "Flushed dispenser line",
+          },
+        },
+      ],
+    };
+
+    renderDrawer({ graph, drawerStack: ["tk_rec_fold"] });
+
+    const historyHeading = screen.getByRole("heading", { name: /Maintenance History/i });
+    const blockedByHeading = screen.getByRole("heading", { name: "Blocked By · None" });
+    expect(
+      historyHeading.compareDocumentPosition(blockedByHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Blocks / Unlocks" })).not.toBeInTheDocument();
+  });
 });

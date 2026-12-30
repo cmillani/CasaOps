@@ -33,6 +33,7 @@ interface FlattenedSpaceRow {
   readonly directSpecCount: number;
   readonly directActiveDeliverables: number;
   readonly directActiveTasks: number;
+  readonly directActiveRoutines: number;
 }
 
 const EMPTY_ROLLUP = (spaceId: EntityId): SpaceRollup => ({
@@ -135,9 +136,43 @@ export function SpaceExplorerView(): React.JSX.Element {
       specCountBySpace.set(spec.entity_id, (specCountBySpace.get(spec.entity_id) ?? 0) + 1);
     }
 
-    // Direct active deliverables and tasks per space
+    // Direct active deliverables, top-level standalone renovation tasks (matching SpaceRollup), and recurring routines per space
     const directDelivsBySpace = new Map<EntityId, Set<EntityId>>();
     const directTasksBySpace = new Map<EntityId, Set<EntityId>>();
+    const directRoutinesBySpace = new Map<EntityId, Set<EntityId>>();
+    const directEntitiesBySpace = new Map<EntityId, Set<EntityId>>();
+    const fulfillsTaskIds = new Set<EntityId>();
+    for (const edge of graph.edges.fulfills) {
+      fulfillsTaskIds.add(edge.task_id);
+    }
+    const addToSpaceSet = (
+      map: Map<EntityId, Set<EntityId>>,
+      spaceId: EntityId,
+      entityId: EntityId,
+    ) => {
+      let set = map.get(spaceId);
+      if (set === undefined) {
+        set = new Set<EntityId>();
+        map.set(spaceId, set);
+      }
+      set.add(entityId);
+    };
+    for (const edge of graph.edges.in_space) {
+      addToSpaceSet(directEntitiesBySpace, edge.space_id, edge.entity_id);
+    }
+    const hasParentInSpace = (taskId: EntityId, spaceId: EntityId): boolean => {
+      const spaceEntities = directEntitiesBySpace.get(spaceId);
+      if (spaceEntities === undefined) return false;
+      const seen = new Set<EntityId>([taskId]);
+      let cursor = getOwnRecordValue(graph.tasks, taskId)?.parent_id ?? null;
+      while (cursor !== null && !seen.has(cursor)) {
+        if (spaceEntities.has(cursor)) return true;
+        seen.add(cursor);
+        cursor = getOwnRecordValue(graph.tasks, cursor)?.parent_id ?? null;
+      }
+      return false;
+    };
+
     for (const edge of graph.edges.in_space) {
       const deliv = getOwnRecordValue(graph.deliverables, edge.entity_id);
       if (deliv !== undefined) {
@@ -146,12 +181,7 @@ export function SpaceExplorerView(): React.JSX.Element {
           (deliv.status === "planned" || deliv.status === "in_progress") &&
           dState?.is_effectively_deferred !== true;
         if (isActive) {
-          let set = directDelivsBySpace.get(edge.space_id);
-          if (set === undefined) {
-            set = new Set<EntityId>();
-            directDelivsBySpace.set(edge.space_id, set);
-          }
-          set.add(deliv.id);
+          addToSpaceSet(directDelivsBySpace, edge.space_id, deliv.id);
         }
         continue;
       }
@@ -162,14 +192,25 @@ export function SpaceExplorerView(): React.JSX.Element {
         const isActive =
           (task.status === "todo" || task.status === "in_progress") &&
           tState?.is_effectively_deferred !== true;
-        if (isActive) {
-          let set = directTasksBySpace.get(edge.space_id);
-          if (set === undefined) {
-            set = new Set<EntityId>();
-            directTasksBySpace.set(edge.space_id, set);
-          }
-          set.add(task.id);
+        if (!isActive) continue;
+        if (task.recurrence !== null) {
+          addToSpaceSet(directRoutinesBySpace, edge.space_id, task.id);
+        } else if (!fulfillsTaskIds.has(task.id) && !hasParentInSpace(task.id, edge.space_id)) {
+          addToSpaceSet(directTasksBySpace, edge.space_id, task.id);
         }
+      }
+    }
+    for (const edge of graph.edges.targets) {
+      const task = getOwnRecordValue(graph.tasks, edge.entity_id);
+      if (task === undefined || task.recurrence === null) continue;
+      const fixture = getOwnRecordValue(graph.fixtures, edge.fixture_id);
+      if (fixture === undefined) continue;
+      const tState = getOwnRecordValue(derived.tasks, task.id);
+      const isActive =
+        (task.status === "todo" || task.status === "in_progress") &&
+        tState?.is_effectively_deferred !== true;
+      if (isActive) {
+        addToSpaceSet(directRoutinesBySpace, fixture.space_id, task.id);
       }
     }
 
@@ -251,6 +292,7 @@ export function SpaceExplorerView(): React.JSX.Element {
         directSpecCount: specCountBySpace.get(space.id) ?? 0,
         directActiveDeliverables: directDelivsBySpace.get(space.id)?.size ?? 0,
         directActiveTasks: directTasksBySpace.get(space.id)?.size ?? 0,
+        directActiveRoutines: directRoutinesBySpace.get(space.id)?.size ?? 0,
       });
 
       if (hasChildren && isExpanded) {
@@ -376,7 +418,7 @@ export function SpaceExplorerView(): React.JSX.Element {
                 onClick={() => openCreateModal({ kind: "space", parentSpaceId: null })}
               >
                 <Plus size={16} aria-hidden="true" />
-                <span>+ New Space</span>
+                <span>New Space</span>
               </button>
             )}
           </div>
@@ -415,7 +457,7 @@ export function SpaceExplorerView(): React.JSX.Element {
               onClick={() => openCreateModal({ kind: "space", parentSpaceId: null })}
             >
               <Plus size={16} aria-hidden="true" />
-              <span>+ New Space</span>
+              <span>New Space</span>
             </button>
             <button type="button" className={styles.secondaryButton} onClick={openImportModal}>
               Import JSON Backup
@@ -440,7 +482,7 @@ export function SpaceExplorerView(): React.JSX.Element {
               onClick={() => openCreateModal({ kind: "space", parentSpaceId: null })}
             >
               <Plus size={16} aria-hidden="true" />
-              <span>+ New Space</span>
+              <span>New Space</span>
             </button>
           </div>
         </div>
@@ -473,6 +515,11 @@ export function SpaceExplorerView(): React.JSX.Element {
             if (row.directActiveTasks > 0) {
               directParts.push(
                 `${row.directActiveTasks} ${row.directActiveTasks === 1 ? "task" : "tasks"}`,
+              );
+            }
+            if (row.directActiveRoutines > 0) {
+              directParts.push(
+                `${row.directActiveRoutines} ${row.directActiveRoutines === 1 ? "routine" : "routines"}`,
               );
             }
 
@@ -562,6 +609,22 @@ export function SpaceExplorerView(): React.JSX.Element {
                         </span>
                       ) : (
                         <span className={styles.mutedText}>Nothing planned yet</span>
+                      )}
+                      {row.rollup.recurring_due_count > 0 && (
+                        <span
+                          className={
+                            row.rollup.recurring_overdue_count > 0
+                              ? styles.maintenanceOverduePill
+                              : styles.maintenanceDuePill
+                          }
+                          data-maintenance-tone={
+                            row.rollup.recurring_overdue_count > 0 ? "overdue" : "due"
+                          }
+                        >
+                          {row.rollup.recurring_overdue_count > 0
+                            ? `${row.rollup.recurring_overdue_count} maintenance overdue`
+                            : `${row.rollup.recurring_due_count} maintenance due`}
+                        </span>
                       )}
                     </span>
 

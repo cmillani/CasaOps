@@ -528,6 +528,32 @@ export function BundleExplorerView(): React.JSX.Element {
                     ) : (
                       <span className={styles.mutedText}>Nothing planned yet</span>
                     )}
+                    {rollup.recurring_total > 0 && (
+                      <span
+                        className={`${styles.pill} ${
+                          rollup.recurring_overdue_count > 0
+                            ? styles.routineOverduePill
+                            : rollup.recurring_due_count > 0
+                              ? styles.routineDuePill
+                              : ""
+                        }`}
+                        data-routine-tone={
+                          rollup.recurring_overdue_count > 0
+                            ? "overdue"
+                            : rollup.recurring_due_count > 0
+                              ? "due"
+                              : "neutral"
+                        }
+                      >
+                        {rollup.recurring_total}{" "}
+                        {rollup.recurring_total === 1 ? "routine" : "routines"}
+                        {rollup.recurring_overdue_count > 0
+                          ? ` · ${rollup.recurring_overdue_count} overdue`
+                          : rollup.recurring_due_count > 0
+                            ? ` · ${rollup.recurring_due_count} due`
+                            : ""}
+                      </span>
+                    )}
                   </span>
                 </button>
 

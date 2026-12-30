@@ -417,7 +417,7 @@ describe("App root assembly", () => {
       expect(window.location.hash).toBe("#/explore/spaces");
     });
 
-    await user.click(screen.getByRole("button", { name: /\+ New Space/i }));
+    await user.click(screen.getByRole("button", { name: /^New Space$/i }));
     const createDialog = await screen.findByRole("dialog", { name: /New Space/i });
     expect(createDialog).toBeInTheDocument();
 

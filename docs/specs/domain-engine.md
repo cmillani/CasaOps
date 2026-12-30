@@ -16,8 +16,9 @@ This specification defines the complete, implementation-ready contract for the *
 1. **100% Pure Domain:** Zero imports from React, DOM, `window`, IndexedDB, Node built-ins, or network APIs. Enforced by `tsc --noEmit -p tsconfig.domain.json` (`target: ES2023`, `types: []`, `strict: true`, `noUncheckedIndexedAccess: true`).
 2. **Zero Implicit Clock or Randomness:** No function in `src/domain/` may call `Date.now()`, `new Date()` (without arguments), `Math.random()`, or `crypto.randomUUID()`. Calendar evaluation takes an explicit `today: IsoDate`, and mutations take an explicit `MutationContext` (`{ now, nextId }`).
 3. **Immutable State & Non-Throwing `Result<T, E>`:** Every mutation takes an immutable `CasaOpsGraph` and returns a [`Result<T, E>`](../../src/domain/result.ts) without mutating inputs. Failed operations leave the input graph untouched.
-4. **Persisted Schema (v2, migrated from v1):** `CasaOpsGraph` includes all 7 entities (`Space`, `Gate`, `Deliverable`, `Task`, `Bundle`, `Contact`, `Fixture`), all 7 N:N typed relationships (including `TARGETS`), Activity Timeline entries, Pinned Reference Specs & Links, Cancellation Review records, `floor_plans`, and `regions`—stored directly as the `payload` of `SnapshotEnvelope<CasaOpsGraph>` (`SCHEMA_VERSION = 2` in [`src/domain/snapshot.ts`](../../src/domain/snapshot.ts), with pure v1 → v2 migration in [`src/domain/snapshotMigration.ts`](../../src/domain/snapshotMigration.ts) and optional v2+ `media` envelope map). See [`docs/specs/house-blueprint-map.md`](./house-blueprint-map.md) for full blueprint domain rules.
-5. **Single-Pass Central Derivation:** `deriveGraphState(graph, today)` computes all derived node states, blocking explanations, priorities, blast radius breakdowns, operational queues, and explorer rollups in one deterministic pass.
+4. **Persisted Schema (v4, migrated from v1 → v2 → v3 → v4):** `CasaOpsGraph` includes all 7 entities (`Space`, `Gate`, `Deliverable`, `Task` with `scheduled_date` and `recurrence`, `Bundle`, `Contact`, `Fixture`), all 7 N:N typed relationships (including `TARGETS` with `{ entity_id, fixture_id }` supporting both `Deliverable → Fixture` and standalone `Task → Fixture`), Activity Timeline entries (including `occurrence_completed` / `occurrence_skipped`), Pinned Reference Specs & Links, Cancellation Review records, `floor_plans`, and `regions`—stored directly as the `payload` of `SnapshotEnvelope<CasaOpsGraph>` (`SCHEMA_VERSION = 4` in [`src/domain/snapshot.ts`](../../src/domain/snapshot.ts), with pure sequential migrations in [`src/domain/snapshotMigration.ts`](../../src/domain/snapshotMigration.ts) and optional v2+ `media` envelope map). See [`docs/specs/house-blueprint-map.md`](./house-blueprint-map.md), [`docs/specs/reminders-and-calendar.md`](./reminders-and-calendar.md), and [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md).
+5. **Single-Pass Central Derivation:** `deriveGraphState(graph, today)` computes all derived node states (including `is_recurring`, `is_within_recurring_lead_window`, `recurring_urgency`, and occurrence stats), blocking explanations, priorities (isolating recurring tasks as sinks), blast radius breakdowns, operational queues (including `OperationalQueues.upcoming_routines` for far-future `> today + 7d` `todo` routines), and explorer rollups (`SpaceRollup` / `BundleRollup` excluding recurring tasks from renovation counts while reporting `recurring_total`, `recurring_due_count`, and `recurring_overdue_count`) in one deterministic pass.
+6. **Pure Recurrence Math, Cycle Mutations & Fixture Deletion Safety (`#19`):** `src/domain/recurrence.ts` provides O(1) pure date calculations (`validateRecurrenceRule`, `computeInitialRecurrenceDate`, `computeNextRecurrenceDate`, `computeResumeRecurrenceDate`, `formatRecurrenceSummary`). Cycle and recovery mutations (`completeRecurringOccurrence`, `skipRecurringOccurrence`, `createRecurringTaskWithInitialCompletion`, `updateRecurringOccurrenceNote`, `revertLatestRecurringOccurrence`) advance `scheduled_date` in place while atomically resetting `status → "todo"`, `ball_in_court → "me"`, and `follow_up_date → null`. Deleting a `Fixture` via `deleteEntity` automatically materializes `IN_SPACE(taskId, fixture.space_id)` for targeting tasks lacking another link in that space so maintenance routines never lose room context.
 
 ---
 
@@ -38,6 +39,7 @@ This specification defines the complete, implementation-ready contract for the *
 - `TaskBallInCourt`: `"me" | "external"`
 - `BundleKind`: `"vendor_quote" | "work_window" | "purchase_batch"`
 - `BundleContactRole`: `"candidate" | "selected" | "rejected"`
+- `RecurrenceRule`: discriminated union of `after_completion` (`day | week | month | year`) and `fixed_calendar` (`day`, multi-weekday `week`, `month` `1–31`, `year` month+day, all with required `anchor_date: IsoDate`); see [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md) §2.1.
 
 ### 2.2 Calendar Dates & Timestamps
 - **`IsoDate` (`YYYY-MM-DD`):** Used for `unlock_date`, `follow_up_date`, and the `today` evaluation parameter.
@@ -108,6 +110,7 @@ export interface Task {
   readonly ball_in_court: TaskBallInCourt;
   readonly follow_up_date: IsoDate | null;
   readonly scheduled_date: IsoDate | null; // optional non-blocking planned date (#18)
+  readonly recurrence: RecurrenceRule | null; // optional repeating maintenance schedule (#19)
   readonly created_at: IsoTimestamp;
   readonly updated_at: IsoTimestamp;
 }

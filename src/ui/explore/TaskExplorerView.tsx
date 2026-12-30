@@ -35,6 +35,7 @@ import {
   matchesBundleFilter,
   matchesContactFilter,
   matchesSpaceFilter,
+  matchesTaskSearchQuery,
   type Priority,
   type RootBlocker,
   rankPriority,
@@ -47,6 +48,11 @@ import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ExploreFilterSheet } from "./ExploreFilterSheet";
 import { type TaskStatusFilter, toggleCollapsedId } from "./sessionState";
+import {
+  matchesTaskRecurrenceFilter,
+  TaskExplorerRecurrenceFilter,
+  type TaskRecurrenceFilter,
+} from "./TaskExplorerRecurrenceFilter";
 import styles from "./TaskExplorerView.module.css";
 
 const TASK_STATUS_OPTIONS: readonly { readonly value: TaskStatusFilter; readonly label: string }[] =
@@ -150,6 +156,7 @@ export function TaskExplorerView(): React.JSX.Element {
 
   const isDesktop = useIsDesktop();
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [recurrenceFilter, setRecurrenceFilter] = useState<TaskRecurrenceFilter>("all");
   const [openPopover, setOpenPopover] = useState<DesktopPopoverKey>(null);
   const activePopoverRef = useRef<HTMLDivElement | null>(null);
   const [expandedParentResolvedIds, setExpandedParentResolvedIds] = useState<ReadonlySet<EntityId>>(
@@ -253,10 +260,12 @@ export function TaskExplorerView(): React.JSX.Element {
     filters.spaceIds.length +
     filters.bundleIds.length +
     filters.contactIds.length +
-    filters.priorities.length;
+    filters.priorities.length +
+    (recurrenceFilter !== "all" ? 1 : 0);
 
   const hasNonSpaceFilters =
     trimmedSearch !== "" ||
+    recurrenceFilter !== "all" ||
     filters.statuses.length > 0 ||
     filters.executionTypes.length > 0 ||
     filters.ballInCourt.length > 0 ||
@@ -337,11 +346,12 @@ export function TaskExplorerView(): React.JSX.Element {
         totalActive += 1;
       }
 
-      if (trimmedSearch !== "") {
-        const haystack = `${task.title} ${task.description}`.toLowerCase();
-        if (!haystack.includes(trimmedSearch)) {
-          continue;
-        }
+      if (!matchesTaskRecurrenceFilter(task, recurrenceFilter)) {
+        continue;
+      }
+
+      if (trimmedSearch !== "" && !matchesTaskSearchQuery(graph, task.id, trimmedSearch)) {
+        continue;
       }
 
       if (execSet.size > 0) {
@@ -419,6 +429,8 @@ export function TaskExplorerView(): React.JSX.Element {
     filters.executionTypes,
     filters.priorities,
     filters.statuses,
+    graph,
+    recurrenceFilter,
     trimmedSearch,
   ]);
 
@@ -536,6 +548,7 @@ export function TaskExplorerView(): React.JSX.Element {
   };
 
   const clearAllFilters = () => {
+    setRecurrenceFilter("all");
     updateExploreSession((prev) => ({
       ...prev,
       tasks: {
@@ -553,6 +566,7 @@ export function TaskExplorerView(): React.JSX.Element {
   };
 
   const clearFacetFiltersOnly = () => {
+    setRecurrenceFilter("all");
     updateExploreSession((prev) => ({
       ...prev,
       tasks: {
@@ -1308,6 +1322,8 @@ export function TaskExplorerView(): React.JSX.Element {
               </button>
             </fieldset>
 
+            <TaskExplorerRecurrenceFilter value={recurrenceFilter} onChange={setRecurrenceFilter} />
+
             {isEffectiveTreeMode && treeModel.expandableParentIds.length > 0 ? (
               <div className={styles.treeControls}>
                 <button type="button" className={styles.secondaryButton} onClick={handleExpandAll}>
@@ -1376,37 +1392,33 @@ export function TaskExplorerView(): React.JSX.Element {
 
                     {openPopover === key ? (
                       <div className={styles.popover}>
-                        {key === "status" ? (
-                          <div className={styles.optionList}>
-                            {TASK_STATUS_OPTIONS.map((opt) => (
+                        <div className={styles.optionList}>
+                          {key === "status" &&
+                            TASK_STATUS_OPTIONS.map((opt) => (
                               <label key={opt.value} className={styles.checkboxLabel}>
                                 <input
                                   type="checkbox"
                                   checked={filters.statuses.includes(opt.value)}
-                                  onChange={() => {
+                                  onChange={() =>
                                     updateExploreSession((prev) => ({
                                       ...prev,
                                       tasks: {
                                         ...prev.tasks,
                                         statuses: toggleValue(prev.tasks.statuses, opt.value),
                                       },
-                                    }));
-                                  }}
+                                    }))
+                                  }
                                 />
                                 <span>{opt.label}</span>
                               </label>
                             ))}
-                          </div>
-                        ) : null}
-
-                        {key === "executionType" ? (
-                          <div className={styles.optionList}>
-                            {EXECUTION_TYPE_OPTIONS.map((opt) => (
+                          {key === "executionType" &&
+                            EXECUTION_TYPE_OPTIONS.map((opt) => (
                               <label key={opt.value} className={styles.checkboxLabel}>
                                 <input
                                   type="checkbox"
                                   checked={filters.executionTypes.includes(opt.value)}
-                                  onChange={() => {
+                                  onChange={() =>
                                     updateExploreSession((prev) => ({
                                       ...prev,
                                       tasks: {
@@ -1416,41 +1428,33 @@ export function TaskExplorerView(): React.JSX.Element {
                                           opt.value,
                                         ),
                                       },
-                                    }));
-                                  }}
+                                    }))
+                                  }
                                 />
                                 <span>{opt.label}</span>
                               </label>
                             ))}
-                          </div>
-                        ) : null}
-
-                        {key === "turn" ? (
-                          <div className={styles.optionList}>
-                            {TURN_OPTIONS.map((opt) => (
+                          {key === "turn" &&
+                            TURN_OPTIONS.map((opt) => (
                               <label key={opt.value} className={styles.checkboxLabel}>
                                 <input
                                   type="checkbox"
                                   checked={filters.ballInCourt.includes(opt.value)}
-                                  onChange={() => {
+                                  onChange={() =>
                                     updateExploreSession((prev) => ({
                                       ...prev,
                                       tasks: {
                                         ...prev.tasks,
                                         ballInCourt: toggleValue(prev.tasks.ballInCourt, opt.value),
                                       },
-                                    }));
-                                  }}
+                                    }))
+                                  }
                                 />
                                 <span>{opt.label}</span>
                               </label>
                             ))}
-                          </div>
-                        ) : null}
-
-                        {key === "space" ? (
-                          <div className={styles.optionList}>
-                            {spaceOptions.length === 0 ? (
+                          {key === "space" &&
+                            (spaceOptions.length === 0 ? (
                               <p className={styles.filterEmpty}>No spaces yet.</p>
                             ) : (
                               spaceOptions.map((opt) => (
@@ -1462,26 +1466,22 @@ export function TaskExplorerView(): React.JSX.Element {
                                   <input
                                     type="checkbox"
                                     checked={filters.spaceIds.includes(opt.id)}
-                                    onChange={() => {
+                                    onChange={() =>
                                       updateExploreSession((prev) => ({
                                         ...prev,
                                         tasks: {
                                           ...prev.tasks,
                                           spaceIds: toggleValue(prev.tasks.spaceIds, opt.id),
                                         },
-                                      }));
-                                    }}
+                                      }))
+                                    }
                                   />
                                   <span>{opt.title}</span>
                                 </label>
                               ))
-                            )}
-                          </div>
-                        ) : null}
-
-                        {key === "bundle" ? (
-                          <div className={styles.optionList}>
-                            {bundleOptions.length === 0 ? (
+                            ))}
+                          {key === "bundle" &&
+                            (bundleOptions.length === 0 ? (
                               <p className={styles.filterEmpty}>No bundles yet.</p>
                             ) : (
                               bundleOptions.map((bundle) => (
@@ -1489,26 +1489,22 @@ export function TaskExplorerView(): React.JSX.Element {
                                   <input
                                     type="checkbox"
                                     checked={filters.bundleIds.includes(bundle.id)}
-                                    onChange={() => {
+                                    onChange={() =>
                                       updateExploreSession((prev) => ({
                                         ...prev,
                                         tasks: {
                                           ...prev.tasks,
                                           bundleIds: toggleValue(prev.tasks.bundleIds, bundle.id),
                                         },
-                                      }));
-                                    }}
+                                      }))
+                                    }
                                   />
                                   <span>{bundle.title}</span>
                                 </label>
                               ))
-                            )}
-                          </div>
-                        ) : null}
-
-                        {key === "contact" ? (
-                          <div className={styles.optionList}>
-                            {contactOptions.length === 0 ? (
+                            ))}
+                          {key === "contact" &&
+                            (contactOptions.length === 0 ? (
                               <p className={styles.filterEmpty}>No contacts yet.</p>
                             ) : (
                               contactOptions.map((contact) => (
@@ -1516,7 +1512,7 @@ export function TaskExplorerView(): React.JSX.Element {
                                   <input
                                     type="checkbox"
                                     checked={filters.contactIds.includes(contact.id)}
-                                    onChange={() => {
+                                    onChange={() =>
                                       updateExploreSession((prev) => ({
                                         ...prev,
                                         tasks: {
@@ -1526,38 +1522,33 @@ export function TaskExplorerView(): React.JSX.Element {
                                             contact.id,
                                           ),
                                         },
-                                      }));
-                                    }}
+                                      }))
+                                    }
                                   />
                                   <span>{contact.name}</span>
                                 </label>
                               ))
-                            )}
-                          </div>
-                        ) : null}
-
-                        {key === "priority" ? (
-                          <div className={styles.optionList}>
-                            {PRIORITIES.map((priority) => (
+                            ))}
+                          {key === "priority" &&
+                            PRIORITIES.map((priority) => (
                               <label key={priority} className={styles.checkboxLabel}>
                                 <input
                                   type="checkbox"
                                   checked={filters.priorities.includes(priority)}
-                                  onChange={() => {
+                                  onChange={() =>
                                     updateExploreSession((prev) => ({
                                       ...prev,
                                       tasks: {
                                         ...prev.tasks,
                                         priorities: toggleValue(prev.tasks.priorities, priority),
                                       },
-                                    }));
-                                  }}
+                                    }))
+                                  }
                                 />
                                 <span>{priority}</span>
                               </label>
                             ))}
-                          </div>
-                        ) : null}
+                        </div>
                       </div>
                     ) : null}
                   </div>

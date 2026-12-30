@@ -87,6 +87,7 @@ const ALLOWED_PURE_UI_DOMAIN_MODULES = new Set<string>([
   "src/ui/graph/types.ts",
   "src/ui/pickers/blockingImpactPreview.ts",
   "src/ui/precedence/cycleFormatting.ts",
+  "src/ui/state/sampleHouseholdRoutines.ts",
   "src/ui/timeline/timelineFormatting.ts",
 ]);
 

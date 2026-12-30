@@ -76,11 +76,13 @@ Because CasaOps deploys to GitHub Pages under a dynamic subpath (`VITE_BASE_PATH
 
 ```ts
 export type PrimaryPillar = "focus" | "explore" | "graph";
+export type FocusMode = "queues" | "calendar" | "routines";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
 
 export interface AppRoute {
   readonly pillar: PrimaryPillar;
-  readonly focusSegment: FocusSegment; // active when pillar === "focus"; defaults to "do-now"
+  readonly focusMode: FocusMode;       // "queues" | "calendar" | "routines" (3-way Focus switcher; Routines intentionally badge-free)
+  readonly focusSegment: FocusSegment; // active when focusMode === "queues"; defaults to "do-now"
   readonly inspectId: EntityId | null; // optional query parameter ?inspect=<id>
 }
 ```
@@ -89,9 +91,16 @@ export interface AppRoute {
   - `#/focus/do-now` *(default for empty/unknown hashes)*
   - `#/focus/waiting`
   - `#/focus/blocked`
+  - `#/focus/calendar` *(7-day Calendar strip)*
+  - `#/focus/routines` *(Recurring Maintenance hub; [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md))*
   - `#/explore` *(renders `ExploreViewSlot`)*
   - `#/graph` *(renders `GraphViewSlot`)*
   - Optional inspection suffix on any route: e.g., `#/focus/do-now?inspect=task_glazing_quotes`
+- **Recurring Maintenance Integration in `Focus` Queues (`#19`):**
+  - `Focus` exposes a 3-way `Queues | Calendar | Routines` mode switcher (`Routines` intentionally badge-free so the 3-tab mobile header stays calm and uniform in height).
+  - `Do Now` applies the 7-day recurring lead window (`needs_schedule`, due/overdue, `<= today + 7d` in `Scheduled Ahead`, or `in_progress`), while far-future `todo` routines remain in `upcoming_routines` surfaced via a quiet footer link to `#/focus/routines`.
+  - `Waiting` displays external-turn recurring rows with their repeat schedule pill and 1-tap `Mark done` (advancing the cycle atomically).
+  - `Blocked & Parked → Deferred` uses the shared `Resume` catch-up date selector (`computeResumeRecurrenceDate` + Keep Overdue + Custom Date) whenever resuming a paused recurring routine carrying a past due date.
 - **History API (`pushState` vs `replaceState`) & Internal Back-Stack:**
   - **Normalization & stale cleanup (`replaceState`):** Empty hash (`""`, `"#"`, `"#/"`), unknown pillar/segment, or `?inspect=<id>` referencing a non-existent/deleted entity normalizes silently via `history.replaceState` without polluting browser history.
   - **Drawer navigation (`pushState` + `popstate`):**

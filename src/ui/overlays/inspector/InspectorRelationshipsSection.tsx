@@ -191,13 +191,17 @@ export function InspectorRelationshipsSection({
     }
   }
 
+  const isRecurringTask = lookup.type === "task" && lookup.entity.recurrence !== null;
+
   return (
     <>
       {derivedNode !== null && (
         <>
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h3 className={styles.sectionTitle}>Blocked By</h3>
+              <h3 className={styles.sectionTitle}>
+                {isRecurringTask && upstreamDeps.length === 0 ? "Blocked By · None" : "Blocked By"}
+              </h3>
               <button
                 type="button"
                 className={styles.compactButton}
@@ -214,9 +218,9 @@ export function InspectorRelationshipsSection({
                   }),
                 )}
               </div>
-            ) : (
+            ) : !isRecurringTask ? (
               <p className={styles.mutedText}>No prerequisites linked.</p>
-            )}
+            ) : null}
             {activePicker === "blocked_by" && (
               <RelationshipPicker
                 entityId={entityId}
@@ -233,10 +237,10 @@ export function InspectorRelationshipsSection({
             )}
           </section>
 
-          <section ref={blocksSectionRef} className={styles.section}>
-            <div className={styles.sectionHeader}>
-              <h3 className={styles.sectionTitle}>Blocks / Unlocks</h3>
-              {!(lookup.type === "task" && lookup.entity.recurrence !== null) && (
+          {!isRecurringTask && (
+            <section ref={blocksSectionRef} className={styles.section}>
+              <div className={styles.sectionHeader}>
+                <h3 className={styles.sectionTitle}>Blocks / Unlocks</h3>
                 <button
                   type="button"
                   className={styles.compactButton}
@@ -244,44 +248,44 @@ export function InspectorRelationshipsSection({
                 >
                   + Link
                 </button>
-              )}
-            </div>
-            {downstreamDeps.length > 0 ? (
-              <div className={styles.chipList}>
-                {downstreamDeps.map((id) => {
-                  const extraBadge =
-                    !isResolved && !isResolvedNode(graph, id)
-                      ? derivedNode.blast_radius.immediately_unblocks_ids.includes(id)
-                        ? "Unblocks right away"
-                        : derivedNode.blast_radius.partially_unblocks_ids.includes(id)
-                          ? "Still blocked"
-                          : undefined
-                      : undefined;
-                  return renderEntityChip(id, extraBadge, "blocks-unlocks", () => {
-                    void removeDependencyEdge(id, entityId);
-                  });
-                })}
               </div>
-            ) : (
-              <p className={styles.mutedText}>Nothing depends on this yet.</p>
-            )}
-            {activePicker === "blocks_unlocks" && (
-              <RelationshipPicker
-                entityId={entityId}
-                mode="blocks_unlocks"
-                onSelectCandidate={async (candId) => {
-                  if (candId === null) return false;
-                  const ok = await addDependencyEdge(candId, entityId);
-                  if (ok) onClosePicker();
-                  return ok;
-                }}
-                onConfirmCandidates={(commit) =>
-                  onCommitRelationshipPicker("blocks_unlocks", commit)
-                }
-                onClose={onClosePicker}
-              />
-            )}
-          </section>
+              {downstreamDeps.length > 0 ? (
+                <div className={styles.chipList}>
+                  {downstreamDeps.map((id) => {
+                    const extraBadge =
+                      !isResolved && !isResolvedNode(graph, id)
+                        ? derivedNode.blast_radius.immediately_unblocks_ids.includes(id)
+                          ? "Unblocks right away"
+                          : derivedNode.blast_radius.partially_unblocks_ids.includes(id)
+                            ? "Still blocked"
+                            : undefined
+                        : undefined;
+                    return renderEntityChip(id, extraBadge, "blocks-unlocks", () => {
+                      void removeDependencyEdge(id, entityId);
+                    });
+                  })}
+                </div>
+              ) : (
+                <p className={styles.mutedText}>Nothing depends on this yet.</p>
+              )}
+              {activePicker === "blocks_unlocks" && (
+                <RelationshipPicker
+                  entityId={entityId}
+                  mode="blocks_unlocks"
+                  onSelectCandidate={async (candId) => {
+                    if (candId === null) return false;
+                    const ok = await addDependencyEdge(candId, entityId);
+                    if (ok) onClosePicker();
+                    return ok;
+                  }}
+                  onConfirmCandidates={(commit) =>
+                    onCommitRelationshipPicker("blocks_unlocks", commit)
+                  }
+                  onClose={onClosePicker}
+                />
+              )}
+            </section>
+          )}
 
           {lookup.type === "deliverable" &&
             (() => {

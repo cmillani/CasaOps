@@ -45,6 +45,9 @@ function PopoverHarness({
   onDismiss = vi.fn(),
   onSubmit = vi.fn().mockResolvedValue(true),
   onViewInGraph = vi.fn(),
+  nextSkipDate = null,
+  onSkipRecurring,
+  onPauseRoutine,
 }: {
   card: CalendarCard;
   today?: string;
@@ -52,6 +55,9 @@ function PopoverHarness({
   onDismiss?: () => void;
   onSubmit?: (req: CalendarRescheduleRequest) => Promise<boolean>;
   onViewInGraph?: (entityId: string) => void;
+  nextSkipDate?: string | null;
+  onSkipRecurring?: (card: CalendarCard) => Promise<boolean>;
+  onPauseRoutine?: (card: CalendarCard) => Promise<boolean>;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -71,6 +77,9 @@ function PopoverHarness({
           onDismiss={onDismiss}
           onSubmit={onSubmit}
           onViewInGraph={onViewInGraph}
+          nextSkipDate={nextSkipDate}
+          {...(onSkipRecurring !== undefined ? { onSkipRecurring } : {})}
+          {...(onPauseRoutine !== undefined ? { onPauseRoutine } : {})}
         />
       </div>
     </div>
@@ -469,5 +478,119 @@ describe("CalendarReschedulePopover", () => {
     expect(applyBtn).toBeDisabled();
     fireEvent.submit(applyBtn.closest("form") as HTMLFormElement);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("enforces recurring safety: check-in-only keeps Clear date; scheduled replaces Clear with Skip/Pause; blocked disables both; coalesced switches cleanly (AC-7)", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const onSkipRecurring = vi.fn().mockResolvedValue(true);
+    const onPauseRoutine = vi.fn().mockResolvedValue(true);
+
+    // 1. Check-in-only recurring card: Clear date only, NEVER Skip cycle or Pause routine
+    const checkInCard = makeCard({
+      primary_kind: "follow_up",
+      kinds: ["follow_up"],
+      is_recurring: true,
+      schedule_summary: "Weekly after done",
+    });
+    const { rerender } = render(
+      <PopoverHarness
+        card={checkInCard}
+        onSubmit={onSubmit}
+        nextSkipDate="2026-05-19"
+        onSkipRecurring={onSkipRecurring}
+        onPauseRoutine={onPauseRoutine}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Clear date" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Skip cycle/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pause routine/i })).not.toBeInTheDocument();
+
+    // 2. Scheduled-only unblocked recurring card: Skip cycle (→ May 19) & Pause routine replace Clear date
+    const scheduledCard = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled"],
+      is_recurring: true,
+      schedule_summary: "Weekly after done",
+    });
+    rerender(
+      <PopoverHarness
+        card={scheduledCard}
+        onSubmit={onSubmit}
+        nextSkipDate="2026-05-19"
+        onSkipRecurring={onSkipRecurring}
+        onPauseRoutine={onPauseRoutine}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /Clear.*date/i })).not.toBeInTheDocument();
+    const skipBtn = screen.getByRole("button", { name: "Skip cycle (→ May 19)" });
+    const pauseBtn = screen.getByRole("button", { name: "Pause routine" });
+    expect(skipBtn).toBeEnabled();
+    expect(pauseBtn).toBeEnabled();
+
+    fireEvent.click(skipBtn);
+    await waitFor(() => {
+      expect(onSkipRecurring).toHaveBeenCalledWith(scheduledCard);
+    });
+
+    // 3. Blocked scheduled recurring card: Skip & Pause both disabled with Waiting on <blocker>
+    const blockedCard = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled"],
+      is_recurring: true,
+      is_blocked: true,
+      blocked_context: {
+        blocker_id: "d-1",
+        blocker_type: "deliverable",
+        blocker_title: "Install Water Softener",
+        blocker_root_kind: "actionable_task",
+        additional_blocker_count: 0,
+      },
+      schedule_summary: "Monthly after done",
+    });
+    rerender(
+      <PopoverHarness
+        card={blockedCard}
+        onSubmit={onSubmit}
+        nextSkipDate="2026-06-14"
+        onSkipRecurring={onSkipRecurring}
+        onPauseRoutine={onPauseRoutine}
+      />,
+    );
+
+    expect(screen.getByText("Waiting on Install Water Softener")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip cycle (→ Jun 14)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pause routine" })).toBeDisabled();
+
+    // 4. Coalesced recurring card: Scheduled date shows Skip/Pause; Check-in date shows Clear check-in date; Both hides both
+    const coalescedCard = makeCard({
+      primary_kind: "scheduled",
+      kinds: ["scheduled", "follow_up"],
+      is_recurring: true,
+      schedule_summary: "Weekly after done",
+    });
+    rerender(
+      <PopoverHarness
+        card={coalescedCard}
+        onSubmit={onSubmit}
+        nextSkipDate="2026-05-19"
+        onSkipRecurring={onSkipRecurring}
+        onPauseRoutine={onPauseRoutine}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Skip cycle (→ May 19)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause routine" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear.*date/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Check-in date" }));
+    expect(screen.queryByRole("button", { name: /Skip cycle/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pause routine/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear check-in date" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Both" }));
+    expect(screen.queryByRole("button", { name: /Skip cycle/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear.*date/i })).not.toBeInTheDocument();
   });
 });

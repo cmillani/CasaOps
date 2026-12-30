@@ -69,7 +69,8 @@ Represents concrete work someone performs—either tied to a `Deliverable`, adva
   - `priority`: `P0 | P1 | P2 | P3`
   - `ball_in_court`: `me | external`
   - `follow_up_date` *(optional)*: check-in / reminder target date
-  - `scheduled_date` *(optional)*: non-blocking planned visit, work, or drop-off date (`YYYY-MM-DD`, date-only; zero time-of-day or duration range). Never enters $G_{\text{prec}}$, never blocks or prevents early completion, and preserves historical metadata when `done`, `canceled`, or `deferred` (see `docs/specs/reminders-and-calendar.md`).
+  - `scheduled_date` *(optional)*: non-blocking planned visit, work, or drop-off date (`YYYY-MM-DD`, date-only; zero time-of-day or duration range). Never enters $G_{\text{prec}}$, never blocks or prevents early completion, and preserves historical metadata when `done`, `canceled`, or `deferred` (see [`docs/specs/reminders-and-calendar.md`](./specs/reminders-and-calendar.md)).
+  - `recurrence` *(optional, `RecurrenceRule | null`, default `null`)*: marks a standalone repeating maintenance routine (`after_completion` or `fixed_calendar` with required `anchor_date`; see [`docs/specs/recurring-maintenance.md`](./specs/recurring-maintenance.md)). Recurring tasks stay standalone (forbidding `PARENT_OF`, `FULFILLS`, `ADVANCES`, incoming `DEPENDS_ON`, `expandDiscovery`, and terminal `status === "done"`), advance `scheduled_date` in place on each completed/skipped cycle, and log structured `occurrence_completed` / `occurrence_skipped` timeline events.
 - **Contacts & waiting vs. calendar blockers:** Persistently links to 0, 1, or more `Contact`s via `HAS_CONTACT` (preserved even when `ball_in_court` flips between `me` and `external`). Track normal vendor turnaround or reply waiting with `ball_in_court = external` and `follow_up_date` (see Section 6), and planned visit/work days with non-blocking `scheduled_date`, whereas hard calendar delays or date windows are modeled via a `Gate` (`Task --DEPENDS_ON--> Gate`) to keep date locking in a single concept.
 
 ### 3.5 `Bundle` (Vendor / Work-Window Combo)
@@ -90,9 +91,8 @@ Represents a durable physical item that lives in exactly one `Space` and outlast
 
 - **Key fields:** `title`, `kind` (`appliance | cabinetry | furniture | plumbing_fixture | lighting | electrical | opening | other`), exactly one `Space` (`IN_SPACE`, persisted as a required `space_id` field), optional `notes`.
 - **No manual or computed status:** A `Fixture` is never completed; it persists when the `Deliverable`s that install, replace, or repair it become `done`, `deferred`, or `canceled`.
-- **Distinct from `Deliverable`:** A `Deliverable` is a *change* to make in the house (*"Install new wardrobe"*); a `Fixture` is the *thing* that exists there (*"Wardrobe"*). Link them with `TARGETS`.
-- **Map binding:** A `Fixture` may be bound to one component region on a floor plan (`docs/specs/house-blueprint-map.md`).
-- **Future hook:** Natural anchor for recurring maintenance (Issue `#19`); out of scope for now.
+- **Distinct from `Deliverable`:** A `Deliverable` is a *change* to make in the house (*"Install new wardrobe"*); a `Fixture` is the *thing* that exists there (*"Wardrobe"*). Link renovations with `Deliverable --TARGETS--> Fixture`, and link ongoing upkeep directly via standalone `Task --TARGETS--> Fixture` (see [`docs/specs/recurring-maintenance.md`](./specs/recurring-maintenance.md)).
+- **Map binding:** A `Fixture` may be bound to one component region on a floor plan ([`docs/specs/house-blueprint-map.md`](./specs/house-blueprint-map.md)).
 - **Never propagates blocking.**
 
 ---
@@ -108,7 +108,7 @@ Represents a durable physical item that lives in exactly one `Space` and outlast
 | `DEPENDS_ON` | `Gate \| Deliverable \| Task → Gate \| Deliverable \| Task` | `N:N` (DAG) | Hard precedence: source cannot proceed until target is resolved | Yes (`target → source`) |
 | `IN_BUNDLE` | `Deliverable \| Task → Bundle` | `N:N` | Groups deliverables and tasks for quoting, procurement, or shared work windows | No |
 | `HAS_CONTACT` | `Gate \| Task \| Bundle → Contact` | `N:N` | Persistent contact linkage; optional `role` (`candidate \| selected \| rejected`) on `Bundle → Contact` | No |
-| `TARGETS` | `Deliverable → Fixture` | `N:N` | The physical outcome installs, replaces, repairs, or modifies that fixture; the `Deliverable` inherits read-only spatial context from the fixture's `Space` | No |
+| `TARGETS` | `Deliverable \| standalone Task → Fixture` | `N:N` | Connects a physical outcome (`Deliverable`) or standalone upkeep/recurring `Task` (mutually exclusive with `FULFILLS`) to a `Fixture`; the targeting item inherits read-only spatial context from `fixture.space_id` | No |
 
 ### Why `FULFILLS` and `ADVANCES` Are Distinct
 - **`FULFILLS` (`Task → Deliverable`):** When the `Deliverable` is blocked, its fulfilling tasks inherit the block. When all unresolved fulfilling tasks finish (with at least one completed delivery task), the `Deliverable` is ready to be marked `done`.
@@ -182,6 +182,7 @@ Every blockable node (`Task`, `Deliverable`, `Gate`) computes an **`effective_pr
 
 - **Phased `Gate` rollup without sibling leakage:** Downward `Gate` `PARENT_OF` propagation carries only the parent `Gate`'s own and direct-dependent urgency to its child `Gate`s (never leaking one sub-gate's urgency sideways into sibling sub-gates). Each parent `Gate` then rolls up the highest urgency across its own urgency and its `locked` child `Gate`s for its `effective_priority`, and `ADVANCES` tasks on that parent `Gate` (along with their upstream prerequisites) inherit that rolled-up urgency—keeping the entire calculation deterministic, two-pass, and strictly acyclic.
 - **Resolved nodes** do not propagate priority.
+- **Recurring `Task` sink & priority isolation (`#19`):** Recurring `Task`s (`recurrence !== null`) are strict standalone sinks—they forbid `PARENT_OF`, `FULFILLS`, `ADVANCES`, incoming `DEPENDS_ON`, `expandDiscovery`, and terminal `status === "done"`, while allowing optional outgoing `DEPENDS_ON` (for example, waiting on a renovation `Deliverable`). Outgoing `DEPENDS_ON` edges from a recurring `Task` **never** propagate `effective_priority` upstream into renovation prerequisites, and recurring `Task`s are excluded from renovation `done`/`active`/`deferred`/`canceled` progress counts in `SpaceRollup` and `BundleRollup` (tracked via separate deduplicated maintenance counters).
 - **Effectively `deferred` nodes** contribute **no self-priority** upstream (parking a `P1` deliverable stops it from elevating shared prerequisites), **but** they still inherit and transitively relay `effective_priority` from active unresolved downstream dependents (surfacing a warning when deferred work blocks an active high-priority item).
 - **Display fallback:** An active `Gate` with no explicit `priority` and no inherited or rolled-up urgency defaults to `P3`.
 - **Cycle-safety:** Because Pass 1 follows the exact reverse of $G_{\text{prec}}$ (Section 5.1), upward `Gate` rollup traverses the `Gate` forest, and Pass 2 follows a strict subgraph of reverse $G_{\text{prec}}$ (excluding `Gate` `PARENT_OF`), priority propagation is guaranteed finite, cycle-free, and deterministic.
@@ -196,7 +197,7 @@ Unresolved nodes are partitioned deterministically into operational queues:
    - If the task has ≥ 1 unresolved child `Task`: it is a **rollup container** and excluded from operational queues (execution happens on leaf tasks).
    - Else if it has ≥ 1 `done` child and 0 unresolved children: surfaces as **Ready to Complete**.
    - Else (leaf active `Task`):
-     - `ball_in_court === "me"` → **Actionable Now** (filterable by `execution_type`, including unset/TBD).
+     - `ball_in_court === "me"` → **Actionable Now** (filterable by `execution_type`, including unset/TBD). For recurring `Task`s, only `needs_schedule`, due/overdue, within the 7-day lead window (`<= today + 7d`), or `in_progress` routines enter **Actionable Now**; far-future `todo` routines route to **`upcoming_routines`** so daily queues stay calm.
      - `ball_in_court === "external"` → **Waiting on Third Parties** (surfaces even with 0 linked `Contact`s; highlights overdue when `follow_up_date <= today`).
 4. **Unblocked Active `Deliverable`s (`status ∈ {"planned", "in_progress"}`, `is_blocked === false`):**
    - If it has ≥ 1 unresolved `FULFILLS` task: execution delegates to those fulfilling tasks (if all unresolved fulfilling tasks are `deferred`, views flag the deliverable as stalled on deferred work).
@@ -222,7 +223,7 @@ These guidelines keep real-world household graphs clean without adding schema co
 4. **Shared `FULFILLS` coupling:** Avoid sharing one `Task` across multiple `Deliverable`s unless a single atomic visit genuinely delivers all of them (and none depends on another), because shared `FULFILLS` couples their blocking and completion.
 5. **Grouping vs. hard blocking:** Use `Bundle` (or notes) rather than `DEPENDS_ON` for vendor combos, purchase batches, work windows, and non-blocking compatibility notes—`Bundle` never propagates blocking and intentionally excludes `Gate` (wire `DEPENDS_ON` directly to the affected items instead).
 6. **Spatial conventions:** Use zero `IN_SPACE` edges for room-agnostic tasks (e.g., cross-room quoting) and a root `Whole House` `Space` for house-wide physical outcomes; views may display inherited spatial context from parent `Task`s or fulfilled `Deliverable`s without duplicating `IN_SPACE` edges.
-7. **Fixtures vs. deliverables:** Create a `Fixture` only for durable items worth locating or revisiting (appliances, cabinetry, plumbing fixtures); keep the work itself in `Deliverable`s that `TARGETS` the fixture. Tasks never link to a `Fixture` directly—they reach it through `FULFILLS` on a targeting `Deliverable`, or fall back to `IN_SPACE` on the fixture's `Space`.
+7. **Fixtures, deliverables & recurring maintenance:** Create a `Fixture` only for durable items worth locating or revisiting (appliances, cabinetry, plumbing fixtures). Keep renovation or installation work in `Deliverable`s that `TARGETS` the fixture (one-off renovation tasks reach it through `FULFILLS`, or fall back to `IN_SPACE` on the fixture's `Space`), and link ongoing repeating maintenance directly via standalone recurring `Task --TARGETS--> Fixture` (mutually exclusive with `FULFILLS`; see [`docs/specs/recurring-maintenance.md`](./specs/recurring-maintenance.md)).
 
 ---
 

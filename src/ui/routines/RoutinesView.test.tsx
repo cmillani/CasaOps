@@ -267,7 +267,7 @@ describe("RoutinesView (AC-7)", () => {
 
     expect(
       screen.getByText(
-        "All repeating upkeep — due and upcoming items also appear in Do Now and Calendar.",
+        "All repeating upkeep — items due within 7 days also appear in Do Now; all dates show on Calendar.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -338,8 +338,8 @@ describe("RoutinesView (AC-7)", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    // Section 1: Due & Overdue / Needs Schedule
-    const dueSection = screen.getByRole("region", { name: "Due & Overdue / Needs Schedule" });
+    // Section 1: Due & Overdue
+    const dueSection = screen.getByRole("region", { name: "Due & Overdue" });
     expect(within(dueSection).getByText("Replace Fridge Water Filter")).toBeInTheDocument();
     expect(within(dueSection).getByText("Overdue 3d")).toBeInTheDocument();
     expect(within(dueSection).getByText("Kitchen Fridge")).toBeInTheDocument();
@@ -374,14 +374,18 @@ describe("RoutinesView (AC-7)", () => {
       expect(screen.queryByRole("dialog", { name: "Reschedule" })).not.toBeInTheDocument(),
     );
 
-    // Section 2: Coming Up (with Waiting & Check-in chips)
+    // Section 2: Coming Up (with exact short date on countdown pill + Waiting & Check-in chips)
     const comingSection = screen.getByRole("region", { name: "Coming Up" });
     expect(within(comingSection).getByText("Mow Lawn & Trim Hedges")).toBeInTheDocument();
+    expect(within(comingSection).getByText(/In \d+ days? · /)).toBeInTheDocument();
     expect(within(comingSection).getByText("Waiting")).toBeInTheDocument();
     expect(within(comingSection).getByText(/Check-in/i)).toBeInTheDocument();
 
     // Section 3: Waiting on Renovation (blocker chip clickable, Skip cycle disabled, Mark done omitted)
     const waitingSection = screen.getByRole("region", { name: "Waiting on Renovation" });
+    expect(
+      within(waitingSection).getByText("Automatically held until their renovation work finishes."),
+    ).toBeInTheDocument();
     expect(within(waitingSection).getByText("Flush Downspouts")).toBeInTheDocument();
     expect(
       within(waitingSection).queryByRole("button", { name: "Mark done" }),

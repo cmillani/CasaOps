@@ -17,6 +17,7 @@ export interface CaptureRecurrenceSectionProps {
   readonly isRepeatPopoverOpen: boolean;
   readonly onCloseRepeatPopover: () => void;
   readonly isRepeatBlocked: boolean;
+  readonly hideOffPreset?: boolean;
 }
 
 export function CaptureRecurrenceSection({
@@ -27,6 +28,7 @@ export function CaptureRecurrenceSection({
   isRepeatPopoverOpen,
   onCloseRepeatPopover,
   isRepeatBlocked,
+  hideOffPreset = false,
 }: CaptureRecurrenceSectionProps): React.JSX.Element | null {
   const sectionId = useId();
   const alreadyDoneId = `${sectionId}-already-done`;
@@ -59,11 +61,12 @@ export function CaptureRecurrenceSection({
       ) : null}
 
       {isRepeatPopoverOpen && !isRepeatBlocked ? (
-        <div className={styles.inlinePickerPanel}>
+        <div className={styles.inlineRecurrenceWrap}>
           <RecurrencePicker
             value={draft.recurrence}
             scheduledDate={draft.isScheduledDateCustom ? draft.scheduledDate : null}
             today={today}
+            hideOffPreset={hideOffPreset}
             onChange={(nextRule) => {
               setDraft((prev) => setDraftRecurrence(prev, nextRule, graph, today));
             }}
