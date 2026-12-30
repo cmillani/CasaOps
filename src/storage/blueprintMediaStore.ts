@@ -3,11 +3,16 @@ import { validateEntityId } from "../domain/snapshot";
 import { validateIsoTimestamp } from "../domain/temporal";
 import type { EntityId, IsoTimestamp, MediaMimeType, MediaRef } from "../domain/types";
 import { sha256BytesHex } from "./checksum";
-import { CASAOPS_DB_NAME, CASAOPS_DB_VERSION, STORE_MEDIA } from "./indexedDbStorageAdapter";
-
-const STORE_SNAPSHOTS = "snapshots";
-const STORE_META = "meta";
-const STORE_ATTACHMENTS = "attachments";
+import {
+  CASAOPS_DB_NAME,
+  CASAOPS_DB_VERSION,
+  ensureCasaOpsObjectStores,
+  extractErrorMessage,
+  extractErrorName,
+  IndexedDbConnectionManager,
+  isPositiveSafeInteger,
+  STORE_MEDIA,
+} from "./indexedDbConnectionManager";
 
 const DEFAULT_OPEN_BLOCKED_TIMEOUT_MS = 3000;
 const DEFAULT_OPEN_TIMEOUT_MS = 5000;
@@ -143,10 +148,6 @@ export async function readBlobBytes(
   }
 }
 
-function isPositiveSafeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-}
-
 function validateStrictMediaId(mediaId: unknown): Result<EntityId, MediaStoreError> {
   if (typeof mediaId !== "string") {
     return err({
@@ -267,26 +268,6 @@ async function prepareValidatedRecord(
       stored_at: storedAtRes.value,
     },
   });
-}
-
-function extractErrorName(error: unknown): string | undefined {
-  if (error !== null && typeof error === "object" && "name" in error) {
-    const name = (error as { readonly name: unknown }).name;
-    if (typeof name === "string" && name.length > 0) {
-      return name;
-    }
-  }
-  return undefined;
-}
-
-function extractErrorMessage(error: unknown, fallback: string): string {
-  if (error !== null && typeof error === "object" && "message" in error) {
-    const message = (error as { readonly message: unknown }).message;
-    if (typeof message === "string" && message.length > 0) {
-      return message;
-    }
-  }
-  return fallback;
 }
 
 function mapMediaIdbError(
@@ -417,23 +398,9 @@ function hydrateStoredMediaRow(
 }
 
 export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
-  private readonly dbName: string;
-  private readonly dbVersion: number;
-  private readonly openBlockedTimeoutMs: number;
-  private readonly openTimeoutMs: number;
-  private readonly transactionTimeoutMs: number;
-  private readonly hasExplicitIndexedDb: boolean;
-  private readonly explicitIndexedDb: IDBFactory | undefined;
   private readonly clock: () => IsoTimestamp;
   private readonly configError: MediaStoreError | null;
-
-  private readonly pendingCancelCallbacks = new Set<() => void>();
-  private db: IDBDatabase | null = null;
-  private dbPromise: Promise<Result<IDBDatabase, MediaStoreError>> | null = null;
-  private activeOpCount = 0;
-  private releaseWhenIdle = false;
-  private removeLifecycleListeners: (() => void) | null = null;
-  private closed = false;
+  private readonly connection: IndexedDbConnectionManager<MediaStoreError>;
 
   constructor(options?: {
     readonly dbName?: string;
@@ -487,18 +454,42 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
       this.configError = null;
     }
 
-    this.dbName = options?.dbName ?? CASAOPS_DB_NAME;
-    this.dbVersion = options?.dbVersion ?? CASAOPS_DB_VERSION;
-    this.openBlockedTimeoutMs = options?.openBlockedTimeoutMs ?? DEFAULT_OPEN_BLOCKED_TIMEOUT_MS;
-    this.openTimeoutMs = options?.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
-    this.transactionTimeoutMs = options?.transactionTimeoutMs ?? DEFAULT_TRANSACTION_TIMEOUT_MS;
-    this.hasExplicitIndexedDb = options !== undefined && "indexedDB" in options;
-    this.explicitIndexedDb = options?.indexedDB;
     this.clock = options?.clock ?? defaultClock;
-
-    if (this.configError === null) {
-      this.initLifecycleListeners();
-    }
+    this.connection = new IndexedDbConnectionManager<MediaStoreError>({
+      dbName: options?.dbName ?? CASAOPS_DB_NAME,
+      dbVersion: options?.dbVersion ?? CASAOPS_DB_VERSION,
+      openBlockedTimeoutMs: options?.openBlockedTimeoutMs ?? DEFAULT_OPEN_BLOCKED_TIMEOUT_MS,
+      openTimeoutMs: options?.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
+      transactionTimeoutMs: options?.transactionTimeoutMs ?? DEFAULT_TRANSACTION_TIMEOUT_MS,
+      hasExplicitIndexedDb:
+        options !== undefined && "indexedDB" in options && options.indexedDB !== undefined,
+      explicitIndexedDb: options?.indexedDB,
+      attachLifecycleListeners: this.configError === null,
+      onUpgradeNeeded: ensureCasaOpsObjectStores,
+      errors: {
+        closed: () => ({
+          code: "STORAGE_UNAVAILABLE",
+          message: "Media store has been closed.",
+        }),
+        unavailable: () => ({
+          code: "STORAGE_UNAVAILABLE",
+          message: "IndexedDB is not available in this environment.",
+        }),
+        openTimeout: (dbName, dbVersion, durationMs) => ({
+          code: "STORAGE_UNAVAILABLE",
+          message: `Opening IndexedDB "${dbName}" v${dbVersion} timed out after ${durationMs}ms.`,
+        }),
+        upgradeBlocked: (dbName, dbVersion, durationMs) => ({
+          code: "STORAGE_UNAVAILABLE",
+          message: `Opening IndexedDB "${dbName}" v${dbVersion} was blocked for ${durationMs}ms by another open connection.`,
+        }),
+        transactionTimeout: (dbName, durationMs) => ({
+          code: "TRANSACTION_ABORTED",
+          message: `IndexedDB media transaction on "${dbName}" timed out after ${durationMs}ms.`,
+        }),
+        mapError: mapMediaIdbError,
+      },
+    });
   }
 
   async put(
@@ -767,151 +758,13 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
   }
 
   close(): void {
-    this.closed = true;
-    this.releaseWhenIdle = false;
-
-    if (this.removeLifecycleListeners !== null) {
-      try {
-        this.removeLifecycleListeners();
-      } catch {
-        // Ignore lifecycle listener teardown failures
-      }
-      this.removeLifecycleListeners = null;
-    }
-
-    for (const cancel of [...this.pendingCancelCallbacks]) {
-      try {
-        cancel();
-      } catch {
-        // Ignore cancel callback failures during teardown
-      }
-    }
-    this.pendingCancelCallbacks.clear();
-
-    this.releaseCachedConnection();
-  }
-
-  private isDocumentHidden(): boolean {
-    return (
-      typeof globalThis !== "undefined" &&
-      typeof globalThis.document !== "undefined" &&
-      globalThis.document.visibilityState === "hidden"
-    );
-  }
-
-  private releaseCachedConnection(): void {
-    const handle = this.db;
-    this.db = null;
-    this.dbPromise = null;
-    if (handle !== null) {
-      try {
-        handle.close();
-      } catch {
-        // Ignore close errors during teardown or background release
-      }
-    }
-  }
-
-  private initLifecycleListeners(): void {
-    if (typeof globalThis === "undefined") {
-      return;
-    }
-
-    const doc =
-      typeof globalThis.document !== "undefined" &&
-      typeof globalThis.document.addEventListener === "function"
-        ? globalThis.document
-        : null;
-    const win =
-      typeof globalThis.window !== "undefined" &&
-      typeof globalThis.window.addEventListener === "function"
-        ? globalThis.window
-        : null;
-
-    if (doc === null && win === null) {
-      return;
-    }
-
-    const handleVisibilityChange = (): void => {
-      if (this.closed) {
-        return;
-      }
-      if (this.isDocumentHidden()) {
-        if (this.activeOpCount === 0) {
-          this.releaseCachedConnection();
-        } else {
-          this.releaseWhenIdle = true;
-        }
-      } else {
-        this.releaseWhenIdle = false;
-      }
-    };
-
-    const handleBackgroundFreeze = (): void => {
-      if (this.closed) {
-        return;
-      }
-      if (this.db !== null) {
-        this.releaseCachedConnection();
-      }
-      this.releaseWhenIdle = this.activeOpCount > 0;
-    };
-
-    const handleResume = (): void => {
-      if (this.closed) {
-        return;
-      }
-      this.releaseWhenIdle = false;
-    };
-
-    doc?.addEventListener("visibilitychange", handleVisibilityChange);
-    doc?.addEventListener("freeze", handleBackgroundFreeze);
-    doc?.addEventListener("resume", handleResume);
-    win?.addEventListener("pagehide", handleBackgroundFreeze);
-    win?.addEventListener("pageshow", handleResume);
-
-    this.removeLifecycleListeners = () => {
-      doc?.removeEventListener("visibilitychange", handleVisibilityChange);
-      doc?.removeEventListener("freeze", handleBackgroundFreeze);
-      doc?.removeEventListener("resume", handleResume);
-      win?.removeEventListener("pagehide", handleBackgroundFreeze);
-      win?.removeEventListener("pageshow", handleResume);
-    };
-  }
-
-  private checkReady(): MediaStoreError | null {
-    if (this.closed) {
-      return {
-        code: "STORAGE_UNAVAILABLE",
-        message: "Media store has been closed.",
-      };
-    }
-    return this.configError;
+    this.connection.close();
   }
 
   private async runSafe<T>(
     operation: () => Promise<Result<T, MediaStoreError>>,
   ): Promise<Result<T, MediaStoreError>> {
-    const preflight = this.checkReady();
-    if (preflight !== null) {
-      return err(preflight);
-    }
-    this.activeOpCount += 1;
-    try {
-      return await operation();
-    } catch (error) {
-      return err(mapMediaIdbError(error, null, "open"));
-    } finally {
-      this.activeOpCount -= 1;
-      if (
-        this.activeOpCount === 0 &&
-        !this.closed &&
-        (this.releaseWhenIdle || this.isDocumentHidden())
-      ) {
-        this.releaseWhenIdle = false;
-        this.releaseCachedConnection();
-      }
-    }
+    return this.connection.trackOperation(this.configError, operation);
   }
 
   private buildPersistableRecord(
@@ -938,289 +791,16 @@ export class IndexedDbBlueprintMediaStore implements BlueprintMediaStore {
     };
   }
 
-  private resolveIndexedDbFactory(): IDBFactory | null {
-    const candidate = this.hasExplicitIndexedDb
-      ? this.explicitIndexedDb
-      : typeof globalThis !== "undefined"
-        ? globalThis.indexedDB
-        : undefined;
-    if (
-      candidate === null ||
-      candidate === undefined ||
-      typeof candidate !== "object" ||
-      typeof candidate.open !== "function"
-    ) {
-      return null;
-    }
-    return candidate;
-  }
-
-  private clearCachedConnection(targetDb?: IDBDatabase): void {
-    if (targetDb === undefined || this.db === targetDb) {
-      this.db = null;
-    }
-    this.dbPromise = null;
-  }
-
   private createTransactionTimeoutGuard<T>(
     db: IDBDatabase,
     tx: IDBTransaction,
     finish: (result: Result<T, MediaStoreError>) => void,
   ): () => void {
-    let txTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanup = (): void => {
-      if (txTimer !== null) {
-        clearTimeout(txTimer);
-        txTimer = null;
-      }
-      this.pendingCancelCallbacks.delete(cancelOnClose);
-    };
-
-    const cancelOnClose = (): void => {
-      cleanup();
-      finish(
-        err({
-          code: "STORAGE_UNAVAILABLE",
-          message: "Media store has been closed.",
-        }),
-      );
-      try {
-        tx.abort();
-      } catch {
-        // Ignore abort failure during store close
-      }
-    };
-
-    this.pendingCancelCallbacks.add(cancelOnClose);
-    txTimer = setTimeout(() => {
-      txTimer = null;
-      this.pendingCancelCallbacks.delete(cancelOnClose);
-      this.clearCachedConnection(db);
-      finish(
-        err({
-          code: "TRANSACTION_ABORTED",
-          message: `IndexedDB media transaction on "${this.dbName}" timed out after ${this.transactionTimeoutMs}ms.`,
-        }),
-      );
-      try {
-        tx.abort();
-      } catch {
-        // Ignore abort failure on stalled transaction
-      }
-      try {
-        db.close();
-      } catch {
-        // Ignore close failure on stalled handle
-      }
-    }, this.transactionTimeoutMs);
-
-    return cleanup;
+    return this.connection.createTransactionTimeoutGuard(db, tx, finish);
   }
 
   private openDatabase(): Promise<Result<IDBDatabase, MediaStoreError>> {
-    if (this.closed) {
-      return Promise.resolve(
-        err({
-          code: "STORAGE_UNAVAILABLE",
-          message: "Media store has been closed.",
-        }),
-      );
-    }
-
-    if (this.db !== null) {
-      return Promise.resolve(ok(this.db));
-    }
-
-    if (this.dbPromise !== null) {
-      return this.dbPromise;
-    }
-
-    const idbFactory = this.resolveIndexedDbFactory();
-    if (idbFactory === null) {
-      return Promise.resolve(
-        err({
-          code: "STORAGE_UNAVAILABLE",
-          message: "IndexedDB is not available in this environment.",
-        }),
-      );
-    }
-
-    let openRequest: IDBOpenDBRequest;
-    try {
-      openRequest = idbFactory.open(this.dbName, this.dbVersion);
-    } catch (error) {
-      return Promise.resolve(err(mapMediaIdbError(error, null, "open")));
-    }
-
-    const openPromise = new Promise<Result<IDBDatabase, MediaStoreError>>((resolve) => {
-      let settled = false;
-      let timedOutOrClosed = false;
-      let blockedTimer: ReturnType<typeof setTimeout> | null = null;
-      let openTimer: ReturnType<typeof setTimeout> | null = null;
-      let upgradeError: unknown = null;
-
-      const clearBlockedTimer = (): void => {
-        if (blockedTimer !== null) {
-          clearTimeout(blockedTimer);
-          blockedTimer = null;
-        }
-      };
-
-      const clearOpenTimer = (): void => {
-        if (openTimer !== null) {
-          clearTimeout(openTimer);
-          openTimer = null;
-        }
-      };
-
-      const armOpenTimer = (durationMs: number): void => {
-        clearOpenTimer();
-        openTimer = setTimeout(() => {
-          openTimer = null;
-          if (settled) {
-            return;
-          }
-          timedOutOrClosed = true;
-          finish(
-            err({
-              code: "STORAGE_UNAVAILABLE",
-              message: `Opening IndexedDB "${this.dbName}" v${this.dbVersion} timed out after ${durationMs}ms.`,
-            }),
-          );
-        }, durationMs);
-      };
-
-      const cancelOnClose = (): void => {
-        timedOutOrClosed = true;
-        clearBlockedTimer();
-        clearOpenTimer();
-        finish(
-          err({
-            code: "STORAGE_UNAVAILABLE",
-            message: "Media store has been closed.",
-          }),
-        );
-      };
-
-      const finish = (result: Result<IDBDatabase, MediaStoreError>): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearBlockedTimer();
-        clearOpenTimer();
-        this.pendingCancelCallbacks.delete(cancelOnClose);
-        if (!result.ok && this.dbPromise === openPromise) {
-          this.dbPromise = null;
-        }
-        resolve(result);
-      };
-
-      this.pendingCancelCallbacks.add(cancelOnClose);
-      armOpenTimer(this.openTimeoutMs);
-
-      openRequest.onupgradeneeded = () => {
-        clearBlockedTimer();
-        if (!settled && !timedOutOrClosed && !this.closed) {
-          armOpenTimer(Math.max(this.openTimeoutMs, this.transactionTimeoutMs));
-        }
-        try {
-          const upgradeDb = openRequest.result;
-          if (!upgradeDb.objectStoreNames.contains(STORE_SNAPSHOTS)) {
-            upgradeDb.createObjectStore(STORE_SNAPSHOTS);
-          }
-          if (!upgradeDb.objectStoreNames.contains(STORE_META)) {
-            upgradeDb.createObjectStore(STORE_META);
-          }
-          if (!upgradeDb.objectStoreNames.contains(STORE_ATTACHMENTS)) {
-            upgradeDb.createObjectStore(STORE_ATTACHMENTS);
-          }
-          if (this.dbVersion >= 2 && !upgradeDb.objectStoreNames.contains(STORE_MEDIA)) {
-            upgradeDb.createObjectStore(STORE_MEDIA);
-          }
-        } catch (error) {
-          upgradeError = error;
-          try {
-            openRequest.transaction?.abort();
-          } catch {
-            // Transaction may already be aborting
-          }
-        }
-      };
-
-      openRequest.onblocked = () => {
-        if (settled || timedOutOrClosed || this.closed) {
-          return;
-        }
-        clearOpenTimer();
-        if (blockedTimer !== null) {
-          return;
-        }
-        blockedTimer = setTimeout(() => {
-          blockedTimer = null;
-          if (settled) {
-            return;
-          }
-          timedOutOrClosed = true;
-          finish(
-            err({
-              code: "STORAGE_UNAVAILABLE",
-              message: `Opening IndexedDB "${this.dbName}" v${this.dbVersion} was blocked for ${this.openBlockedTimeoutMs}ms by another open connection.`,
-            }),
-          );
-        }, this.openBlockedTimeoutMs);
-      };
-
-      openRequest.onsuccess = () => {
-        clearBlockedTimer();
-        clearOpenTimer();
-        const openedDb = openRequest.result;
-        if (settled || timedOutOrClosed || this.closed) {
-          try {
-            openedDb.close();
-          } catch {
-            // Ignore close failure on late handle
-          }
-          if (!settled) {
-            finish(
-              err({
-                code: "STORAGE_UNAVAILABLE",
-                message: "Media store has been closed.",
-              }),
-            );
-          }
-          return;
-        }
-
-        openedDb.onversionchange = () => {
-          try {
-            openedDb.close();
-          } catch {
-            // Ignore close failure during versionchange
-          }
-          this.clearCachedConnection(openedDb);
-        };
-
-        openedDb.onclose = () => {
-          this.clearCachedConnection(openedDb);
-        };
-
-        this.db = openedDb;
-        finish(ok(openedDb));
-      };
-
-      openRequest.onerror = () => {
-        clearBlockedTimer();
-        clearOpenTimer();
-        const reqErr = upgradeError ?? openRequest.error;
-        const txErr = openRequest.transaction?.error ?? null;
-        finish(err(mapMediaIdbError(reqErr, txErr, "open")));
-      };
-    });
-
-    this.dbPromise = openPromise;
-    return openPromise;
+    return this.connection.openDatabase();
   }
 }
 
