@@ -25,6 +25,7 @@ import type {
   SpaceRollup,
 } from "../types";
 import type { CoreDerivedState } from "./core";
+import { tallyRecurringTasks } from "./recurrence";
 
 function collectSpaceSubtreeIds(index: GraphIndex, rootSpaceId: EntityId): ReadonlySet<EntityId> {
   const subtree = new Set<EntityId>([rootSpaceId]);
@@ -64,6 +65,7 @@ export function computeSpaceRollups(
   for (const space of sortedSpaces) {
     const subtree = collectSpaceSubtreeIds(index, space.id);
     const candidateIds = new Set<EntityId>();
+    const recurringTaskIds = new Set<EntityId>();
 
     for (const spaceId of subtree) {
       for (const entityId of index.spaceEntities.get(spaceId) ?? []) {
@@ -74,6 +76,11 @@ export function computeSpaceRollups(
 
         const task = getOwnRecordValue(graph.tasks, entityId);
         if (task === undefined) {
+          continue;
+        }
+
+        if (task.recurrence !== null) {
+          recurringTaskIds.add(entityId);
           continue;
         }
 
@@ -92,6 +99,15 @@ export function computeSpaceRollups(
         }
 
         candidateIds.add(entityId);
+      }
+
+      for (const fixtureId of index.spaceFixtures.get(spaceId) ?? []) {
+        for (const taskId of index.fixtureTargetTasks.get(fixtureId) ?? []) {
+          const task = getOwnRecordValue(graph.tasks, taskId);
+          if (task !== undefined && task.recurrence !== null) {
+            recurringTaskIds.add(taskId);
+          }
+        }
       }
     }
 
@@ -135,6 +151,8 @@ export function computeSpaceRollups(
       }
     }
 
+    const recurringCounts = tallyRecurringTasks(recurringTaskIds, graph, core.tasks);
+
     setOwnRecordValue(rollups, space.id, {
       space_id: space.id,
       done,
@@ -142,9 +160,7 @@ export function computeSpaceRollups(
       deferred,
       canceled,
       has_active_or_done: active + done > 0,
-      recurring_total: 0,
-      recurring_due_count: 0,
-      recurring_overdue_count: 0,
+      ...recurringCounts,
     });
   }
 
@@ -164,6 +180,7 @@ export function computeBundleRollups(
 
   for (const bundle of sortedBundles) {
     const memberIds = new Set<EntityId>(index.bundleEntities.get(bundle.id) ?? []);
+    const recurringTaskIds = new Set<EntityId>();
 
     let done = 0;
     let active = 0;
@@ -198,6 +215,10 @@ export function computeBundleRollups(
 
       const task = getOwnRecordValue(graph.tasks, memberId);
       if (task !== undefined) {
+        if (task.recurrence !== null) {
+          recurringTaskIds.add(memberId);
+          continue;
+        }
         if (task.status === "done") {
           done += 1;
         } else if (task.status === "canceled") {
@@ -214,6 +235,8 @@ export function computeBundleRollups(
       }
     }
 
+    const recurringCounts = tallyRecurringTasks(recurringTaskIds, graph, core.tasks);
+
     setOwnRecordValue(rollups, bundle.id, {
       bundle_id: bundle.id,
       done,
@@ -222,9 +245,7 @@ export function computeBundleRollups(
       canceled,
       has_active_or_done: active + done > 0,
       effective_priority: bestPriority,
-      recurring_total: 0,
-      recurring_due_count: 0,
-      recurring_overdue_count: 0,
+      ...recurringCounts,
     });
   }
 

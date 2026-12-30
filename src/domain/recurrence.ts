@@ -715,3 +715,5 @@ export function formatRecurrenceSummary(rule: RecurrenceRule): string {
     }
   }
 }
+
+export { buildRoutinesViewModel } from "./routinesViewModel";

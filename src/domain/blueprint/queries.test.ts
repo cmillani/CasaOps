@@ -876,3 +876,139 @@ describe("referencedMediaIds (AC-14) & sortRegionsReadingOrder (AC-16)", () => {
     expect(sortRegionsReadingOrder(tied).map((r) => r.id)).toEqual(["a-room", "b-room", "z-comp"]);
   });
 });
+
+describe("Blueprint Recurring Maintenance Integration (AC-3, AC-5)", () => {
+  const RULE = { mode: "after_completion", interval: 1, unit: "month" } as const;
+
+  it("computes deduplicated recurring counters on room & component regions without inflating renovation counts and resolves Task TARGETS in getEntityRegions", () => {
+    const ctx = makeCtx();
+    let g = createEmptyGraph();
+    g = unwrap(createSpace(g, { id: "s-kitchen", title: "Kitchen" }, ctx)).graph;
+    g = unwrap(
+      createFixture(
+        g,
+        { id: "f-fridge", title: "Fridge", kind: "appliance", space_id: "s-kitchen" },
+        ctx,
+      ),
+    ).graph;
+    g = unwrap(
+      createDeliverable(g, { id: "d-open", title: "Fix Fridge Door", priority: "P2" }, ctx),
+    ).graph;
+    g = unwrap(addTargets(g, "d-open", "f-fridge")).graph;
+
+    const mkRecTask = (
+      id: string,
+      title: string,
+      overrides: Partial<CasaOpsGraph["tasks"][string]> = {},
+    ) => ({
+      id,
+      title,
+      description: "",
+      parent_id: null,
+      execution_type: "diy" as const,
+      status: "todo" as const,
+      priority: "P0" as const,
+      ball_in_court: "me" as const,
+      follow_up_date: null,
+      scheduled_date: null,
+      recurrence: RULE,
+      created_at: NOW,
+      updated_at: NOW,
+      ...overrides,
+    });
+
+    const graphWithMap: CasaOpsGraph = {
+      ...g,
+      tasks: {
+        ...g.tasks,
+        // Overdue routine linked via BOTH IN_SPACE(s-kitchen) and TARGETS(f-fridge) -> counted once!
+        "t-rec-od": mkRecTask("t-rec-od", "Clean Fridge Coils", { scheduled_date: "2026-05-25" }),
+        // Needs-schedule routine targeting f-fridge -> counts in recurring_due_count, NOT overdue
+        "t-rec-needs": mkRecTask("t-rec-needs", "Swap Water Filter", { scheduled_date: null }),
+        // Blocked routine targeting f-fridge -> counts in recurring_total only
+        "t-rec-blocked": mkRecTask("t-rec-blocked", "Wipe Seal", { scheduled_date: "2026-05-20" }),
+        // Paused routine in Kitchen only -> counts in room recurring_total only, NOT deferred
+        "t-rec-paused": mkRecTask("t-rec-paused", "Deep Clean Oven", {
+          status: "deferred",
+          scheduled_date: "2026-05-01",
+        }),
+        // Retired routine targeting f-fridge -> excluded from all counters
+        "t-rec-retired": mkRecTask("t-rec-retired", "Old Routine", {
+          status: "canceled",
+          scheduled_date: "2026-05-01",
+        }),
+      },
+      edges: {
+        ...g.edges,
+        depends_on: [{ from_id: "t-rec-blocked", to_id: "d-open" }],
+        in_space: [
+          { entity_id: "t-rec-od", space_id: "s-kitchen" },
+          { entity_id: "t-rec-paused", space_id: "s-kitchen" },
+        ],
+        targets: [
+          ...g.edges.targets,
+          { entity_id: "t-rec-od", fixture_id: "f-fridge" },
+          { entity_id: "t-rec-needs", fixture_id: "f-fridge" },
+          { entity_id: "t-rec-blocked", fixture_id: "f-fridge" },
+          { entity_id: "t-rec-retired", fixture_id: "f-fridge" },
+        ],
+      },
+      floor_plans: [{ id: "fl-1", label: "Ground", order: 0, media: makeMedia("m-1") }],
+      regions: [
+        {
+          id: "reg-kitchen",
+          floor_id: "fl-1",
+          kind: "room",
+          polygon: rect(0.1, 0.1, 0.6, 0.6),
+          label: "Kitchen",
+          status: "confirmed",
+          bound_entity_id: "s-kitchen",
+        },
+        {
+          id: "reg-fridge",
+          floor_id: "fl-1",
+          kind: "component",
+          polygon: rect(0.15, 0.15, 0.25, 0.25),
+          label: "Fridge",
+          status: "confirmed",
+          bound_entity_id: "f-fridge",
+        },
+      ],
+    };
+
+    const derived = unwrap(deriveGraphState(graphWithMap, TODAY));
+
+    // Renovation counts must ONLY reflect d-open (P2), NOT P0 recurring tasks!
+    expect(getRegionRollup(graphWithMap, derived, "reg-fridge")).toEqual({
+      open: 1,
+      actionable: 0,
+      blocked: 0,
+      waiting: 0,
+      deferred: 0,
+      highest_priority: "P2",
+      recurring_total: 3, // t-rec-od, t-rec-needs, t-rec-blocked (excludes retired)
+      recurring_due_count: 2, // t-rec-od + t-rec-needs
+      recurring_overdue_count: 1, // t-rec-od only
+    });
+
+    expect(getRegionRollup(graphWithMap, derived, "reg-kitchen")).toEqual({
+      open: 1,
+      actionable: 0,
+      blocked: 0,
+      waiting: 0,
+      deferred: 0,
+      highest_priority: "P2",
+      recurring_total: 4, // t-rec-od (deduped), t-rec-needs, t-rec-blocked, t-rec-paused
+      recurring_due_count: 2,
+      recurring_overdue_count: 1,
+    });
+
+    // getEntityRegions resolves direct TARGETS component region for a Task
+    expect(getEntityRegions(graphWithMap, "t-rec-needs").map((r) => r.id)).toEqual(["reg-fridge"]);
+    // Task with both IN_SPACE and TARGETS resolves both regions
+    expect(getEntityRegions(graphWithMap, "t-rec-od").map((r) => r.id)).toEqual([
+      "reg-kitchen",
+      "reg-fridge",
+    ]);
+  });
+});

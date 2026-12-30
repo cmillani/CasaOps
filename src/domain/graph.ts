@@ -289,6 +289,8 @@ export interface GraphIndex {
   readonly contactEntities: ReadonlyMap<EntityId, readonly HasContactEdge[]>;
   readonly deliverableTargets: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly fixtureTargetDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly taskTargets: ReadonlyMap<EntityId, readonly EntityId[]>;
+  readonly fixtureTargetTasks: ReadonlyMap<EntityId, readonly EntityId[]>;
   readonly activeCancellationReviewsByDependent: ReadonlyMap<
     EntityId,
     readonly CancellationReview[]
@@ -401,9 +403,16 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
 
   const deliverableTargets = new Map<EntityId, EntityId[]>();
   const fixtureTargetDeliverables = new Map<EntityId, EntityId[]>();
+  const taskTargets = new Map<EntityId, EntityId[]>();
+  const fixtureTargetTasks = new Map<EntityId, EntityId[]>();
   for (const edge of graph.edges.targets) {
-    pushToArrayMap(deliverableTargets, edge.entity_id, edge.fixture_id);
-    pushToArrayMap(fixtureTargetDeliverables, edge.fixture_id, edge.entity_id);
+    if (Object.hasOwn(graph.deliverables, edge.entity_id)) {
+      pushToArrayMap(deliverableTargets, edge.entity_id, edge.fixture_id);
+      pushToArrayMap(fixtureTargetDeliverables, edge.fixture_id, edge.entity_id);
+    } else if (Object.hasOwn(graph.tasks, edge.entity_id)) {
+      pushToArrayMap(taskTargets, edge.entity_id, edge.fixture_id);
+      pushToArrayMap(fixtureTargetTasks, edge.fixture_id, edge.entity_id);
+    }
   }
 
   const activeCancellationReviewsByDependent = new Map<EntityId, CancellationReview[]>();
@@ -434,6 +443,8 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
     contactEntities,
     deliverableTargets: sortIdValues(deliverableTargets),
     fixtureTargetDeliverables: sortIdValues(fixtureTargetDeliverables),
+    taskTargets: sortIdValues(taskTargets),
+    fixtureTargetTasks: sortIdValues(fixtureTargetTasks),
     activeCancellationReviewsByDependent,
   };
 }

@@ -15,6 +15,7 @@ import type {
   Priority,
   Region,
 } from "../types";
+import { computeRegionRecurringCounts, EMPTY_REGION_ROLLUP } from "./recurrenceRollup";
 
 const EPS = 1e-12;
 
@@ -304,30 +305,20 @@ export function getRegionRollup(
   derived: DerivedGraphState,
   regionId: EntityId,
 ): RegionRollup {
-  const empty: RegionRollup = {
-    open: 0,
-    actionable: 0,
-    blocked: 0,
-    waiting: 0,
-    deferred: 0,
-    recurring_total: 0,
-    recurring_due_count: 0,
-    recurring_overdue_count: 0,
-  };
   const region = graph.regions.find((r) => r.id === regionId);
   if (
     region === undefined ||
     region.status === "suggested" ||
     region.bound_entity_id === undefined
   ) {
-    return empty;
+    return EMPTY_REGION_ROLLUP;
   }
   const deliverableIds = new Set<EntityId>();
   const taskIds = new Set<EntityId>();
   if (region.kind === "room") {
     const spaceId = region.bound_entity_id;
     if (getOwnRecordValue(graph.spaces, spaceId) === undefined) {
-      return empty;
+      return EMPTY_REGION_ROLLUP;
     }
     for (const edge of graph.edges.in_space) {
       if (edge.space_id !== spaceId) {
@@ -364,7 +355,7 @@ export function getRegionRollup(
   } else {
     const fixtureId = region.bound_entity_id;
     if (getOwnRecordValue(graph.fixtures, fixtureId) === undefined) {
-      return empty;
+      return EMPTY_REGION_ROLLUP;
     }
     for (const edge of graph.edges.targets) {
       if (
@@ -427,7 +418,12 @@ export function getRegionRollup(
 
   for (const id of taskIds) {
     const task = getOwnRecordValue(graph.tasks, id);
-    if (task === undefined || task.status === "done" || task.status === "canceled") {
+    if (
+      task === undefined ||
+      task.recurrence !== null ||
+      task.status === "done" ||
+      task.status === "canceled"
+    ) {
       continue;
     }
     const state = getOwnRecordValue(derived.tasks, id);
@@ -452,7 +448,14 @@ export function getRegionRollup(
     }
   }
 
-  const baseRollup: RegionRollup = { ...empty, open, actionable, blocked, waiting, deferred };
+  const baseRollup: RegionRollup = {
+    open,
+    actionable,
+    blocked,
+    waiting,
+    deferred,
+    ...computeRegionRecurringCounts(graph, derived, region),
+  };
   return highestPriority === undefined
     ? baseRollup
     : { ...baseRollup, highest_priority: highestPriority };
@@ -468,23 +471,18 @@ export function getEntityRegions(graph: CasaOpsGraph, entityId: EntityId): reado
   const spaceIds = new Set<EntityId>();
   const fixtureIds = new Set<EntityId>();
 
-  if (isDeliverable) {
-    for (const edge of graph.edges.in_space) {
-      if (edge.entity_id === entityId) {
-        spaceIds.add(edge.space_id);
-      }
+  for (const edge of graph.edges.in_space) {
+    if (edge.entity_id === entityId) {
+      spaceIds.add(edge.space_id);
     }
-    for (const edge of graph.edges.targets) {
-      if (edge.entity_id === entityId) {
-        fixtureIds.add(edge.fixture_id);
-      }
+  }
+  for (const edge of graph.edges.targets) {
+    if (edge.entity_id === entityId) {
+      fixtureIds.add(edge.fixture_id);
     }
-  } else {
-    for (const edge of graph.edges.in_space) {
-      if (edge.entity_id === entityId) {
-        spaceIds.add(edge.space_id);
-      }
-    }
+  }
+
+  if (isTask) {
     const fulfilledDeliverables = new Set<EntityId>();
     for (const edge of graph.edges.fulfills) {
       if (
