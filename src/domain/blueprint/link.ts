@@ -29,6 +29,8 @@ export type MapLinkResolution =
   | { readonly action: "add_in_space"; readonly entity_id: EntityId; readonly space_id: EntityId }
   | {
       readonly action: "add_targets";
+      readonly entity_id: EntityId;
+      /** @deprecated Temporary compatibility alias for BlueprintMapView until UI migration; equals `entity_id`. */
       readonly deliverable_id: EntityId;
       readonly fixture_id: EntityId;
     }
@@ -147,11 +149,32 @@ export function resolveMapLink(
     if (alreadyLinked) {
       return { action: "noop", reason: "already_linked" };
     }
-    return { action: "add_targets", deliverable_id: itemId, fixture_id: fixtureId };
+    return {
+      action: "add_targets",
+      entity_id: itemId,
+      deliverable_id: itemId,
+      fixture_id: fixtureId,
+    };
   }
 
-  // Row 4 & Row 5 (Task + Component)
+  // Recurring Task + Component -> direct TARGETS link without Deliverable prompt
   const task = entity.entity;
+  if (task.recurrence !== null) {
+    const alreadyLinked = graph.edges.targets.some(
+      (edge) => edge.entity_id === task.id && edge.fixture_id === fixtureId,
+    );
+    if (alreadyLinked) {
+      return { action: "noop", reason: "already_linked" };
+    }
+    return {
+      action: "add_targets",
+      entity_id: task.id,
+      deliverable_id: task.id,
+      fixture_id: fixtureId,
+    };
+  }
+
+  // Row 4 & Row 5 (Non-recurring Task + Component)
   const openDeliverables: Deliverable[] = [];
   for (const edge of graph.edges.targets) {
     if (edge.fixture_id !== fixtureId) {
@@ -274,7 +297,13 @@ export function applyMapLink(
   graph: CasaOpsGraph,
   input:
     | { readonly kind: "in_space"; readonly entity_id: EntityId; readonly space_id: EntityId }
-    | { readonly kind: "targets"; readonly deliverable_id: EntityId; readonly fixture_id: EntityId }
+    | { readonly kind: "targets"; readonly entity_id: EntityId; readonly fixture_id: EntityId }
+    | {
+        readonly kind: "targets";
+        /** @deprecated Temporary compatibility alias for BlueprintMapView until UI migration. */
+        readonly deliverable_id: EntityId;
+        readonly fixture_id: EntityId;
+      }
     | {
         readonly kind: "fulfills";
         readonly task_id: EntityId;
@@ -298,7 +327,8 @@ export function applyMapLink(
       return ok({ graph: res.value.graph });
     }
     case "targets": {
-      const res = addTargets(graph, input.deliverable_id, input.fixture_id);
+      const entityId = "entity_id" in input ? input.entity_id : input.deliverable_id;
+      const res = addTargets(graph, entityId, input.fixture_id);
       if (!res.ok) return res;
       return ok({ graph: res.value.graph });
     }

@@ -980,4 +980,116 @@ describe("computeOperationalQueuesAndBadges (AC-11)", () => {
       expect(queues.waiting_on_third_parties).toEqual(["toString"]);
     });
   });
+
+  describe("upcoming_routines & recurring queue partitioning (AC-6)", () => {
+    const RULE = { mode: "after_completion", interval: 1, unit: "month" } as const;
+
+    it("routes recurring tasks across deferred, blocked, waiting, actionable_now, and upcoming_routines with deterministic sorting", () => {
+      const today = "2026-05-10"; // lead window ends 2026-05-17
+      const graph = buildTestGraph({
+        deliverables: [makeDeliverable("D_RENOV", { status: "planned" })],
+        tasks: [
+          makeTask("T_PAUSED", {
+            title: "Paused Routine",
+            status: "deferred",
+            recurrence: RULE,
+            scheduled_date: "2026-05-01",
+          }),
+          makeTask("T_BLOCKED", {
+            title: "Blocked Routine",
+            status: "todo",
+            recurrence: RULE,
+            scheduled_date: "2026-05-05",
+          }),
+          makeTask("T_WAITING_FAR", {
+            title: "Vendor Chimney Sweep",
+            status: "todo",
+            ball_in_court: "external",
+            recurrence: RULE,
+            scheduled_date: "2026-07-01",
+            follow_up_date: "2026-05-09",
+          }),
+          makeTask("T_NEEDS_SCHED", {
+            title: "Unscheduled Routine",
+            status: "todo",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: null,
+          }),
+          makeTask("T_DUE_IN_7D", {
+            title: "Boundary 7d Routine",
+            status: "todo",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-05-17",
+          }),
+          makeTask("T_IN_PROGRESS_FAR", {
+            title: "Started Early Routine",
+            status: "in_progress",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-06-20",
+          }),
+          makeTask("T_UPCOMING_LATER", {
+            title: "June Filter Check",
+            status: "todo",
+            priority: "P0",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-06-01",
+          }),
+          makeTask("T_UPCOMING_SOON_P2_B", {
+            title: "Beta Check",
+            status: "todo",
+            priority: "P2",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-05-18",
+          }),
+          makeTask("T_UPCOMING_SOON_P1", {
+            title: "Zeta Urgent Check",
+            status: "todo",
+            priority: "P1",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-05-18",
+          }),
+          makeTask("T_UPCOMING_SOON_P2_A", {
+            title: "Alpha Check",
+            status: "todo",
+            priority: "P2",
+            ball_in_court: "me",
+            recurrence: RULE,
+            scheduled_date: "2026-05-18",
+          }),
+          makeTask("T_RETIRED", {
+            title: "Retired Routine",
+            status: "canceled",
+            recurrence: RULE,
+            scheduled_date: "2026-05-01",
+          }),
+        ],
+        edges: {
+          depends_on: [{ from_id: "T_BLOCKED", to_id: "D_RENOV" }],
+        },
+      });
+
+      const { queues, focus_badges } = runQueues(graph, today);
+
+      expect(queues.deferred.map((d) => d.entity_id)).toEqual(["T_PAUSED"]);
+      expect(queues.blocked).toEqual(["T_BLOCKED"]);
+      expect(queues.waiting_on_third_parties).toEqual(["T_WAITING_FAR"]);
+      expect(focus_badges.waiting_overdue_count).toBe(1);
+      expect(queues.actionable_now).toEqual(
+        expect.arrayContaining(["T_NEEDS_SCHED", "T_DUE_IN_7D", "T_IN_PROGRESS_FAR"]),
+      );
+      expect(queues.actionable_now).toHaveLength(3);
+      expect(queues.upcoming_routines).toEqual([
+        "T_UPCOMING_SOON_P1",
+        "T_UPCOMING_SOON_P2_A",
+        "T_UPCOMING_SOON_P2_B",
+        "T_UPCOMING_LATER",
+      ]);
+    });
+  });
 });

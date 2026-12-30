@@ -29,6 +29,7 @@ import type {
   RootBlocker,
   RootBlockerKind,
 } from "../types";
+import { createTaskRecurrenceDeriver, isRecurringTask } from "./recurrence";
 
 export interface CoreDerivedState {
   readonly gates: Readonly<Record<EntityId, DerivedGateState>>;
@@ -379,18 +380,20 @@ function computeEffectivePriorities(
       continue;
     }
     let best = ownContribution(nodeId);
-    const isDeferred = effectivelyDeferredIds.has(nodeId);
-
-    for (const edge of gprec.outgoing.get(nodeId) ?? []) {
-      if (resolvedIds.has(edge.to_id) || edge.relation === "inherited_blocking") {
-        continue;
+    if (!isRecurringTask(graph, nodeId)) {
+      const isDeferred = effectivelyDeferredIds.has(nodeId);
+      for (const edge of gprec.outgoing.get(nodeId) ?? []) {
+        if (
+          resolvedIds.has(edge.to_id) ||
+          edge.relation === "inherited_blocking" ||
+          isRecurringTask(graph, edge.to_id) ||
+          (edge.relation === "advances" && isDeferred)
+        ) {
+          continue;
+        }
+        best = betterContribution(best, pass1.get(edge.to_id) ?? null, nodeId);
       }
-      if (edge.relation === "advances" && isDeferred) {
-        continue;
-      }
-      best = betterContribution(best, pass1.get(edge.to_id) ?? null, nodeId);
     }
-
     pass1.set(nodeId, best);
   }
 
@@ -417,22 +420,21 @@ function computeEffectivePriorities(
     }
     const isGate = Object.hasOwn(graph.gates, nodeId);
     let best = isGate ? (rolledGate.get(nodeId) ?? null) : ownContribution(nodeId);
-    const isDeferred = effectivelyDeferredIds.has(nodeId);
-
-    for (const edge of gprec.outgoing.get(nodeId) ?? []) {
-      if (
-        resolvedIds.has(edge.to_id) ||
-        edge.relation === "inherited_blocking" ||
-        edge.relation === "gate_parent_of"
-      ) {
-        continue;
+    if (!isRecurringTask(graph, nodeId)) {
+      const isDeferred = effectivelyDeferredIds.has(nodeId);
+      for (const edge of gprec.outgoing.get(nodeId) ?? []) {
+        if (
+          resolvedIds.has(edge.to_id) ||
+          edge.relation === "inherited_blocking" ||
+          edge.relation === "gate_parent_of" ||
+          isRecurringTask(graph, edge.to_id) ||
+          (edge.relation === "advances" && isDeferred)
+        ) {
+          continue;
+        }
+        best = betterContribution(best, pass2.get(edge.to_id) ?? null, nodeId);
       }
-      if (edge.relation === "advances" && isDeferred) {
-        continue;
-      }
-      best = betterContribution(best, pass2.get(edge.to_id) ?? null, nodeId);
     }
-
     pass2.set(nodeId, best);
   }
 
@@ -973,29 +975,22 @@ export function deriveCoreState(
   }
 
   // Assemble DerivedTaskState
+  const deriveRecurrence = createTaskRecurrenceDeriver(graph, today);
   const tasks: Record<EntityId, DerivedTaskState> = {};
   for (const task of Object.values(graph.tasks).sort((a, b) => compareIds(a.id, b.id))) {
     const base = buildBase(task.id);
-
     let doneChildCount = 0;
     let canceledChildCount = 0;
     let unresolvedChildCount = 0;
     const deferredChildSet = new Set<EntityId>();
-
     for (const childId of new Set(index.taskChildren.get(task.id))) {
       const child = getOwnRecordValue(graph.tasks, childId);
-      if (child === undefined) {
-        continue;
-      }
-      if (child.status === "done") {
-        doneChildCount += 1;
-      } else if (child.status === "canceled") {
-        canceledChildCount += 1;
-      } else {
+      if (child === undefined) continue;
+      if (child.status === "done") doneChildCount += 1;
+      else if (child.status === "canceled") canceledChildCount += 1;
+      else {
         unresolvedChildCount += 1;
-        if (effectivelyDeferredIds.has(childId)) {
-          deferredChildSet.add(childId);
-        }
+        if (effectivelyDeferredIds.has(childId)) deferredChildSet.add(childId);
       }
     }
     let overduePushedGateIds: readonly EntityId[] = [];
@@ -1016,9 +1011,7 @@ export function deriveCoreState(
         currentGateId = queue.shift()
       ) {
         const currentGate = getOwnRecordValue(graph.gates, currentGateId);
-        if (currentGate === undefined) {
-          continue;
-        }
+        if (currentGate === undefined) continue;
         if (currentGate.follow_up_date !== null && currentGate.follow_up_date <= today) {
           overdueSet.add(currentGateId);
         }
@@ -1050,12 +1043,7 @@ export function deriveCoreState(
       deferred_child_ids: [...deferredChildSet].sort(compareIds),
       overdue_pushed_gate_ids: overduePushedGateIds,
       is_ready_to_complete: isReadyToComplete,
-      is_recurring: false,
-      is_within_recurring_lead_window: false,
-      recurring_urgency: null,
-      last_completed_on: null,
-      occurrence_completion_count: 0,
-      has_occurrence_history: false,
+      ...deriveRecurrence(task, base),
     });
   }
   return { gates, deliverables, tasks };

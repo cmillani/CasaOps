@@ -1219,3 +1219,295 @@ describe("getRelatedCalendarEntityIds", () => {
     });
   });
 });
+
+describe("Recurring Maintenance Calendar Integration (AC-2, AC-3, AC-7)", () => {
+  const MONTHLY_RULE = { mode: "after_completion", interval: 1, unit: "month" } as const;
+
+  it("populates is_recurring & schedule_summary, suppresses blocked-routine overdue cards, and keeps future blocked routines calmly in-window", () => {
+    const graph: CasaOpsGraph = {
+      spaces: { s_kitchen: makeSpace("s_kitchen", { title: "Kitchen" }) },
+      gates: {
+        g_ren: makeGate("g_ren", { title: "Renovation Finish", unlock_date: "2026-05-20" }),
+      },
+      deliverables: {
+        d_ren: makeDeliverable("d_ren", { title: "Install Cabinets", status: "planned" }),
+      },
+      tasks: {
+        t_rec_due: makeTask("t_rec_due", {
+          title: "Clean Filter",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-05-08",
+        }),
+        t_rec_blocked_past: makeTask("t_rec_blocked_past", {
+          title: "Seal New Countertop",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-05-07",
+        }),
+        t_rec_blocked_future: makeTask("t_rec_blocked_future", {
+          title: "Oil Cabinet Hinges",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-05-13",
+        }),
+      },
+      bundles: {},
+      contacts: {},
+      fixtures: {
+        fx_sink: {
+          id: "fx_sink",
+          title: "Kitchen Sink",
+          kind: "plumbing_fixture",
+          space_id: "s_kitchen",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      edges: {
+        depends_on: [
+          { from_id: "t_rec_blocked_past", to_id: "d_ren" },
+          { from_id: "t_rec_blocked_future", to_id: "g_ren" },
+        ],
+        fulfills: [],
+        advances: [],
+        in_space: [],
+        in_bundle: [],
+        has_contact: [],
+        targets: [{ entity_id: "t_rec_due", fixture_id: "fx_sink" }],
+      },
+      timeline: [],
+      reference_specs: [],
+      cancellation_reviews: [],
+      floor_plans: [],
+      regions: [],
+    };
+
+    const derived = deriveOrThrow(graph, TODAY);
+    const vm = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: TODAY,
+      window_days: 7,
+    });
+
+    // Only unblocked overdue routine enters Calendar.overdue; blocked past routine is suppressed
+    expect(vm.overdue.map((c) => c.entity_id)).toEqual(["t_rec_due"]);
+    expect(vm.overdue[0]).toMatchObject({
+      is_recurring: true,
+      schedule_summary: "Monthly after done",
+      is_recurring_occurrence: false,
+    });
+
+    // Blocked future routine appears calmly in its day column with schedule conflict
+    const may13 = vm.days.find((d) => d.date === "2026-05-13");
+    const blockedFutureCard = may13?.cards.find((c) => c.entity_id === "t_rec_blocked_future");
+    expect(blockedFutureCard).toMatchObject({
+      is_recurring: true,
+      schedule_summary: "Monthly after done",
+      is_blocked: true,
+      is_overdue: false,
+    });
+    expect(blockedFutureCard?.conflict?.blocker_id).toBe("g_ren");
+
+    // Calendar space_id filter inherits TARGETS -> Fixture.space_id
+    const kitchenVm = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: TODAY,
+      window_days: 7,
+      filters: { space_id: "s_kitchen" },
+    });
+    expect(kitchenVm.overdue.map((c) => c.entity_id)).toEqual(["t_rec_due"]);
+  });
+
+  it("projects coalesced occurrence_completed cards when include_completed is true, honoring filters and converted/paused/retired tasks", () => {
+    const graph: CasaOpsGraph = {
+      spaces: {
+        s_kitchen: makeSpace("s_kitchen", { title: "Kitchen" }),
+        s_garage: makeSpace("s_garage", { title: "Garage" }),
+      },
+      gates: {},
+      deliverables: {},
+      tasks: {
+        t_rec: makeTask("t_rec", {
+          title: "Clean AC Filter",
+          priority: "P1",
+          recurrence: MONTHLY_RULE,
+          scheduled_date: "2026-06-11",
+        }),
+        t_converted: makeTask("t_converted", {
+          title: "Former Routine",
+          priority: "P2",
+          recurrence: null,
+          status: "todo",
+        }),
+        t_retired: makeTask("t_retired", {
+          title: "Retired Boiler Check",
+          priority: "P2",
+          recurrence: MONTHLY_RULE,
+          status: "canceled",
+        }),
+      },
+      bundles: { b_hvac: makeBundle("b_hvac", { title: "HVAC" }) },
+      contacts: {},
+      fixtures: {
+        fx_ac: {
+          id: "fx_ac",
+          title: "Mini-Split",
+          kind: "appliance",
+          space_id: "s_kitchen",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      },
+      edges: {
+        depends_on: [],
+        fulfills: [],
+        advances: [],
+        in_space: [{ entity_id: "t_retired", space_id: "s_garage" }],
+        in_bundle: [{ entity_id: "t_rec", bundle_id: "b_hvac" }],
+        has_contact: [],
+        targets: [{ entity_id: "t_rec", fixture_id: "fx_ac" }],
+      },
+      timeline: [
+        // Two completions on the same day for t_rec -> must coalesce into ONE card
+        {
+          id: "tl-1",
+          entity_id: "t_rec",
+          created_at: "2026-05-11T09:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-05-11",
+            previous_scheduled_date: "2026-05-11",
+            next_scheduled_date: "2026-06-11",
+          },
+        },
+        {
+          id: "tl-2",
+          entity_id: "t_rec",
+          created_at: "2026-05-11T15:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-05-11",
+            previous_scheduled_date: "2026-06-11",
+            next_scheduled_date: "2026-07-11",
+          },
+        },
+        // Completion for converted-to-one-time task in window
+        {
+          id: "tl-3",
+          entity_id: "t_converted",
+          created_at: "2026-05-12T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-05-12",
+            previous_scheduled_date: "2026-05-12",
+            next_scheduled_date: "2026-06-12",
+          },
+        },
+        // Completion for retired task in window (before today, still inside window_start..window_end)
+        {
+          id: "tl-4",
+          entity_id: "t_retired",
+          created_at: "2026-05-09T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-05-09",
+            previous_scheduled_date: "2026-05-09",
+            next_scheduled_date: "2026-06-09",
+          },
+        },
+        // Out-of-window completion -> must be excluded
+        {
+          id: "tl-5",
+          entity_id: "t_rec",
+          created_at: "2026-04-01T10:00:00Z",
+          kind: "system",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-04-01",
+            previous_scheduled_date: "2026-04-01",
+            next_scheduled_date: "2026-05-01",
+          },
+        },
+      ],
+      reference_specs: [],
+      cancellation_reviews: [],
+      floor_plans: [],
+      regions: [],
+    };
+
+    const derived = deriveOrThrow(graph, TODAY);
+
+    // Without include_completed: no occurrence_completed cards
+    const withoutCompleted = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: "2026-05-09",
+      window_days: 5,
+    });
+    expect(withoutCompleted.days.flatMap((d) => d.cards)).toEqual([]);
+
+    // With include_completed: true
+    const withCompleted = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: "2026-05-09",
+      window_days: 5,
+      filters: { include_completed: true },
+    });
+
+    expect(withCompleted.overdue).toEqual([]);
+    expect(withCompleted.total_conflict_count).toBe(0);
+    // Further ahead only counts active future t_rec (2026-06-11), never occurrence_completed
+    expect(withCompleted.further_ahead.count).toBe(1);
+
+    const may09Cards = withCompleted.days.find((d) => d.date === "2026-05-09")?.cards ?? [];
+    expect(may09Cards).toHaveLength(1);
+    expect(may09Cards[0]).toMatchObject({
+      card_id: "t_retired:completed:2026-05-09",
+      is_completed: true,
+      is_recurring_occurrence: true,
+      is_overdue: false,
+      conflict: null,
+      blocked_context: null,
+    });
+
+    const may11Cards = withCompleted.days.find((d) => d.date === "2026-05-11")?.cards ?? [];
+    expect(may11Cards).toHaveLength(1); // Coalesced!
+    expect(may11Cards[0]).toMatchObject({
+      card_id: "t_rec:completed:2026-05-11",
+      is_completed: true,
+      is_recurring: true,
+      schedule_summary: "Monthly after done",
+      is_recurring_occurrence: true,
+    });
+
+    const may12Cards = withCompleted.days.find((d) => d.date === "2026-05-12")?.cards ?? [];
+    expect(may12Cards).toHaveLength(1);
+    expect(may12Cards[0]).toMatchObject({
+      card_id: "t_converted:completed:2026-05-12",
+      is_completed: true,
+      is_recurring: false,
+      schedule_summary: null,
+      is_recurring_occurrence: true,
+    });
+
+    // Respects Calendar filters: space_id (inherited Fixture.space_id), kind, priority
+    const kitchenFiltered = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: "2026-05-09",
+      window_days: 5,
+      filters: { include_completed: true, space_id: "s_kitchen" },
+    });
+    expect(kitchenFiltered.days.flatMap((d) => d.cards).map((c) => c.card_id)).toEqual([
+      "t_rec:completed:2026-05-11",
+    ]);
+
+    const followUpOnly = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      window_start: "2026-05-09",
+      window_days: 5,
+      filters: { include_completed: true, kind: "follow_up" },
+    });
+    expect(followUpOnly.days.flatMap((d) => d.cards)).toEqual([]);
+  });
+});

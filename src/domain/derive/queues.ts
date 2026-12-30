@@ -6,7 +6,8 @@ import {
   isResolvedNode,
   rankPriority,
 } from "../graph";
-import { compareIsoDates, compareTimestamps } from "../temporal";
+import { RECURRING_LEAD_WINDOW_DAYS } from "../recurrence";
+import { addIsoDays, compareIsoDates, compareTimestamps } from "../temporal";
 import type {
   ActionableSortMode,
   BlockableEntityType,
@@ -196,6 +197,13 @@ export function computeOperationalQueuesAndBadges(
     readonly title: string;
     readonly derived: DerivedBlockableBase;
   }[] = [];
+  const upcomingRoutineItems: {
+    readonly id: EntityId;
+    readonly title: string;
+    readonly scheduled_date: IsoDate;
+    readonly derived: DerivedBlockableBase;
+  }[] = [];
+  const leadWindowEnd = addIsoDays(today, RECURRING_LEAD_WINDOW_DAYS);
   const passiveWatchItems: {
     readonly id: EntityId;
     readonly title: string;
@@ -448,12 +456,26 @@ export function computeOperationalQueuesAndBadges(
 
     // Leaf task (0 unresolved children & 0 done children, including all-children-canceled parents)
     if (task.ball_in_court === "me") {
-      actionableItems.push({
-        id: task.id,
-        title: task.title,
-        is_in_progress: task.status === "in_progress",
-        derived,
-      });
+      if (
+        task.recurrence !== null &&
+        task.status === "todo" &&
+        task.scheduled_date !== null &&
+        task.scheduled_date > leadWindowEnd
+      ) {
+        upcomingRoutineItems.push({
+          id: task.id,
+          title: task.title,
+          scheduled_date: task.scheduled_date,
+          derived,
+        });
+      } else {
+        actionableItems.push({
+          id: task.id,
+          title: task.title,
+          is_in_progress: task.status === "in_progress",
+          derived,
+        });
+      }
     } else {
       const effectiveOverdueDate = computeEffectiveOverdueDate(
         graph,
@@ -477,7 +499,7 @@ export function computeOperationalQueuesAndBadges(
     }
   }
 
-  // Deterministic sorting for all 9 queues
+  // Deterministic sorting for all operational queues
   readyItems.sort(
     (a, b) =>
       rankPriority(a.derived.effective_priority) - rankPriority(b.derived.effective_priority) ||
@@ -532,6 +554,13 @@ export function computeOperationalQueuesAndBadges(
       rankPriority(a.derived.effective_priority) - rankPriority(b.derived.effective_priority) ||
       b.derived.blast_radius.total - a.derived.blast_radius.total ||
       compareTitleAndId(a.title, a.entry.gate_id, b.title, b.entry.gate_id),
+  );
+
+  upcomingRoutineItems.sort(
+    (a, b) =>
+      compareIsoDates(a.scheduled_date, b.scheduled_date) ||
+      rankPriority(a.derived.effective_priority) - rankPriority(b.derived.effective_priority) ||
+      compareTitleAndId(a.title, a.id, b.title, b.id),
   );
 
   passiveWatchItems.sort(
@@ -611,7 +640,7 @@ export function computeOperationalQueuesAndBadges(
     actionable_now: actionableItems.map((item) => item.id),
     waiting_on_third_parties: waitingItems.map((item) => item.id),
     upcoming_dates: upcomingDateItems.map((item) => item.entry),
-    upcoming_routines: [],
+    upcoming_routines: upcomingRoutineItems.map((item) => item.id),
     passive_watch: passiveWatchItems.map((item) => item.id),
     blocked: blockedItems.map((item) => item.id),
     deferred: deferredItems.map((item) => item.entry),

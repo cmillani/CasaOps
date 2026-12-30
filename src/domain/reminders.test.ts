@@ -432,4 +432,57 @@ describe("buildBrowserNotificationBatch", () => {
     expect(evalResult.browser_notification_items.map((i) => i.entity_id)).toEqual(["g-today"]);
     expect(evalResult.digest_headline).toBe("2 overdue · 4 due today · 1 scheduled tomorrow");
   });
+
+  it("suppresses overdue, today, and tomorrow scheduled reminders for blocked recurring tasks while allowing unblocked routines (AC-2)", () => {
+    const rule = { mode: "after_completion", interval: 1, unit: "month" } as const;
+    const graph = makeGraph({
+      gates: [makeGate("g-ren", { title: "Renovation Complete", unlock_date: "2026-06-01" })],
+      tasks: [
+        makeTask("t-rec-blocked-od", {
+          title: "Blocked Overdue Routine",
+          recurrence: rule,
+          scheduled_date: "2026-05-08",
+        }),
+        makeTask("t-rec-blocked-today", {
+          title: "Blocked Today Routine",
+          recurrence: rule,
+          scheduled_date: "2026-05-10",
+        }),
+        makeTask("t-rec-blocked-tmrw", {
+          title: "Blocked Tomorrow Routine",
+          recurrence: rule,
+          scheduled_date: "2026-05-11",
+        }),
+        makeTask("t-rec-active-od", {
+          title: "Active Overdue Routine",
+          recurrence: rule,
+          scheduled_date: "2026-05-09",
+        }),
+        makeTask("t-rec-active-tmrw", {
+          title: "Active Tomorrow Routine",
+          recurrence: rule,
+          scheduled_date: "2026-05-11",
+        }),
+      ],
+      edges: {
+        depends_on: [
+          { from_id: "t-rec-blocked-od", to_id: "g-ren" },
+          { from_id: "t-rec-blocked-today", to_id: "g-ren" },
+          { from_id: "t-rec-blocked-tmrw", to_id: "g-ren" },
+        ],
+      },
+    });
+
+    const res = evaluateReminders(graph, deriveOrThrow(graph, TODAY), TODAY);
+
+    expect(res.in_app_items.map((i) => i.entity_id)).toEqual([
+      "t-rec-active-od",
+      "t-rec-active-tmrw",
+    ]);
+    expect(res.overdue_count).toBe(1);
+    expect(res.due_today_count).toBe(0);
+    expect(res.tomorrow_scheduled_count).toBe(1);
+    // Past blocked routine does not count as a schedule conflict, while today/tomorrow in-window clashes do
+    expect(res.schedule_conflict_count).toBe(2);
+  });
 });

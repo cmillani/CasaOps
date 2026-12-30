@@ -56,6 +56,7 @@ export {
   matchesBundleFilter,
   matchesContactFilter,
   matchesSpaceFilter,
+  matchesTaskSearchQuery,
   type SpaceTreeOption,
 } from "./derive/filterMatching";
 export {

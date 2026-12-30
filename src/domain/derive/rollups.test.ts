@@ -418,4 +418,153 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
       }
     });
   });
+
+  describe("Recurring maintenance counters & renovation separation (AC-5)", () => {
+    const RULE = { mode: "after_completion", interval: 1, unit: "month" } as const;
+
+    it("excludes recurring tasks from SpaceRollup & BundleRollup renovation counts and deduplicates maintenance counters across IN_SPACE and TARGETS", () => {
+      const today = "2026-05-10";
+      const graph = buildTestGraph({
+        spaces: [
+          makeSpace("S_HOUSE", { title: "Whole House" }),
+          makeSpace("S_KITCHEN", { title: "Kitchen", parent_id: "S_HOUSE" }),
+          makeSpace("S_PANTRY", { title: "Pantry", parent_id: "S_KITCHEN" }),
+        ],
+        fixtures: [
+          {
+            id: "FX_FRIDGE",
+            title: "Fridge",
+            kind: "appliance",
+            space_id: "S_KITCHEN",
+            created_at: "2026-05-01T10:00:00Z",
+            updated_at: "2026-05-01T10:00:00Z",
+          },
+          {
+            id: "FX_FILTER",
+            title: "Pantry Filter",
+            kind: "plumbing_fixture",
+            space_id: "S_PANTRY",
+            created_at: "2026-05-01T10:00:00Z",
+            updated_at: "2026-05-01T10:00:00Z",
+          },
+        ],
+        bundles: [makeBundle("B_MAINT", { title: "Seasonal Maintenance" })],
+        deliverables: [makeDeliverable("D_RENOV", { status: "planned", priority: "P2" })],
+        tasks: [
+          // 1. Overdue routine linked via BOTH IN_SPACE(S_KITCHEN) and TARGETS(FX_FRIDGE) -> must count ONCE
+          makeTask("T_REC_OVERDUE", {
+            priority: "P0",
+            recurrence: RULE,
+            scheduled_date: "2026-05-08",
+          }),
+          // 2. Due today routine linked ONLY via TARGETS(FX_FILTER in S_PANTRY)
+          makeTask("T_REC_TODAY", {
+            priority: "P1",
+            recurrence: RULE,
+            scheduled_date: "2026-05-10",
+          }),
+          // 3. Needs-schedule routine -> counts in recurring_due_count, NOT recurring_overdue_count
+          makeTask("T_REC_NEEDS_SCHED", {
+            priority: "P2",
+            recurrence: RULE,
+            scheduled_date: null,
+          }),
+          // 4. Coming-up routine -> counts in recurring_total only
+          makeTask("T_REC_UPCOMING", {
+            priority: "P2",
+            recurrence: RULE,
+            scheduled_date: "2026-05-15",
+          }),
+          // 5. Blocked routine with past date -> counts in recurring_total only (NOT due/overdue)
+          makeTask("T_REC_BLOCKED", {
+            priority: "P1",
+            recurrence: RULE,
+            scheduled_date: "2026-05-01",
+          }),
+          // 6. Paused (deferred) routine -> counts in recurring_total only, NOT deferred renovation count
+          makeTask("T_REC_PAUSED", {
+            status: "deferred",
+            priority: "P1",
+            recurrence: RULE,
+            scheduled_date: "2026-05-01",
+          }),
+          // 7. Retired (canceled) routine -> excluded from recurring_total AND canceled renovation count
+          makeTask("T_REC_RETIRED", {
+            status: "canceled",
+            priority: "P1",
+            recurrence: RULE,
+            scheduled_date: "2026-05-01",
+          }),
+        ],
+        edges: {
+          depends_on: [{ from_id: "T_REC_BLOCKED", to_id: "D_RENOV" }],
+          in_space: [
+            { entity_id: "T_REC_OVERDUE", space_id: "S_KITCHEN" },
+            { entity_id: "T_REC_NEEDS_SCHED", space_id: "S_KITCHEN" },
+            { entity_id: "T_REC_UPCOMING", space_id: "S_KITCHEN" },
+            { entity_id: "T_REC_BLOCKED", space_id: "S_KITCHEN" },
+            { entity_id: "T_REC_PAUSED", space_id: "S_KITCHEN" },
+            { entity_id: "T_REC_RETIRED", space_id: "S_KITCHEN" },
+          ],
+          targets: [
+            { entity_id: "T_REC_OVERDUE", fixture_id: "FX_FRIDGE" },
+            { entity_id: "T_REC_TODAY", fixture_id: "FX_FILTER" },
+          ],
+          in_bundle: [
+            { entity_id: "T_REC_OVERDUE", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_TODAY", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_NEEDS_SCHED", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_UPCOMING", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_BLOCKED", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_PAUSED", bundle_id: "B_MAINT" },
+            { entity_id: "T_REC_RETIRED", bundle_id: "B_MAINT" },
+          ],
+        },
+      });
+
+      const { space_rollups, bundle_rollups } = buildDerivedState(graph, today);
+
+      // Pantry: only T_REC_TODAY via FX_FILTER
+      expect(space_rollups.S_PANTRY).toEqual({
+        space_id: "S_PANTRY",
+        done: 0,
+        active: 0,
+        deferred: 0,
+        canceled: 0,
+        has_active_or_done: false,
+        recurring_total: 1,
+        recurring_due_count: 1,
+        recurring_overdue_count: 0,
+      });
+
+      // Kitchen & Whole House: all 6 non-canceled routines (deduplicated!), 3 due (overdue + today + needs_schedule), 1 overdue
+      for (const spaceId of ["S_KITCHEN", "S_HOUSE"] as const) {
+        expect(space_rollups[spaceId]).toEqual({
+          space_id: spaceId,
+          done: 0,
+          active: 0,
+          deferred: 0,
+          canceled: 0,
+          has_active_or_done: false,
+          recurring_total: 6,
+          recurring_due_count: 3,
+          recurring_overdue_count: 1,
+        });
+      }
+
+      // Bundle with only recurring tasks: 0 renovation counts, effective_priority null, accurate recurring counters
+      expect(bundle_rollups.B_MAINT).toEqual({
+        bundle_id: "B_MAINT",
+        done: 0,
+        active: 0,
+        deferred: 0,
+        canceled: 0,
+        has_active_or_done: false,
+        effective_priority: null,
+        recurring_total: 6,
+        recurring_due_count: 3,
+        recurring_overdue_count: 1,
+      });
+    });
+  });
 });
