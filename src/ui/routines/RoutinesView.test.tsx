@@ -478,4 +478,130 @@ describe("RoutinesView (AC-7)", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog", { name: "Filters & Sort" })).not.toBeInTheDocument();
   });
+
+  it("never renders Needs due date or Overdue pills on blocked routines (dateless or past-dated) and snaps fixed_calendar anchor_date only on initial schedule", async () => {
+    restoreViewport = mockViewport("desktop");
+    let g = createEmptyGraph();
+    g = expectOk(createDeliverable(g, { id: "dl_open", title: "Finish Deck" }, ctxNow)).graph;
+    g = expectOk(
+      createDeliverable(g, { id: "dl_done", title: "Install Sprinklers" }, ctxNow),
+    ).graph;
+    g = expectOk(transitionStatus(g, "dl_done", "done", ctxNow, DEFAULT_TODAY)).graph;
+
+    // Dateless blocked routine
+    g = expectOk(
+      createTask(
+        g,
+        {
+          id: "t_blk_null",
+          title: "Seal Deck Boards",
+          scheduled_date: null,
+          recurrence: { mode: "after_completion", interval: 1, unit: "year" },
+        },
+        ctxNow,
+      ),
+    ).graph;
+    g = expectOk(addDependency(g, "t_blk_null", "dl_open")).graph;
+
+    // Past-dated blocked routine
+    g = expectOk(
+      createTask(
+        g,
+        {
+          id: "t_blk_past",
+          title: "Inspect Deck Railings",
+          scheduled_date: "2026-04-05",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        },
+        ctxNow,
+      ),
+    ).graph;
+    g = expectOk(addDependency(g, "t_blk_past", "dl_open")).graph;
+
+    // Dateless unblocked fixed_calendar routine (needs_schedule)
+    g = expectOk(
+      createTask(
+        g,
+        {
+          id: "t_fixed_init",
+          title: "Test Lawn Irrigation",
+          scheduled_date: null,
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 2,
+            unit: "week",
+            weekdays: ["sat"],
+            anchor_date: "2026-04-04",
+          },
+        },
+        ctxNow,
+      ),
+    ).graph;
+    g = expectOk(addDependency(g, "t_fixed_init", "dl_done")).graph;
+
+    // Already-dated fixed_calendar routine (single-cycle reschedule must NOT touch anchor_date)
+    g = expectOk(
+      createTask(
+        g,
+        {
+          id: "t_fixed_dated",
+          title: "Run Pool Pump Backwash",
+          scheduled_date: "2026-04-12",
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 2,
+            unit: "week",
+            weekdays: ["sun"],
+            anchor_date: "2026-04-12",
+          },
+        },
+        ctxNow,
+      ),
+    ).graph;
+
+    const updateTaskFields = vi.fn(async () => true);
+    const ctx = createMockAppContext({ graph: g, today: DEFAULT_TODAY, updateTaskFields });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <RoutinesView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const waitingSection = screen.getByRole("region", { name: "Waiting on Renovation" });
+    expect(within(waitingSection).queryByText("Needs due date")).not.toBeInTheDocument();
+    expect(within(waitingSection).queryByText(/Overdue/i)).not.toBeInTheDocument();
+    expect(within(waitingSection).getByText("Scheduled · Apr 5")).toBeInTheDocument();
+
+    // Initial Set due date on dateless fixed_calendar routine snaps anchor_date
+    const initRow = screen
+      .getByText("Test Lawn Irrigation")
+      .closest('[data-testid="routine-row"]') as HTMLElement;
+    fireEvent.click(within(initRow).getByRole("button", { name: "Set due date" }));
+    fireEvent.click(screen.getByRole("button", { name: /Start/i }));
+    await waitFor(() =>
+      expect(updateTaskFields).toHaveBeenCalledWith("t_fixed_init", {
+        scheduled_date: "2026-04-11",
+        recurrence: {
+          mode: "fixed_calendar",
+          interval: 2,
+          unit: "week",
+          weekdays: ["sat"],
+          anchor_date: "2026-04-11",
+        },
+      }),
+    );
+
+    // Single-cycle Reschedule on already-dated fixed_calendar routine touches scheduled_date only
+    const datedRow = screen
+      .getByText("Run Pool Pump Backwash")
+      .closest('[data-testid="routine-row"]') as HTMLElement;
+    fireEvent.click(within(datedRow).getByRole("button", { name: "Reschedule" }));
+    fireEvent.click(screen.getByRole("button", { name: /Tomorrow/i }));
+    await waitFor(() =>
+      expect(updateTaskFields).toHaveBeenCalledWith("t_fixed_dated", {
+        scheduled_date: "2026-04-11",
+      }),
+    );
+  });
 });

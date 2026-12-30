@@ -13,6 +13,7 @@ import { formatUnlockDate } from "../format/dates";
 import { WAITING_ON_PAUSED_WORK_LABEL } from "../format/labels";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import {
+  buildInitialDueDatePatch,
   DoNowPrimaryActions,
   getResolvedPrerequisiteCaption,
   UpcomingRoutinesFooter,
@@ -215,7 +216,9 @@ export function DoNowSegment({
                 today={today}
                 onCompleteOrUnlock={completeOrUnlock}
                 onCompleteRecurring={completeRecurringTask}
-                onSetDueDate={(id, date) => updateTaskFields(id, { scheduled_date: date })}
+                onSetDueDate={(id, date) =>
+                  updateTaskFields(id, buildInitialDueDatePatch(task, date))
+                }
               />
               <button
                 type="button"

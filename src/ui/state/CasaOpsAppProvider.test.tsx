@@ -3759,6 +3759,22 @@ describe("CasaOpsAppProvider", () => {
       await act(async () => result.current.undoLastAction());
       expect(result.current.graph.tasks.tk_rec_paused?.status).toBe("deferred");
       expect(result.current.graph.tasks.tk_rec_paused?.scheduled_date).toBe("2026-09-01");
+
+      // 6. Failed save in OccurrenceNotePopover keeps dialog open and preserves draft
+      act(() => {
+        result.current.openOccurrenceNotePopover({
+          taskId: "tk_rec_1",
+          entryId: "missing_entry_id",
+        });
+      });
+      const failedBox = screen.getByRole("textbox", { name: "Maintenance note" });
+      fireEvent.change(failedBox, { target: { value: "Unsaved draft text" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      await waitFor(() => expect(result.current.errorNotice).not.toBeNull());
+      expect(screen.getByRole("dialog", { name: "Add maintenance note" })).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Maintenance note" })).toHaveValue(
+        "Unsaved draft text",
+      );
     });
   });
 });

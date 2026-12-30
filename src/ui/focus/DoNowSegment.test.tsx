@@ -615,7 +615,13 @@ describe("DoNowSegment", () => {
       tasks: {
         tk_needs: makeBaseTask("tk_needs", "Clean Heat Pump Coils", {
           scheduled_date: null,
-          recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 2,
+            unit: "week",
+            weekdays: ["sat"],
+            anchor_date: "2026-04-04",
+          },
         }),
         tk_due: makeBaseTask("tk_due", "Replace HVAC Filter", {
           scheduled_date: "2026-04-10",
@@ -660,7 +666,7 @@ describe("DoNowSegment", () => {
       </CasaOpsAppContext.Provider>,
     );
 
-    // needs_schedule shows resolved-prereq subtitle & Set due date + Mark done
+    // needs_schedule shows resolved-prereq subtitle & Set due date + Mark done (snaps fixed_calendar anchor_date)
     const needsRow = screen
       .getByText("Clean Heat Pump Coils")
       .closest('[data-testid="actionable-row"]') as HTMLElement;
@@ -668,7 +674,16 @@ describe("DoNowSegment", () => {
     expect(within(needsRow).getByText("Needs due date")).toBeInTheDocument();
     fireEvent.click(within(needsRow).getByRole("button", { name: "Set due date" }));
     fireEvent.click(screen.getByRole("button", { name: /Start/i }));
-    expect(updateTaskFields).toHaveBeenCalledWith("tk_needs", { scheduled_date: "2026-04-10" });
+    expect(updateTaskFields).toHaveBeenCalledWith("tk_needs", {
+      scheduled_date: "2026-04-11",
+      recurrence: {
+        mode: "fixed_calendar",
+        interval: 2,
+        unit: "week",
+        weekdays: ["sat"],
+        anchor_date: "2026-04-11",
+      },
+    });
 
     // due routine wires Mark done to completeRecurringTask
     const dueRow = screen

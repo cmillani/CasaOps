@@ -13,6 +13,7 @@ import {
   type RoutinesFilters,
 } from "../../domain";
 import { RoutineCatchUpPopover } from "../components/RoutineCatchUpPopover";
+import { buildInitialDueDatePatch } from "../focus/DoNowRoutineHelpers";
 import { useCasaOpsApp } from "../state/context";
 import { RoutineRowCard } from "./RoutineRowCard";
 import { type RoutineFilterOption, RoutinesFilterBar } from "./RoutinesFilterBar";
@@ -170,7 +171,10 @@ export function RoutinesView(): React.JSX.Element {
   };
 
   const handleSetDueDate = (taskId: EntityId, date: IsoDate) =>
-    updateTaskFields(taskId, { scheduled_date: date });
+    updateTaskFields(
+      taskId,
+      buildInitialDueDatePatch(getOwnRecordValue(graph.tasks, taskId), date),
+    );
 
   const trimmedQuery = (filters.query ?? "").trim();
   const hasQuery = trimmedQuery.length > 0;

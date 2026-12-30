@@ -66,6 +66,14 @@ function getDuePill(
   if (section === "retired") {
     return { label: "Retired", className: styles.pillNeutral ?? "" };
   }
+  if (section === "waiting" || row.is_blocked) {
+    return row.scheduled_date !== null
+      ? {
+          label: `Scheduled · ${formatShortDate(row.scheduled_date, today)}`,
+          className: styles.pillNeutral ?? "",
+        }
+      : null;
+  }
   if (row.scheduled_date === null) {
     return { label: "Needs due date", className: styles.pillNudge ?? "" };
   }
@@ -279,15 +287,24 @@ export function RoutineRowCard({
       ? formatResolvedPrereqList(row.resolved_prerequisite_titles)
       : null;
 
-  const fixtureTitles = row.fixture_ids
-    .map((id) => getOwnRecordValue(graph.fixtures, id)?.title)
-    .filter((title): title is string => title !== undefined);
-  const spaceTitles = row.space_ids
-    .map((id) => getOwnRecordValue(graph.spaces, id)?.title)
-    .filter((title): title is string => title !== undefined);
-  const bundleTitles = row.bundle_ids
-    .map((id) => getOwnRecordValue(graph.bundles, id)?.title)
-    .filter((title): title is string => title !== undefined);
+  const fixtureChips = row.fixture_ids
+    .map((id) => {
+      const title = getOwnRecordValue(graph.fixtures, id)?.title;
+      return title !== undefined ? { id, title } : null;
+    })
+    .filter((item): item is { readonly id: EntityId; readonly title: string } => item !== null);
+  const spaceChips = row.space_ids
+    .map((id) => {
+      const title = getOwnRecordValue(graph.spaces, id)?.title;
+      return title !== undefined ? { id, title } : null;
+    })
+    .filter((item): item is { readonly id: EntityId; readonly title: string } => item !== null);
+  const bundleChips = row.bundle_ids
+    .map((id) => {
+      const title = getOwnRecordValue(graph.bundles, id)?.title;
+      return title !== undefined ? { id, title } : null;
+    })
+    .filter((item): item is { readonly id: EntityId; readonly title: string } => item !== null);
 
   const checkInLabel =
     row.follow_up_date !== null ? `Check-in ${formatShortDate(row.follow_up_date, today)}` : null;
@@ -327,19 +344,19 @@ export function RoutineRowCard({
 
         <div className={styles.line3}>
           <RoutineSchedulePill recurrence={row.recurrence} summaryOverride={row.schedule_summary} />
-          {fixtureTitles.map((title) => (
-            <span key={`fixture:${title}`} className={styles.contextChip} title={title}>
-              <span className={styles.pillText}>{title}</span>
+          {fixtureChips.map((chip) => (
+            <span key={`fixture:${chip.id}`} className={styles.contextChip} title={chip.title}>
+              <span className={styles.pillText}>{chip.title}</span>
             </span>
           ))}
-          {spaceTitles.map((title) => (
-            <span key={`space:${title}`} className={styles.contextChip} title={title}>
-              <span className={styles.pillText}>{title}</span>
+          {spaceChips.map((chip) => (
+            <span key={`space:${chip.id}`} className={styles.contextChip} title={chip.title}>
+              <span className={styles.pillText}>{chip.title}</span>
             </span>
           ))}
-          {bundleTitles.map((title) => (
-            <span key={`bundle:${title}`} className={styles.contextChip} title={title}>
-              <span className={styles.pillText}>{title}</span>
+          {bundleChips.map((chip) => (
+            <span key={`bundle:${chip.id}`} className={styles.contextChip} title={chip.title}>
+              <span className={styles.pillText}>{chip.title}</span>
             </span>
           ))}
           {prereqCue !== null ? (

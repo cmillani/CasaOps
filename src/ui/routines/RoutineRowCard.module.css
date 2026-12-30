@@ -242,7 +242,7 @@
 .popoverBackdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-sheet);
+  z-index: var(--z-modal);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -349,7 +349,6 @@
   }
 
   .popoverBackdrop {
-    z-index: var(--z-dropdown);
     align-items: center;
     padding: var(--space-4);
   }

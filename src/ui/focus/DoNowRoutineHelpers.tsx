@@ -13,12 +13,35 @@ import {
   type IsoDate,
   isResolvedNode,
   type RecurrenceRule,
+  type Task,
+  type UpdateTaskPatch,
   validateIsoDate,
 } from "../../domain";
 import { formatShortDate } from "../format/dates";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import rowStyles from "../routines/RoutineRowCard.module.css";
 import doNowStyles from "./DoNowSegment.module.css";
+
+/**
+ * Builds the task patch when setting a due date on a routine.
+ * When scheduling a dateless (`scheduled_date === null`) `fixed_calendar` routine
+ * for the first time, also snaps `recurrence.anchor_date` to `date` (§2.1).
+ * Single-cycle shifts on already-dated routines touch `scheduled_date` only.
+ */
+export function buildInitialDueDatePatch(task: Task | undefined, date: IsoDate): UpdateTaskPatch {
+  if (
+    task !== undefined &&
+    task.scheduled_date === null &&
+    task.recurrence !== null &&
+    task.recurrence.mode === "fixed_calendar"
+  ) {
+    return {
+      scheduled_date: date,
+      recurrence: { ...task.recurrence, anchor_date: date },
+    };
+  }
+  return { scheduled_date: date };
+}
 
 export function RoutineSchedulePill({
   recurrence,

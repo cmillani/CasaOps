@@ -9,7 +9,7 @@ interface OccurrenceNotePopoverProps {
   readonly isOpen: boolean;
   readonly taskTitle: string;
   readonly initialNote?: string;
-  readonly onSave: (note: string | null) => Promise<void>;
+  readonly onSave: (note: string | null) => Promise<boolean>;
   readonly onClose: () => void;
 }
 
@@ -60,8 +60,10 @@ function OccurrenceNotePopover({
     setIsSaving(true);
     try {
       const trimmed = draft.trim();
-      await onSave(trimmed.length > 0 ? trimmed : null);
-      onClose();
+      const saved = await onSave(trimmed.length > 0 ? trimmed : null);
+      if (saved) {
+        onClose();
+      }
     } finally {
       setIsSaving(false);
     }
@@ -142,7 +144,11 @@ export interface OccurrenceNotePopoverHostProps {
     readonly entryId: string;
     readonly initialNote?: string;
   } | null;
-  readonly onEditNote: (taskId: string, entryId: string, note: string | null) => Promise<unknown>;
+  readonly onEditNote: (
+    taskId: string,
+    entryId: string,
+    note: string | null,
+  ) => Promise<{ readonly ok: boolean }>;
   readonly onClose: () => void;
 }
 
@@ -162,7 +168,8 @@ export function OccurrenceNotePopoverHost({
       taskTitle={taskTitle}
       initialNote={target.initialNote ?? ""}
       onSave={async (note) => {
-        await onEditNote(target.taskId, target.entryId, note);
+        const res = await onEditNote(target.taskId, target.entryId, note);
+        return res.ok;
       }}
       onClose={onClose}
     />
