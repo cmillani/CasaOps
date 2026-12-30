@@ -581,7 +581,7 @@ export function addTargets(
 
   if (
     graph.edges.targets.some(
-      (edge) => edge.deliverable_id === deliverableId && edge.fixture_id === fixtureId,
+      (edge) => edge.entity_id === deliverableId && edge.fixture_id === fixtureId,
     )
   ) {
     return err({
@@ -596,7 +596,7 @@ export function addTargets(
       ...graph,
       edges: {
         ...graph.edges,
-        targets: [...graph.edges.targets, { deliverable_id: deliverableId, fixture_id: fixtureId }],
+        targets: [...graph.edges.targets, { entity_id: deliverableId, fixture_id: fixtureId }],
       },
     },
   });
@@ -608,7 +608,7 @@ export function removeTargets(
   fixtureId: EntityId,
 ): Result<GraphMutationOutput, DomainError> {
   const next = graph.edges.targets.filter(
-    (edge) => !(edge.deliverable_id === deliverableId && edge.fixture_id === fixtureId),
+    (edge) => !(edge.entity_id === deliverableId && edge.fixture_id === fixtureId),
   );
   if (next.length === graph.edges.targets.length) {
     return ok({ graph });

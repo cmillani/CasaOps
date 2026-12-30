@@ -627,7 +627,6 @@ export function expandDiscoveryTask(
       nextHasContact.push({ entity_id: entityId, contact_id: contactId, role: null });
     }
   };
-
   for (const { item, id: newId } of resolvedItems) {
     if (item.kind === "task") {
       const task: Task = {
@@ -641,6 +640,7 @@ export function expandDiscoveryTask(
         ball_in_court: item.ballInCourt,
         follow_up_date: item.followUpDate,
         scheduled_date: item.scheduledDate,
+        recurrence: null,
         created_at: validatedNow.value,
         updated_at: validatedNow.value,
       };

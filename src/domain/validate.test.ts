@@ -985,7 +985,7 @@ describe("validateGraph v2 blueprint contracts (AC-1 & AC-2)", () => {
         }),
       ],
       edges: {
-        targets: [{ deliverable_id: "D_FRIDGE", fixture_id: "FX_FRIDGE" }],
+        targets: [{ entity_id: "D_FRIDGE", fixture_id: "FX_FRIDGE" }],
       },
       floor_plans: [
         makeFloorPlan("FP_1", 0, {
@@ -1090,9 +1090,9 @@ describe("validateGraph v2 blueprint contracts (AC-1 & AC-2)", () => {
         has_contact: [],
         targets: [
           "not-an-edge",
-          { deliverable_id: "T1", fixture_id: "S1" },
-          { deliverable_id: "D1", fixture_id: "FX1" },
-          { deliverable_id: "D1", fixture_id: "FX1" },
+          { entity_id: "S1", fixture_id: "S1" },
+          { entity_id: "D1", fixture_id: "FX1" },
+          { entity_id: "D1", fixture_id: "FX1" },
         ],
       },
       floor_plans: [
@@ -1153,7 +1153,7 @@ describe("validateGraph v2 blueprint contracts (AC-1 & AC-2)", () => {
       expect(byPath.get("fixtures.FX_MISSING_SPACE.space_id")).toBe("ENTITY_NOT_FOUND");
       expect(byPath.get("edges.in_space[0].entity_id")).toBe("INVALID_EDGE_ENDPOINT");
       expect(byPath.get("edges.targets[0]")).toBe("INVALID_FIELD");
-      expect(byPath.get("edges.targets[1].deliverable_id")).toBe("INVALID_EDGE_ENDPOINT");
+      expect(byPath.get("edges.targets[1].entity_id")).toBe("INVALID_EDGE_ENDPOINT");
       expect(byPath.get("edges.targets[1].fixture_id")).toBe("INVALID_EDGE_ENDPOINT");
       expect(byPath.get("edges.targets[3]")).toBe("DUPLICATE_EDGE");
       expect(byPath.get("floor_plans[0]")).toBe("INVALID_FIELD");

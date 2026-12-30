@@ -30,10 +30,10 @@ export function resolveFixtureAddWorkState(
   const openDeliverables: Deliverable[] = [];
 
   for (const edge of graph.edges.targets) {
-    if (edge.fixture_id !== fixtureId || seenIds.has(edge.deliverable_id)) {
+    if (edge.fixture_id !== fixtureId || seenIds.has(edge.entity_id)) {
       continue;
     }
-    const deliverable = getOwnRecordValue(graph.deliverables, edge.deliverable_id);
+    const deliverable = getOwnRecordValue(graph.deliverables, edge.entity_id);
     if (deliverable === undefined) {
       continue;
     }

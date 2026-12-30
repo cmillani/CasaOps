@@ -402,8 +402,8 @@ export function buildGraphIndex(graph: CasaOpsGraph): GraphIndex {
   const deliverableTargets = new Map<EntityId, EntityId[]>();
   const fixtureTargetDeliverables = new Map<EntityId, EntityId[]>();
   for (const edge of graph.edges.targets) {
-    pushToArrayMap(deliverableTargets, edge.deliverable_id, edge.fixture_id);
-    pushToArrayMap(fixtureTargetDeliverables, edge.fixture_id, edge.deliverable_id);
+    pushToArrayMap(deliverableTargets, edge.entity_id, edge.fixture_id);
+    pushToArrayMap(fixtureTargetDeliverables, edge.fixture_id, edge.entity_id);
   }
 
   const activeCancellationReviewsByDependent = new Map<EntityId, CancellationReview[]>();

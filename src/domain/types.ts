@@ -1,5 +1,7 @@
+import type { RecurrenceRule, RecurringUrgency } from "./recurrenceTypes";
 import type { EntityId, SnapshotValidationError } from "./snapshot";
 
+export type * from "./recurrenceTypes";
 export type { EntityId };
 
 // ============================================================================
@@ -103,6 +105,7 @@ export interface Task {
   readonly ball_in_court: TaskBallInCourt;
   readonly follow_up_date: IsoDate | null;
   readonly scheduled_date: IsoDate | null;
+  readonly recurrence: RecurrenceRule | null;
   readonly created_at: IsoTimestamp;
   readonly updated_at: IsoTimestamp;
 }
@@ -174,7 +177,7 @@ export interface HasContactEdge {
 }
 
 export interface TargetsEdge {
-  readonly deliverable_id: EntityId;
+  readonly entity_id: EntityId;
   readonly fixture_id: EntityId;
 }
 
@@ -267,6 +270,24 @@ export type SystemTimelineEvent =
       readonly gate_title: string;
       readonly bundle_id: EntityId;
       readonly bundle_title: string;
+    }
+  | {
+      readonly type: "occurrence_completed";
+      readonly completed_on: IsoDate;
+      readonly previous_scheduled_date: IsoDate | null;
+      readonly next_scheduled_date: IsoDate;
+      readonly previous_ball_in_court?: TaskBallInCourt;
+      readonly previous_follow_up_date?: IsoDate | null;
+      readonly note?: string;
+    }
+  | {
+      readonly type: "occurrence_skipped";
+      readonly skipped_on: IsoDate;
+      readonly previous_scheduled_date: IsoDate | null;
+      readonly next_scheduled_date: IsoDate;
+      readonly previous_ball_in_court?: TaskBallInCourt;
+      readonly previous_follow_up_date?: IsoDate | null;
+      readonly note?: string;
     };
 
 export type TimelineEntry =
@@ -430,6 +451,12 @@ export interface DerivedTaskState extends DerivedBlockableBase {
   readonly deferred_child_ids: readonly EntityId[];
   readonly overdue_pushed_gate_ids: readonly EntityId[];
   readonly is_ready_to_complete: boolean;
+  readonly is_recurring: boolean;
+  readonly is_within_recurring_lead_window: boolean;
+  readonly recurring_urgency: RecurringUrgency | null;
+  readonly last_completed_on: IsoDate | null;
+  readonly occurrence_completion_count: number;
+  readonly has_occurrence_history: boolean;
 }
 
 export type NeedsNextActionReason = "stalled_on_deferred_work" | "no_delivery_step_yet";
@@ -468,6 +495,7 @@ export interface OperationalQueues {
   readonly actionable_now: readonly EntityId[];
   readonly waiting_on_third_parties: readonly EntityId[];
   readonly upcoming_dates: readonly UpcomingDateEntry[];
+  readonly upcoming_routines: readonly EntityId[];
   readonly passive_watch: readonly EntityId[];
   readonly blocked: readonly EntityId[];
   readonly deferred: readonly DeferredQueueEntry[];
@@ -486,6 +514,9 @@ export interface SpaceRollup {
   readonly deferred: number;
   readonly canceled: number;
   readonly has_active_or_done: boolean;
+  readonly recurring_total: number;
+  readonly recurring_due_count: number;
+  readonly recurring_overdue_count: number;
 }
 
 export interface BundleRollup {
@@ -496,6 +527,9 @@ export interface BundleRollup {
   readonly canceled: number;
   readonly has_active_or_done: boolean;
   readonly effective_priority: Priority | null;
+  readonly recurring_total: number;
+  readonly recurring_due_count: number;
+  readonly recurring_overdue_count: number;
 }
 
 export type TaskContactFallback =
@@ -547,6 +581,7 @@ export interface AggregatedTimelineItem {
 
 export type SpaceSpecSource =
   | "direct_space"
+  | "targeted_fixture"
   | "parent_task"
   | "fulfilled_deliverable"
   | "dependent_deliverable"
@@ -599,7 +634,8 @@ export type CandidateEdgeCheck =
         | "DUPLICATE_EDGE"
         | "FOREST_CYCLE"
         | "G_PREC_CYCLE"
-        | "CONTAINMENT_INCONSISTENCY";
+        | "CONTAINMENT_INCONSISTENCY"
+        | "RECURRING_TASK_GRAPH_CONFLICT";
       readonly direction_hint: CandidateEdgeDirectionHint;
       readonly message: string;
       readonly cycle?: CycleDiagnostic;
@@ -778,6 +814,7 @@ export interface CreateTaskInput {
   readonly ball_in_court?: TaskBallInCourt;
   readonly follow_up_date?: IsoDate | null;
   readonly scheduled_date?: IsoDate | null;
+  readonly recurrence?: RecurrenceRule | null;
 }
 
 export interface UpdateTaskPatch {
@@ -787,6 +824,7 @@ export interface UpdateTaskPatch {
   readonly priority?: Priority;
   readonly follow_up_date?: IsoDate | null;
   readonly scheduled_date?: IsoDate | null;
+  readonly recurrence?: RecurrenceRule | null;
 }
 
 export interface CreateBundleInput {
@@ -968,6 +1006,7 @@ export type DomainErrorCode =
   | "DUPLICATE_SPACE_REGION_BINDING"
   | "DUPLICATE_FIXTURE_REGION_BINDING"
   | "INVALID_DISCOVERY_EXPANSION"
+  | "RECURRING_TASK_GRAPH_CONFLICT"
   | "MISSING_ID_GENERATOR";
 
 export interface DomainError {
@@ -983,56 +1022,15 @@ export interface DomainError {
 }
 
 // ============================================================================
-// 9. Calendar & Reminders Shared Contracts
+// 9. Calendar & Reminders Shared Contracts (re-exported from ./reminders)
 // ============================================================================
 
-export type CalendarEntryKind = "scheduled" | "follow_up" | "gate_unlock";
-
-export interface ReminderPreferences {
-  readonly browser_notifications_enabled: boolean;
-  readonly notify_scheduled: boolean;
-  readonly notify_follow_ups: boolean;
-  readonly notify_gate_unlocks: boolean;
-  readonly scheduled_lead_days: 0 | 1;
-}
-
-export type ReminderUrgency = "overdue" | "today" | "tomorrow";
-
-export interface ReminderItem {
-  readonly dedupe_key: string;
-  readonly entity_id: EntityId;
-  readonly entity_type: "task" | "gate";
-  readonly primary_kind: CalendarEntryKind;
-  readonly kinds: readonly CalendarEntryKind[];
-  readonly target_date: IsoDate;
-  readonly urgency: ReminderUrgency;
-  readonly title: string;
-  readonly effective_priority: Priority;
-  readonly has_schedule_conflict: boolean;
-}
-
-export interface CalendarToggleBadge {
-  readonly text: string;
-  readonly tone: "overdue" | "nudge" | "calendar";
-  readonly count: number;
-}
-
-export interface BrowserNotificationBatch {
-  readonly mode: "none" | "individual" | "summary";
-  readonly items: readonly ReminderItem[];
-  readonly summary_title: string | null;
-  readonly summary_body: string | null;
-}
-
-export interface ReminderEvaluation {
-  readonly today: IsoDate;
-  readonly in_app_items: readonly ReminderItem[];
-  readonly browser_notification_items: readonly ReminderItem[];
-  readonly overdue_count: number;
-  readonly due_today_count: number;
-  readonly tomorrow_scheduled_count: number;
-  readonly schedule_conflict_count: number;
-  readonly app_badge_count: number;
-  readonly calendar_toggle_badge: CalendarToggleBadge | null;
-  readonly digest_headline: string | null;
-}
+export type {
+  BrowserNotificationBatch,
+  CalendarEntryKind,
+  CalendarToggleBadge,
+  ReminderEvaluation,
+  ReminderItem,
+  ReminderPreferences,
+  ReminderUrgency,
+} from "./reminders";

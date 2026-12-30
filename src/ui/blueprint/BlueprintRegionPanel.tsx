@@ -274,7 +274,7 @@ export function BlueprintRegionPanel({
       }
       for (const edge of graph.edges.targets) {
         if (spaceFixtureIds.has(edge.fixture_id)) {
-          spaceDeliverableIdSet.add(edge.deliverable_id);
+          spaceDeliverableIdSet.add(edge.entity_id);
         }
       }
     }
@@ -705,8 +705,8 @@ export function BlueprintRegionPanel({
     const targetingDeliverables: Deliverable[] = [];
     const seenDelIds = new Set<EntityId>();
     for (const edge of graph.edges.targets) {
-      if (edge.fixture_id !== fixture.id || seenDelIds.has(edge.deliverable_id)) continue;
-      const del = getOwnRecordValue(graph.deliverables, edge.deliverable_id);
+      if (edge.fixture_id !== fixture.id || seenDelIds.has(edge.entity_id)) continue;
+      const del = getOwnRecordValue(graph.deliverables, edge.entity_id);
       if (del !== undefined) {
         seenDelIds.add(del.id);
         targetingDeliverables.push(del);

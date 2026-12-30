@@ -32,6 +32,7 @@ function resolveTaskSpaceSourceHint(
 ): string | null {
   switch (source) {
     case "direct_space":
+    case "targeted_fixture":
       return null;
     case "parent_task": {
       const visited = new Set<EntityId>([taskId]);

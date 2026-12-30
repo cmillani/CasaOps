@@ -6,6 +6,12 @@ import {
   detectPrecedenceCycle,
 } from "./gprec";
 import { buildGraphIndex, compareIds } from "./graph";
+import {
+  validateOccurrenceTimelineEvent,
+  validateRecurringGraphInvariants,
+  validateTargetsEdges,
+  validateTaskRecurrenceField,
+} from "./recurrenceValidation";
 import { err, ok, type Result } from "./result";
 import {
   type PayloadValidator,
@@ -623,6 +629,10 @@ function validateSystemTimelineEvent(
         : null;
     }
 
+    case "occurrence_completed":
+    case "occurrence_skipped":
+      return validateOccurrenceTimelineEvent(rawEvent, eventType, path, issues);
+
     default: {
       issues.push({
         code: "INVALID_FIELD",
@@ -1031,57 +1041,13 @@ function validateEdges(
     }
   }
 
-  const targets: TargetsEdge[] = [];
-  if (!Array.isArray(rawEdges.targets)) {
-    issues.push({
-      code: "INVALID_FIELD",
-      path: "edges.targets",
-      message: `Field "edges.targets" must be an array.`,
-    });
-  } else {
-    const seen = new Set<string>();
-    for (const [idx, raw] of rawEdges.targets.entries()) {
-      const basePath = `edges.targets[${idx}]`;
-      if (!isRecord(raw)) {
-        issues.push({
-          code: "INVALID_FIELD",
-          path: basePath,
-          message: `Edge at "${basePath}" must be a non-null JSON object.`,
-        });
-        continue;
-      }
-      const deliverable = validateEndpoint(
-        raw.deliverable_id,
-        DELIVERABLE_ONLY_TYPES,
-        "deliverable",
-        `${basePath}.deliverable_id`,
-        entityTypes,
-        issues,
-      );
-      const fixture = validateEndpoint(
-        raw.fixture_id,
-        FIXTURE_ONLY_TYPES,
-        "fixture",
-        `${basePath}.fixture_id`,
-        entityTypes,
-        issues,
-      );
-      if (deliverable.id === null || fixture.id === null) {
-        continue;
-      }
-      const key = `${deliverable.id}\0${fixture.id}`;
-      if (seen.has(key)) {
-        issues.push({
-          code: "DUPLICATE_EDGE",
-          path: basePath,
-          message: `Duplicate targets edge from "${deliverable.id}" to "${fixture.id}".`,
-        });
-        continue;
-      }
-      seen.add(key);
-      targets.push({ deliverable_id: deliverable.id, fixture_id: fixture.id });
-    }
-  }
+  const targets: TargetsEdge[] = validateTargetsEdges(
+    rawEdges.targets,
+    fulfills,
+    entityTypes,
+    validateEndpoint,
+    issues,
+  );
 
   return {
     depends_on: dependsOn,
@@ -2009,6 +1975,7 @@ export function validateGraph(
         `${basePath}.scheduled_date`,
         issues,
       ),
+      recurrence: validateTaskRecurrenceField(raw.recurrence, `${basePath}.recurrence`, issues),
       created_at: validateTimestampField(raw.created_at, `${basePath}.created_at`, issues),
       updated_at: validateTimestampField(raw.updated_at, `${basePath}.updated_at`, issues),
     }),
@@ -2229,7 +2196,7 @@ export function validateGraph(
   }
 
   // =========================================================================
-  // Phase 4: Containment Completion Consistency
+  // Phase 4: Containment Completion Consistency & Recurring Task Invariants
   // =========================================================================
   for (const violation of checkContainmentConsistency(partialGraph, index)) {
     issues.push({
@@ -2238,6 +2205,8 @@ export function validateGraph(
       message: violation.message,
     });
   }
+
+  validateRecurringGraphInvariants(partialGraph, issues);
 
   if (issues.length > 0) {
     return err(issues);

@@ -58,6 +58,9 @@ const EMPTY_BUNDLE_ROLLUP = (bundleId: EntityId): BundleRollup => ({
   canceled: 0,
   has_active_or_done: false,
   effective_priority: null,
+  recurring_total: 0,
+  recurring_due_count: 0,
+  recurring_overdue_count: 0,
 });
 
 function getPriorityClass(priority: Priority): string {

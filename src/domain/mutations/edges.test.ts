@@ -641,9 +641,7 @@ describe("Typed edge mutations", () => {
       const added = addTargets(graph, "D1", "FX1");
       expect(added.ok).toBe(true);
       if (!added.ok) return;
-      expect(added.value.graph.edges.targets).toEqual([
-        { deliverable_id: "D1", fixture_id: "FX1" },
-      ]);
+      expect(added.value.graph.edges.targets).toEqual([{ entity_id: "D1", fixture_id: "FX1" }]);
       expect(graph.edges.targets).toEqual([]);
 
       // Duplicate rejected

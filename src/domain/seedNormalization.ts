@@ -1,3 +1,4 @@
+import { normalizeRecurrenceField } from "./recurrenceValidation";
 import {
   type NormalizationContext,
   type NormalizedPayloadResult,
@@ -153,17 +154,8 @@ const PAYLOAD_ALLOWLIST_V1 = createAllowlist([
 ]);
 
 const PAYLOAD_ALLOWLIST_V2 = createAllowlist([
-  "spaces",
-  "gates",
-  "deliverables",
-  "tasks",
-  "bundles",
-  "contacts",
+  ...PAYLOAD_ALLOWLIST_V1.sorted,
   "fixtures",
-  "edges",
-  "timeline",
-  "reference_specs",
-  "cancellation_reviews",
   "floor_plans",
   "regions",
 ]);
@@ -177,15 +169,7 @@ const EDGES_ALLOWLIST_V1 = createAllowlist([
   "has_contact",
 ]);
 
-const EDGES_ALLOWLIST_V2 = createAllowlist([
-  "depends_on",
-  "fulfills",
-  "advances",
-  "in_space",
-  "in_bundle",
-  "has_contact",
-  "targets",
-]);
+const EDGES_ALLOWLIST_V2 = createAllowlist([...EDGES_ALLOWLIST_V1.sorted, "targets"]);
 
 const ENTITY_MAP_CONFIGS_V1: readonly EntityMapConfig[] = [
   {
@@ -254,6 +238,7 @@ const ENTITY_MAP_CONFIGS_V1: readonly EntityMapConfig[] = [
       "ball_in_court",
       "follow_up_date",
       "scheduled_date",
+      "recurrence",
       "created_at",
       "updated_at",
     ]),
@@ -263,6 +248,7 @@ const ENTITY_MAP_CONFIGS_V1: readonly EntityMapConfig[] = [
       execution_type: null,
       follow_up_date: null,
       scheduled_date: null,
+      recurrence: null,
     },
   },
   {
@@ -355,6 +341,14 @@ const EDGE_LIST_CONFIGS_V2: readonly EdgeListConfig[] = [
   },
 ];
 
+const EDGE_LIST_CONFIGS_V4: readonly EdgeListConfig[] = [
+  ...EDGE_LIST_CONFIGS_V1,
+  {
+    name: "targets",
+    allowlist: createAllowlist(["entity_id", "fixture_id"]),
+  },
+];
+
 const FLOOR_PLAN_ALLOWLIST = createAllowlist([
   "id",
   "label",
@@ -414,6 +408,30 @@ const SYSTEM_EVENT_ALLOWLISTS: ReadonlyMap<string, FieldAllowlist> = new Map<
     "bulk_wired_gate",
     createAllowlist(["type", "gate_id", "gate_title", "bundle_id", "bundle_title"]),
   ],
+  [
+    "occurrence_completed",
+    createAllowlist([
+      "type",
+      "completed_on",
+      "previous_scheduled_date",
+      "next_scheduled_date",
+      "previous_ball_in_court",
+      "previous_follow_up_date",
+      "note",
+    ]),
+  ],
+  [
+    "occurrence_skipped",
+    createAllowlist([
+      "type",
+      "skipped_on",
+      "previous_scheduled_date",
+      "next_scheduled_date",
+      "previous_ball_in_court",
+      "previous_follow_up_date",
+      "note",
+    ]),
+  ],
 ]);
 
 const REFERENCE_SPEC_ALLOWLIST = createAllowlist([
@@ -457,6 +475,16 @@ function normalizeEntityMap(
     applyTimestampDefaults(entity, exportedAt, state);
     for (const field of optionalKeys) {
       applyDefaultIfUndefined(entity, field, config.optionalDefaults[field], state);
+    }
+    if (config.mapName === "tasks") {
+      const rawRecurrence = getOwnValue(entity, "recurrence");
+      if (rawRecurrence !== null && rawRecurrence !== undefined) {
+        setOwnProperty(
+          entity,
+          "recurrence",
+          normalizeRecurrenceField(rawRecurrence, `${basePath}.recurrence`, issues),
+        );
+      }
     }
 
     setOwnProperty(normalizedMap, mapKey, entity);
@@ -677,10 +705,15 @@ export function normalizeCasaOpsSeedPayload(
   }
 
   const isV2 = ctx.source_version >= 2;
+  const isV4 = ctx.source_version >= 4;
   const payloadAllowlist = isV2 ? PAYLOAD_ALLOWLIST_V2 : PAYLOAD_ALLOWLIST_V1;
   const edgesAllowlist = isV2 ? EDGES_ALLOWLIST_V2 : EDGES_ALLOWLIST_V1;
   const entityMapConfigs = isV2 ? ENTITY_MAP_CONFIGS_V2 : ENTITY_MAP_CONFIGS_V1;
-  const edgeListConfigs = isV2 ? EDGE_LIST_CONFIGS_V2 : EDGE_LIST_CONFIGS_V1;
+  const edgeListConfigs = isV4
+    ? EDGE_LIST_CONFIGS_V4
+    : isV2
+      ? EDGE_LIST_CONFIGS_V2
+      : EDGE_LIST_CONFIGS_V1;
 
   const state: NormalizationState = { defaultsApplied: false };
   const issues: SnapshotValidationIssue[] = [];
@@ -704,28 +737,16 @@ export function normalizeCasaOpsSeedPayload(
 
   const rawEdges = getOwnValue(root, "edges");
   if (rawEdges === undefined) {
-    setOwnProperty(
-      root,
-      "edges",
-      isV2
-        ? {
-            depends_on: [],
-            fulfills: [],
-            advances: [],
-            in_space: [],
-            in_bundle: [],
-            has_contact: [],
-            targets: [],
-          }
-        : {
-            depends_on: [],
-            fulfills: [],
-            advances: [],
-            in_space: [],
-            in_bundle: [],
-            has_contact: [],
-          },
-    );
+    const defaultEdges: Record<string, unknown> = {
+      depends_on: [],
+      fulfills: [],
+      advances: [],
+      in_space: [],
+      in_bundle: [],
+      has_contact: [],
+      ...(isV2 ? { targets: [] } : {}),
+    };
+    setOwnProperty(root, "edges", defaultEdges);
     state.defaultsApplied = true;
   } else if (isPlainObject(rawEdges)) {
     setOwnProperty(
@@ -735,54 +756,29 @@ export function normalizeCasaOpsSeedPayload(
     );
   }
 
-  const rawTimeline = getOwnValue(root, "timeline");
-  if (rawTimeline === undefined) {
-    setOwnProperty(root, "timeline", []);
-    state.defaultsApplied = true;
-  } else if (Array.isArray(rawTimeline)) {
-    setOwnProperty(root, "timeline", normalizeTimeline(rawTimeline, issues));
-  }
+  const normalizeArraySection = (
+    key: string,
+    normalizer: (items: readonly unknown[]) => unknown[],
+  ): void => {
+    const raw = getOwnValue(root, key);
+    if (raw === undefined) {
+      setOwnProperty(root, key, []);
+      state.defaultsApplied = true;
+    } else if (Array.isArray(raw)) {
+      setOwnProperty(root, key, normalizer(raw));
+    }
+  };
 
-  const rawSpecs = getOwnValue(root, "reference_specs");
-  if (rawSpecs === undefined) {
-    setOwnProperty(root, "reference_specs", []);
-    state.defaultsApplied = true;
-  } else if (Array.isArray(rawSpecs)) {
-    setOwnProperty(
-      root,
-      "reference_specs",
-      normalizeReferenceSpecs(rawSpecs, ctx.exported_at, state, issues),
-    );
-  }
-
-  const rawReviews = getOwnValue(root, "cancellation_reviews");
-  if (rawReviews === undefined) {
-    setOwnProperty(root, "cancellation_reviews", []);
-    state.defaultsApplied = true;
-  } else if (Array.isArray(rawReviews)) {
-    setOwnProperty(
-      root,
-      "cancellation_reviews",
-      normalizeCancellationReviews(rawReviews, state, issues),
-    );
-  }
-
+  normalizeArraySection("timeline", (items) => normalizeTimeline(items, issues));
+  normalizeArraySection("reference_specs", (items) =>
+    normalizeReferenceSpecs(items, ctx.exported_at, state, issues),
+  );
+  normalizeArraySection("cancellation_reviews", (items) =>
+    normalizeCancellationReviews(items, state, issues),
+  );
   if (isV2) {
-    const rawFloorPlans = getOwnValue(root, "floor_plans");
-    if (rawFloorPlans === undefined) {
-      setOwnProperty(root, "floor_plans", []);
-      state.defaultsApplied = true;
-    } else if (Array.isArray(rawFloorPlans)) {
-      setOwnProperty(root, "floor_plans", normalizeFloorPlans(rawFloorPlans, issues));
-    }
-
-    const rawRegions = getOwnValue(root, "regions");
-    if (rawRegions === undefined) {
-      setOwnProperty(root, "regions", []);
-      state.defaultsApplied = true;
-    } else if (Array.isArray(rawRegions)) {
-      setOwnProperty(root, "regions", normalizeRegions(rawRegions, issues));
-    }
+    normalizeArraySection("floor_plans", (items) => normalizeFloorPlans(items, issues));
+    normalizeArraySection("regions", (items) => normalizeRegions(items, issues));
   }
 
   return {

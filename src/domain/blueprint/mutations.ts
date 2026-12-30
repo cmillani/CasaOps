@@ -941,7 +941,7 @@ export function addWorkOnFixture(
     }
     deliverableId = existing.id;
     const alreadyTargets = nextGraph.edges.targets.some(
-      (e) => e.deliverable_id === deliverableId && e.fixture_id === input.fixture_id,
+      (e) => e.entity_id === deliverableId && e.fixture_id === input.fixture_id,
     );
     if (!alreadyTargets) {
       const targetRes = addTargets(nextGraph, deliverableId, input.fixture_id);

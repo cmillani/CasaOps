@@ -94,6 +94,7 @@ export function makeTask(id: EntityId, overrides: Partial<Omit<Task, "id">> = {}
     ball_in_court: "me",
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     created_at: DEFAULT_NOW,
     updated_at: DEFAULT_NOW,
     ...overrides,

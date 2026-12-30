@@ -51,6 +51,10 @@
   --color-status-ready-ink: #0f766e;
   --color-status-ready-border: #99f6e4;
 
+  --color-status-routine-bg: #f5f3ff;
+  --color-status-routine-ink: #5b21b6;
+  --color-status-routine-border: #c4b5fd;
+
   /* Graph canvas & edge semantic tokens (WCAG AA >= 4.5:1) */
   --color-graph-canvas-bg: #f1f5f9;
   --color-graph-grid-dot: #cbd5e1;
@@ -185,6 +189,10 @@
     --color-status-ready-bg: #042f2e;
     --color-status-ready-ink: #99f6e4;
     --color-status-ready-border: #115e59;
+
+    --color-status-routine-bg: #2e1065;
+    --color-status-routine-ink: #ddd6fe;
+    --color-status-routine-border: #6d28d9;
 
     /* Graph canvas & edge semantic tokens (WCAG AA >= 4.5:1) */
     --color-graph-canvas-bg: #0b1120;

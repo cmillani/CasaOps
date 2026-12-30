@@ -695,10 +695,10 @@ export function createTask(
     ball_in_court: ballRes.value,
     follow_up_date: followUpRes.value,
     scheduled_date: scheduledDateRes.value,
+    recurrence: null,
     created_at: nowRes.value,
     updated_at: nowRes.value,
   };
-
   return ok({
     graph: {
       ...graph,
@@ -762,7 +762,6 @@ export function updateTask(
   if (!scheduledDateRes.ok) {
     return scheduledDateRes;
   }
-
   const entity: Task = {
     id: existing.id,
     title: titleRes.value,
@@ -774,6 +773,7 @@ export function updateTask(
     ball_in_court: existing.ball_in_court,
     follow_up_date: followUpRes.value,
     scheduled_date: scheduledDateRes.value,
+    recurrence: existing.recurrence,
     created_at: existing.created_at,
     updated_at: now,
   };

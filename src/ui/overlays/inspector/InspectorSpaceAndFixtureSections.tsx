@@ -204,8 +204,12 @@ export function InspectorFixtureSection({
         mismatch.expected_space_id)
       : null;
   const targetingDeliverableIds = graph.edges.targets
-    .filter((e) => e.fixture_id === fixture.id)
-    .map((e) => e.deliverable_id);
+    .filter(
+      (e) =>
+        e.fixture_id === fixture.id &&
+        getOwnRecordValue(graph.deliverables, e.entity_id) !== undefined,
+    )
+    .map((e) => e.entity_id);
   const notesValue =
     fixtureNotesEntityId === fixture.id ? fixtureNotesDraft : (fixture.notes ?? "");
 

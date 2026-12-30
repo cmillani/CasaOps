@@ -606,6 +606,7 @@ describe("Entity CRUD mutations", () => {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: DEFAULT_NOW,
         updated_at: DEFAULT_NOW,
       });
@@ -799,6 +800,7 @@ describe("Entity CRUD mutations", () => {
         ball_in_court: "external",
         follow_up_date: null,
         scheduled_date: "2026-05-01",
+        recurrence: null,
         created_at: DEFAULT_NOW,
         updated_at: LATER_NOW,
       });

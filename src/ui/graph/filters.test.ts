@@ -112,6 +112,7 @@ function makeTask(id: EntityId, title: string, overrides: Partial<Task> = {}): T
     ball_in_court: "me",
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,
@@ -210,6 +211,12 @@ function makeDerivedTask(
     deferred_child_ids: [],
     overdue_pushed_gate_ids: [],
     is_ready_to_complete: false,
+    is_recurring: false,
+    is_within_recurring_lead_window: false,
+    recurring_urgency: null,
+    last_completed_on: null,
+    occurrence_completion_count: 0,
+    has_occurrence_history: false,
     ...overrides,
   };
 }
@@ -294,6 +301,7 @@ function makeDerived(
       actionable_now: [],
       waiting_on_third_parties: [],
       upcoming_dates: [],
+      upcoming_routines: [],
       passive_watch: [],
       blocked: [],
       deferred: overrides.deferredQueue ?? [],

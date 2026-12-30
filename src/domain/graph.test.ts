@@ -100,6 +100,7 @@ function makeSampleGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: NOW,
         updated_at: NOW,
       },
@@ -114,6 +115,7 @@ function makeSampleGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: NOW,
         updated_at: NOW,
       },
@@ -363,8 +365,8 @@ describe("graph primitives and indexing", () => {
       edges: {
         ...base.edges,
         targets: [
-          { deliverable_id: "D1", fixture_id: "FX2" },
-          { deliverable_id: "D1", fixture_id: "FX1" },
+          { entity_id: "D1", fixture_id: "FX2" },
+          { entity_id: "D1", fixture_id: "FX1" },
         ],
       },
     };

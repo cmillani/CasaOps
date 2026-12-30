@@ -390,7 +390,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     expect(work1.graph.tasks[work1.task_id]?.title).toBe("Fix door seal");
     expect(
       work1.graph.edges.targets.some(
-        (e) => e.deliverable_id === work1.deliverable_id && e.fixture_id === "f-fridge",
+        (e) => e.entity_id === work1.deliverable_id && e.fixture_id === "f-fridge",
       ),
     ).toBe(true);
     expect(
@@ -449,7 +449,7 @@ describe("moveFixtureToSpace & addWorkOnFixture (AC-7)", () => {
     expect(work3.created_deliverable).toBe(false);
     expect(
       work3.graph.edges.targets.some(
-        (e) => e.deliverable_id === "d-loose" && e.fixture_id === "f-fridge",
+        (e) => e.entity_id === "d-loose" && e.fixture_id === "f-fridge",
       ),
     ).toBe(true);
 

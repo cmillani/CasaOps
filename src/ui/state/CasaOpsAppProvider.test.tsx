@@ -3543,6 +3543,9 @@ describe("CasaOpsAppProvider", () => {
         blocked_context: null,
         is_overdue: false,
         is_today: true,
+        is_recurring: false,
+        schedule_summary: null,
+        is_recurring_occurrence: false,
       };
 
       expect(

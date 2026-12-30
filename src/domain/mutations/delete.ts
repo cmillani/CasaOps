@@ -247,7 +247,7 @@ function computeRemovalCounts(
     }
   }
   for (const edge of graph.edges.targets) {
-    if (deletedSet.has(edge.deliverable_id) || deletedSet.has(edge.fixture_id)) {
+    if (deletedSet.has(edge.entity_id) || deletedSet.has(edge.fixture_id)) {
       removedEdgeCount += 1;
     }
   }
@@ -748,7 +748,7 @@ export function deleteEntity(
         (edge) => !deletedSet.has(edge.entity_id) && !deletedSet.has(edge.contact_id),
       ),
       targets: graph.edges.targets.filter(
-        (edge) => !deletedSet.has(edge.deliverable_id) && !deletedSet.has(edge.fixture_id),
+        (edge) => !deletedSet.has(edge.entity_id) && !deletedSet.has(edge.fixture_id),
       ),
     },
     timeline: graph.timeline.filter((entry) => !deletedSet.has(entry.entity_id)),

@@ -221,5 +221,13 @@ export function getCandidateDimReason(
         subtitle: "Cannot link this item",
         explanationMessage: "These two item types cannot be linked in this relationship.",
       };
+
+    case "RECURRING_TASK_GRAPH_CONFLICT":
+      return {
+        hidden: false,
+        isDuplicate: false,
+        subtitle: "Recurring routines stay standalone",
+        explanationMessage: check.message,
+      };
   }
 }

@@ -142,6 +142,9 @@ export function computeSpaceRollups(
       deferred,
       canceled,
       has_active_or_done: active + done > 0,
+      recurring_total: 0,
+      recurring_due_count: 0,
+      recurring_overdue_count: 0,
     });
   }
 
@@ -219,6 +222,9 @@ export function computeBundleRollups(
       canceled,
       has_active_or_done: active + done > 0,
       effective_priority: bestPriority,
+      recurring_total: 0,
+      recurring_due_count: 0,
+      recurring_overdue_count: 0,
     });
   }
 

@@ -42,6 +42,9 @@ const EMPTY_ROLLUP = (spaceId: EntityId): SpaceRollup => ({
   deferred: 0,
   canceled: 0,
   has_active_or_done: false,
+  recurring_total: 0,
+  recurring_due_count: 0,
+  recurring_overdue_count: 0,
 });
 
 function sortSpaces(spaces: Space[]): Space[] {

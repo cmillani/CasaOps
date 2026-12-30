@@ -611,6 +611,7 @@ export function computeOperationalQueuesAndBadges(
     actionable_now: actionableItems.map((item) => item.id),
     waiting_on_third_parties: waitingItems.map((item) => item.id),
     upcoming_dates: upcomingDateItems.map((item) => item.entry),
+    upcoming_routines: [],
     passive_watch: passiveWatchItems.map((item) => item.id),
     blocked: blockedItems.map((item) => item.id),
     deferred: deferredItems.map((item) => item.entry),

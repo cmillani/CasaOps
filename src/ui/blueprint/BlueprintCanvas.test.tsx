@@ -117,6 +117,8 @@ const SAMPLE_REGIONS: readonly Region[] = [
   },
 ];
 
+const ZERO_REC = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
+
 const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
   reg_kitchen: {
     open: 120,
@@ -125,6 +127,7 @@ const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
     waiting: 0,
     deferred: 1,
     highest_priority: "P0",
+    ...ZERO_REC,
   },
   reg_pantry: {
     open: 3,
@@ -133,6 +136,7 @@ const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
     waiting: 0,
     deferred: 0,
     highest_priority: "P2",
+    ...ZERO_REC,
   },
   reg_living: {
     open: 4,
@@ -141,6 +145,7 @@ const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
     waiting: 1,
     deferred: 0,
     highest_priority: "P1",
+    ...ZERO_REC,
   },
   // Deliberately include rollup for suggested region to assert UI ignores it
   reg_suggested: {
@@ -150,6 +155,7 @@ const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
     waiting: 0,
     deferred: 0,
     highest_priority: "P0",
+    ...ZERO_REC,
   },
   reg_sink: {
     open: 2,
@@ -158,6 +164,7 @@ const SAMPLE_ROLLUPS: Readonly<Record<string, RegionRollup>> = {
     waiting: 1,
     deferred: 0,
     highest_priority: "P1",
+    ...ZERO_REC,
   },
 };
 
