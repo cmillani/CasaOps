@@ -11,8 +11,10 @@ import {
   getOwnRecordValue,
   type IsoDate,
   type Priority,
+  parseIsoDateUtcMs,
   type Space,
 } from "../../domain";
+import { formatShortDate } from "../format/dates";
 import {
   countActiveGraphScopeFilters,
   expandSpaceIds,
@@ -48,58 +50,7 @@ export interface ClassifiedNodeState {
   readonly deferredConflictCount: number;
 }
 
-const MONTH_ABBR = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
 const MAX_CONTACT_NAME_LENGTH = 22;
-
-function parseIsoDateUtcMs(isoDate: IsoDate): number | null {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return null;
-  }
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  if (
-    !Number.isInteger(year) ||
-    !Number.isInteger(month) ||
-    !Number.isInteger(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return null;
-  }
-  return Date.UTC(year, month - 1, day);
-}
-
-function formatShortDate(isoDate: IsoDate): string {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  const monthIndex = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
-  const monthName = MONTH_ABBR[monthIndex];
-  if (monthName === undefined || !Number.isInteger(day)) {
-    return isoDate;
-  }
-  return `${monthName} ${day}`;
-}
 
 function computeOverdueDays(followUpDate: IsoDate, today: IsoDate): number {
   const fromMs = parseIsoDateUtcMs(followUpDate);

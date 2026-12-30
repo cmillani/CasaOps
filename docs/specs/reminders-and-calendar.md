@@ -270,8 +270,8 @@ export interface CalendarViewModel {
      4. `effective_priority` (`P0 → P3`), then descending `blast_radius_total`, then `title`, then `entity_id`.
 7. **Filter Semantics (`CalendarFilters`):**
    - `kind`: matches if `card.kinds.includes(kind)`.
-   - `space_id`: matches direct `IN_SPACE` OR inherited task space (via parent `Task` or non-canceled fulfilled `Deliverable`, matching `src/ui/focus/filters.ts`).
-   - `bundle_id`: matches direct `IN_BUNDLE` OR fulfilled `Deliverable`'s `IN_BUNDLE`.
+   - `space_id`: uses canonical inclusive domain matching (`src/domain/derive/filterMatching.ts`) — expands the Space subtree and matches direct `IN_SPACE` or inherited ownership across ancestor `Task`s, non-canceled fulfilled `Deliverable`s, `Gate` `DEPENDS_ON` dependents, `Gate` `ADVANCES` tasks, and `Gate` sub-gates.
+   - `bundle_id`: uses canonical inclusive domain matching (`src/domain/derive/filterMatching.ts`) — matches direct `IN_BUNDLE` or inherited membership across ancestor `Task`s, non-canceled fulfilled `Deliverable`s, `Gate` `DEPENDS_ON` dependents, `Gate` `ADVANCES` tasks, and `Gate` sub-gates.
    - `contact_id`: matches direct `HAS_CONTACT` OR `Bundle` contact fallback (`task_contact_fallbacks`) on `Task`s, and direct `HAS_CONTACT` on `Gate`s.
    - `priority`: matches `card.effective_priority === priority`.
    - `conflicts_only`: matches `card.conflict !== null`.

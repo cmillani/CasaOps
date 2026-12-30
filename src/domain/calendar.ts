@@ -1,3 +1,11 @@
+import {
+  createFilterMatchIndex,
+  expandSpaceFilterIds,
+  type FilterMatchIndex,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
+} from "./derive/filterMatching";
 import { buildPrecedenceGraph } from "./gprec";
 import {
   compareIds,
@@ -22,7 +30,6 @@ import type {
   Priority,
   RootBlockerKind,
   Task,
-  TaskContactFallback,
 } from "./types";
 
 export type { CalendarEntryKind } from "./types";
@@ -135,16 +142,6 @@ interface ConflictAdjacency {
   readonly advancesTasks: ReadonlyMap<EntityId, readonly EntityId[]>;
 }
 
-interface FilterAdjacency {
-  readonly inSpace: ReadonlyMap<EntityId, ReadonlySet<EntityId>>;
-  readonly inBundle: ReadonlyMap<EntityId, ReadonlySet<EntityId>>;
-  readonly hasContact: ReadonlyMap<EntityId, ReadonlySet<EntityId>>;
-  readonly fulfillsDeliverables: ReadonlyMap<EntityId, readonly EntityId[]>;
-  readonly dependsOnDependents: ReadonlyMap<EntityId, readonly EntityId[]>;
-  readonly advancesTasks: ReadonlyMap<EntityId, readonly EntityId[]>;
-  readonly gateChildren: ReadonlyMap<EntityId, readonly EntityId[]>;
-}
-
 interface DatedBlockerCandidate {
   readonly id: EntityId;
   readonly type: "gate" | "task";
@@ -164,37 +161,6 @@ function pushMapArray<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   } else {
     map.set(key, [value]);
   }
-}
-
-function addMapSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
-  const existing = map.get(key);
-  if (existing !== undefined) {
-    existing.add(value);
-  } else {
-    map.set(key, new Set([value]));
-  }
-}
-
-function expandSpaceSubtree(rootSpaceId: EntityId, graph: CasaOpsGraph): ReadonlySet<EntityId> {
-  const expanded = new Set<EntityId>([rootSpaceId]);
-  const childrenByParent = new Map<EntityId, EntityId[]>();
-  for (const space of Object.values(graph.spaces)) {
-    if (space.parent_id !== null) {
-      pushMapArray(childrenByParent, space.parent_id, space.id);
-    }
-  }
-
-  const queue: EntityId[] = [rootSpaceId];
-  for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!expanded.has(childId)) {
-        expanded.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-
-  return expanded;
 }
 
 function buildConflictAdjacency(graph: CasaOpsGraph): ConflictAdjacency {
@@ -236,44 +202,6 @@ function buildConflictAdjacency(graph: CasaOpsGraph): ConflictAdjacency {
     taskChildren,
     gateChildren,
     advancesTasks,
-  };
-}
-
-function buildFilterAdjacency(
-  graph: CasaOpsGraph,
-  conflictAdj: ConflictAdjacency,
-): FilterAdjacency {
-  const inSpace = new Map<EntityId, Set<EntityId>>();
-  for (const edge of graph.edges.in_space) {
-    addMapSet(inSpace, edge.entity_id, edge.space_id);
-  }
-
-  const inBundle = new Map<EntityId, Set<EntityId>>();
-  for (const edge of graph.edges.in_bundle) {
-    addMapSet(inBundle, edge.entity_id, edge.bundle_id);
-  }
-
-  const hasContact = new Map<EntityId, Set<EntityId>>();
-  for (const edge of graph.edges.has_contact) {
-    if (edge.role === "rejected") {
-      continue;
-    }
-    addMapSet(hasContact, edge.entity_id, edge.contact_id);
-  }
-
-  const dependsOnDependents = new Map<EntityId, EntityId[]>();
-  for (const edge of graph.edges.depends_on) {
-    pushMapArray(dependsOnDependents, edge.to_id, edge.from_id);
-  }
-
-  return {
-    inSpace,
-    inBundle,
-    hasContact,
-    fulfillsDeliverables: conflictAdj.fulfillsDeliverables,
-    dependsOnDependents,
-    advancesTasks: conflictAdj.advancesTasks,
-    gateChildren: conflictAdj.gateChildren,
   };
 }
 
@@ -675,177 +603,14 @@ function buildBoundarySummary(cards: readonly CalendarCard[]): CalendarBoundaryS
   };
 }
 
-function matchesContactFallback(
-  fallback: TaskContactFallback | undefined,
-  contactId: EntityId,
-): boolean {
-  if (fallback === undefined) {
-    return false;
-  }
-  switch (fallback.kind) {
-    case "direct":
-    case "inherited_selected":
-    case "multiple_candidates":
-      return fallback.contact_ids.includes(contactId);
-    case "inherited_single_candidate":
-      return fallback.contact_id === contactId;
-    case "none":
-      return false;
-  }
-}
-
-function hasAnySpaceInSet(
-  spaces: ReadonlySet<EntityId> | undefined,
-  expandedSpaces: ReadonlySet<EntityId>,
-): boolean {
-  if (spaces === undefined) {
-    return false;
-  }
-  for (const spaceId of spaces) {
-    if (expandedSpaces.has(spaceId)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function entityIdMatchesSpaceSet(
-  graph: CasaOpsGraph,
-  filterAdj: FilterAdjacency,
-  entityId: EntityId,
-  expandedSpaces: ReadonlySet<EntityId>,
-  visited: Set<EntityId>,
-): boolean {
-  if (visited.has(entityId)) {
-    return false;
-  }
-  visited.add(entityId);
-
-  if (hasAnySpaceInSet(filterAdj.inSpace.get(entityId), expandedSpaces)) {
-    return true;
-  }
-
-  if (Object.hasOwn(graph.deliverables, entityId)) {
-    return false;
-  }
-
-  const task = getOwnRecordValue(graph.tasks, entityId);
-  if (task !== undefined) {
-    const seenAncestors = new Set<EntityId>();
-    let currentTaskId: EntityId | null = entityId;
-    while (currentTaskId !== null && !seenAncestors.has(currentTaskId)) {
-      seenAncestors.add(currentTaskId);
-      if (
-        currentTaskId !== entityId &&
-        hasAnySpaceInSet(filterAdj.inSpace.get(currentTaskId), expandedSpaces)
-      ) {
-        return true;
-      }
-      for (const delivId of filterAdj.fulfillsDeliverables.get(currentTaskId) ?? []) {
-        const deliverable = getOwnRecordValue(graph.deliverables, delivId);
-        if (
-          deliverable !== undefined &&
-          deliverable.status !== "canceled" &&
-          entityIdMatchesSpaceSet(graph, filterAdj, delivId, expandedSpaces, visited)
-        ) {
-          return true;
-        }
-      }
-      const ancestorTask: Task | undefined = getOwnRecordValue(graph.tasks, currentTaskId);
-      currentTaskId = ancestorTask?.parent_id ?? null;
-    }
-    return false;
-  }
-
-  if (Object.hasOwn(graph.gates, entityId)) {
-    for (const dependentId of filterAdj.dependsOnDependents.get(entityId) ?? []) {
-      if (entityIdMatchesSpaceSet(graph, filterAdj, dependentId, expandedSpaces, visited)) {
-        return true;
-      }
-    }
-    for (const advTaskId of filterAdj.advancesTasks.get(entityId) ?? []) {
-      if (entityIdMatchesSpaceSet(graph, filterAdj, advTaskId, expandedSpaces, visited)) {
-        return true;
-      }
-    }
-    for (const subGateId of filterAdj.gateChildren.get(entityId) ?? []) {
-      if (entityIdMatchesSpaceSet(graph, filterAdj, subGateId, expandedSpaces, visited)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  return false;
-}
-
-function entityIdMatchesBundle(
-  graph: CasaOpsGraph,
-  filterAdj: FilterAdjacency,
-  entityId: EntityId,
-  bundleId: EntityId,
-  visited: Set<EntityId>,
-): boolean {
-  if (visited.has(entityId)) {
-    return false;
-  }
-  visited.add(entityId);
-
-  if (filterAdj.inBundle.get(entityId)?.has(bundleId) === true) {
-    return true;
-  }
-
-  if (Object.hasOwn(graph.deliverables, entityId)) {
-    return false;
-  }
-
-  if (Object.hasOwn(graph.tasks, entityId)) {
-    for (const delivId of filterAdj.fulfillsDeliverables.get(entityId) ?? []) {
-      const deliverable = getOwnRecordValue(graph.deliverables, delivId);
-      if (
-        deliverable !== undefined &&
-        deliverable.status !== "canceled" &&
-        entityIdMatchesBundle(graph, filterAdj, delivId, bundleId, visited)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  if (Object.hasOwn(graph.gates, entityId)) {
-    for (const dependentId of filterAdj.dependsOnDependents.get(entityId) ?? []) {
-      if (entityIdMatchesBundle(graph, filterAdj, dependentId, bundleId, visited)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  return false;
-}
-
-function entityMatchesContact(
-  derived: DerivedGraphState,
-  filterAdj: FilterAdjacency,
-  card: CalendarCard,
-  contactId: EntityId,
-): boolean {
-  if (filterAdj.hasContact.get(card.entity_id)?.has(contactId) === true) {
-    return true;
-  }
-  if (card.entity_type !== "task") {
-    return false;
-  }
-  const fallback = getOwnRecordValue(derived.task_contact_fallbacks, card.entity_id);
-  return matchesContactFallback(fallback, contactId);
-}
-
 function matchesCalendarFilters(
-  graph: CasaOpsGraph,
   derived: DerivedGraphState,
-  filterAdj: FilterAdjacency,
+  filterIndex: FilterMatchIndex,
   expandedSpaces: ReadonlySet<EntityId> | null,
+  bundleSet: ReadonlySet<EntityId> | null,
+  contactSet: ReadonlySet<EntityId> | null,
+  spaceMemo: Map<EntityId, boolean>,
+  bundleMemo: Map<EntityId, boolean>,
   card: CalendarCard,
   filters: CalendarFilters,
 ): boolean {
@@ -854,21 +619,19 @@ function matchesCalendarFilters(
   }
   if (
     expandedSpaces !== null &&
-    !entityIdMatchesSpaceSet(graph, filterAdj, card.entity_id, expandedSpaces, new Set())
+    !matchesSpaceFilter(filterIndex, card.entity_id, expandedSpaces, spaceMemo)
   ) {
     return false;
   }
   if (
-    filters.bundle_id !== undefined &&
-    filters.bundle_id !== null &&
-    !entityIdMatchesBundle(graph, filterAdj, card.entity_id, filters.bundle_id, new Set())
+    bundleSet !== null &&
+    !matchesBundleFilter(filterIndex, card.entity_id, bundleSet, bundleMemo)
   ) {
     return false;
   }
   if (
-    filters.contact_id !== undefined &&
-    filters.contact_id !== null &&
-    !entityMatchesContact(derived, filterAdj, card, filters.contact_id)
+    contactSet !== null &&
+    !matchesContactFilter(filterIndex, derived, card.entity_id, contactSet)
   ) {
     return false;
   }
@@ -1068,11 +831,21 @@ export function buildCalendarViewModel(
   const includeCompleted = filters.include_completed === true;
 
   const conflictAdj = buildConflictAdjacency(graph);
-  const filterAdj = buildFilterAdjacency(graph, conflictAdj);
+  const filterIndex = createFilterMatchIndex(graph);
   const expandedSpaces =
     filters.space_id !== undefined && filters.space_id !== null
-      ? expandSpaceSubtree(filters.space_id, graph)
+      ? expandSpaceFilterIds(graph, [filters.space_id], filterIndex)
       : null;
+  const bundleSet =
+    filters.bundle_id !== undefined && filters.bundle_id !== null
+      ? new Set<EntityId>([filters.bundle_id])
+      : null;
+  const contactSet =
+    filters.contact_id !== undefined && filters.contact_id !== null
+      ? new Set<EntityId>([filters.contact_id])
+      : null;
+  const spaceMemo = new Map<EntityId, boolean>();
+  const bundleMemo = new Map<EntityId, boolean>();
 
   const allCards: CalendarCard[] = [];
   let activeUndatedTaskCount = 0;
@@ -1119,7 +892,17 @@ export function buildCalendarViewModel(
   }
 
   const matchingCards = allCards.filter((card) =>
-    matchesCalendarFilters(graph, derived, filterAdj, expandedSpaces, card, filters),
+    matchesCalendarFilters(
+      derived,
+      filterIndex,
+      expandedSpaces,
+      bundleSet,
+      contactSet,
+      spaceMemo,
+      bundleMemo,
+      card,
+      filters,
+    ),
   );
 
   const overdue: CalendarCard[] = [];

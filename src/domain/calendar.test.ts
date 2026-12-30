@@ -683,13 +683,14 @@ describe("buildCalendarViewModel", () => {
       "t-yard-clash",
     ]);
 
-    // bundle_id: matches fulfilled deliverable's bundle and Gate via DEPENDS_ON dependent (d-roof -> g-roof)
+    // bundle_id: matches fulfilled deliverable's bundle and Gate via DEPENDS_ON dependent / sub-gate (d-roof -> g-roof, g-sub-kitchen -> g-umbrella)
     const byBundle = buildCalendarViewModel(graph, derived, {
       today: TODAY,
       filters: { bundle_id: "b-plumbing" },
     });
     expect(byBundle.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
       "g-sub-kitchen",
+      "g-umbrella",
       "t-via-deliv",
     ]);
 

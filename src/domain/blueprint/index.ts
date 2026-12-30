@@ -42,9 +42,11 @@ export {
   replaceFloorPlanMedia,
   updateRegionGeometry,
   updateRegionMetadata,
+  validateMediaRef,
 } from "./mutations";
 export {
   type FixtureRoomMismatchWarning,
+  findSmallestContainingRoomRegion,
   getEntityRegions,
   getFixtureRoomMismatchWarnings,
   getFloorUnroomedFixtures,

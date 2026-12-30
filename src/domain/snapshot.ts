@@ -118,7 +118,7 @@ function setOwnEntry<T>(record: Record<EntityId, T>, key: EntityId, value: T): v
   });
 }
 
-function validateSnapshotMediaMap(
+export function validateSnapshotMediaMap(
   rawMedia: unknown,
 ): Result<SnapshotMediaMap, readonly SnapshotValidationIssue[]> {
   if (!isPlainObject(rawMedia)) {

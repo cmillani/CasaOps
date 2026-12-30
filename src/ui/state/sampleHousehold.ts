@@ -5,6 +5,7 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addIsoDays,
   addTargets,
   type CasaOpsGraph,
   createBundle,
@@ -28,18 +29,6 @@ export const DEMO_FLAG_STORAGE_KEY = "casaops.ui.demoActive.v1";
 
 export interface DemoFlagRecord {
   readonly revision: number;
-}
-
-function addIsoDays(baseDate: IsoDate, offsetDays: number): IsoDate {
-  const parts = baseDate.split("-").map((segment) => Number.parseInt(segment, 10));
-  const year = parts[0] ?? 2026;
-  const month = parts[1] ?? 1;
-  const day = parts[2] ?? 1;
-  const utc = new Date(Date.UTC(year, month - 1, day + offsetDays));
-  const nextYear = utc.getUTCFullYear();
-  const nextMonth = String(utc.getUTCMonth() + 1).padStart(2, "0");
-  const nextDay = String(utc.getUTCDate()).padStart(2, "0");
-  return `${nextYear}-${nextMonth}-${nextDay}`;
 }
 
 function assertGraphMutation<T extends { readonly graph: CasaOpsGraph }>(

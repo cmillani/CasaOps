@@ -11,6 +11,7 @@ import {
   getNodeLineage,
   type IsoDate,
   type Priority,
+  parseIsoDateUtcMs,
   type Task,
 } from "../../domain";
 import type {
@@ -68,17 +69,6 @@ function compareStrings(a: string, b: string): number {
 
 function edgeKey(source: EntityId, target: EntityId, kind: GraphEdgeKind): string {
   return `${kind}\0${source}\0${target}`;
-}
-
-function parseIsoDateUtcMs(date: IsoDate): number | null {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!parts) {
-    return null;
-  }
-  const year = Number(parts[1]);
-  const month = Number(parts[2]);
-  const day = Number(parts[3]);
-  return Date.UTC(year, month - 1, day);
 }
 
 function daysBetween(fromDate: IsoDate, toDate: IsoDate): number {

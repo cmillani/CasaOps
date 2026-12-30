@@ -11,7 +11,9 @@ import {
   getOwnRecordValue,
   type IsoDate,
   type Priority,
+  parseIsoDateUtcMs,
 } from "../../domain";
+import { formatShortDate } from "../format/dates";
 import { expandSpaceIds, matchesBundleSet, matchesSpaceSet } from "./filters";
 import { computeFocusHighlight } from "./focus";
 import styles from "./LineageView.module.css";
@@ -62,21 +64,6 @@ interface GroupTarget {
   readonly title: string;
 }
 
-const MONTH_ABBR = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
 const PRIORITY_RANK: Readonly<Record<Priority, number>> = {
   P0: 0,
   P1: 1,
@@ -94,41 +81,6 @@ const ALL_VISIBLE_FILTERS: GraphFilterState = {
   showStandalone: true,
   highlightBottlenecks: false,
 };
-
-function parseIsoDateUtcMs(isoDate: IsoDate): number | null {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return null;
-  }
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  if (
-    !Number.isInteger(year) ||
-    !Number.isInteger(month) ||
-    !Number.isInteger(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return null;
-  }
-  return Date.UTC(year, month - 1, day);
-}
-
-function formatShortDate(isoDate: IsoDate): string {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  const monthName = MONTH_ABBR[Number(parts[1]) - 1];
-  const day = Number(parts[2]);
-  if (monthName === undefined || !Number.isInteger(day)) {
-    return isoDate;
-  }
-  return `${monthName} ${day}`;
-}
 
 function formatDaysUntil(today: IsoDate, targetDate: IsoDate): string {
   const fromMs = parseIsoDateUtcMs(today);

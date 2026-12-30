@@ -5,6 +5,7 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addIsoDays,
   type CasaOpsGraph,
   createContact,
   createDeliverable,
@@ -96,16 +97,7 @@ export function getDefaultTurnForContext(
 }
 
 export function addDaysToIsoDate(isoDate: IsoDate, days: number): IsoDate {
-  const parts = isoDate.split("-");
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  const utc = Date.UTC(year, month - 1, day + days);
-  const date = new Date(utc);
-  const yyyy = String(date.getUTCFullYear()).padStart(4, "0");
-  const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(date.getUTCDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+  return addIsoDays(isoDate, days);
 }
 
 function uniqueIds(ids: readonly EntityId[]): readonly EntityId[] {

@@ -15,6 +15,7 @@ import type { DiffItemHighlight, GraphDiffSummary, SyncStatus } from "../../doma
 import type { CasaOpsPayloadSummary } from "../../storage";
 import type { SyncConflictState } from "../../storage/syncAdapter";
 import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
+import { formatPayloadSummaryWithTotal } from "../format/payloadSummary";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./SyncModal.module.css";
@@ -42,37 +43,12 @@ interface DiffRowEntry {
   readonly title: string;
 }
 
-function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
-  return (
-    summary.spaces +
-    summary.gates +
-    summary.deliverables +
-    summary.tasks +
-    summary.bundles +
-    summary.contacts
-  );
-}
-
-function formatSummaryParts(summary: CasaOpsPayloadSummary): string {
-  const total = countSummaryEntities(summary);
-  const taskNoun = summary.tasks === 1 ? "task" : "tasks";
-  const spaceNoun = summary.spaces === 1 ? "space" : "spaces";
-  const contactNoun = summary.contacts === 1 ? "contact" : "contacts";
-  const other = total - (summary.tasks + summary.spaces + summary.contacts);
-  const base = `${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun}`;
-  return other > 0 ? `${base}, ${other} other` : base;
-}
-
 function formatUploadSummary(summary: CasaOpsPayloadSummary): string {
-  const total = countSummaryEntities(summary);
-  const itemNoun = total === 1 ? "item" : "items";
-  return `${total} ${itemNoun}: ${formatSummaryParts(summary)}`;
+  return formatPayloadSummaryWithTotal(summary, "colon");
 }
 
 function formatCompactCountSummary(summary: CasaOpsPayloadSummary): string {
-  const total = countSummaryEntities(summary);
-  const itemNoun = total === 1 ? "item" : "items";
-  return `${total} ${itemNoun} (${formatSummaryParts(summary)})`;
+  return formatPayloadSummaryWithTotal(summary, "parentheses");
 }
 
 function formatShortTimestamp(isoTimestamp: string | null): string {

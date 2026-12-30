@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Link2, Plus, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  buildSpaceTreeOptions,
   type CasaOpsGraph,
   type CycleDiagnostic,
   checkCandidateEdge,
@@ -121,52 +122,7 @@ interface SavedInlineBanner {
   readonly singleNewContactName: string | null;
 }
 
-interface TreeSpaceItem {
-  readonly id: EntityId;
-  readonly title: string;
-  readonly depth: number;
-}
-
-function buildIndentedSpaceList(graph: CasaOpsGraph): readonly TreeSpaceItem[] {
-  const childrenByParent = new Map<EntityId | null, EntityId[]>();
-  const allSpaces = Object.values(graph.spaces);
-
-  for (const space of allSpaces) {
-    const parentId =
-      space.parent_id !== null && getOwnRecordValue(graph.spaces, space.parent_id) !== undefined
-        ? space.parent_id
-        : null;
-    const list = childrenByParent.get(parentId) ?? [];
-    list.push(space.id);
-    childrenByParent.set(parentId, list);
-  }
-
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => {
-      const titleA = getOwnRecordValue(graph.spaces, a)?.title ?? "";
-      const titleB = getOwnRecordValue(graph.spaces, b)?.title ?? "";
-      const cmp = compareStringsDeterministic(titleA, titleB);
-      return cmp !== 0 ? cmp : compareIds(a, b);
-    });
-  }
-
-  const ordered: TreeSpaceItem[] = [];
-  const visited = new Set<EntityId>();
-
-  const walk = (parentId: EntityId | null, depth: number) => {
-    for (const id of childrenByParent.get(parentId) ?? []) {
-      if (visited.has(id)) continue;
-      visited.add(id);
-      const space = getOwnRecordValue(graph.spaces, id);
-      if (space === undefined) continue;
-      ordered.push({ id: space.id, title: space.title, depth });
-      walk(space.id, depth + 1);
-    }
-  };
-
-  walk(null, 0);
-  return ordered;
-}
+const buildIndentedSpaceList = buildSpaceTreeOptions;
 
 function getEntityStatusLabel(
   graph: CasaOpsGraph,

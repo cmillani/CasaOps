@@ -3,6 +3,7 @@ import {
   addIsoDays,
   compareIsoDates,
   compareTimestamps,
+  parseIsoDateUtcMs,
   validateHttpUrl,
   validateIsoDate,
   validateIsoTimestamp,
@@ -189,6 +190,17 @@ describe("temporal and URL validators", () => {
       }
       expect(() => addIsoDays("9999-12-31", 1)).toThrow(RangeError);
       expect(() => addIsoDays("0000-01-01", -1)).toThrow(RangeError);
+    });
+  });
+
+  describe("parseIsoDateUtcMs", () => {
+    it("parses valid ISO dates to UTC midnight milliseconds and returns null on invalid inputs", () => {
+      expect(parseIsoDateUtcMs("2026-04-15")).toBe(Date.UTC(2026, 3, 15));
+      expect(parseIsoDateUtcMs("2028-02-29")).toBe(Date.UTC(2028, 1, 29));
+      expect(parseIsoDateUtcMs("2026-02-29")).toBeNull();
+      expect(parseIsoDateUtcMs("2026-04-31")).toBeNull();
+      expect(parseIsoDateUtcMs("not-a-date")).toBeNull();
+      expect(parseIsoDateUtcMs("")).toBeNull();
     });
   });
 });

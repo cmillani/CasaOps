@@ -3,11 +3,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   type EntityId,
   type FloorPlan,
+  findSmallestContainingRoomRegion,
   type NormalizedBoundingBox,
   type NormalizedPoint,
   type Priority,
   pointInPolygon,
-  polygonArea,
   polygonBoundingBox,
   polygonCentroid,
   type Region,
@@ -176,17 +176,8 @@ function findParentRoomForComponent(
   if (centroid === null) {
     return undefined;
   }
-  const matching = rooms
-    .filter((room) => room.status === "confirmed" && pointInPolygon(centroid, room.polygon))
-    .map((room) => ({ room, area: polygonArea(room.polygon) }))
-    .sort((a, b) => {
-      const diff = a.area - b.area;
-      if (Math.abs(diff) > 1e-12) {
-        return diff;
-      }
-      return a.room.id.localeCompare(b.room.id);
-    });
-  return matching[0]?.room;
+  const confirmedRooms = rooms.filter((room) => room.status === "confirmed");
+  return findSmallestContainingRoomRegion(confirmedRooms, centroid);
 }
 
 function prefersReducedMotionQuery(): boolean {

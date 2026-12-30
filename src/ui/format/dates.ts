@@ -1,4 +1,4 @@
-import type { IsoDate } from "../../domain";
+import { addIsoDays as domainAddIsoDays, type IsoDate, parseIsoDateUtcMs } from "../../domain";
 
 export type DateTone = "overdue" | "nudge" | "neutral" | "calendar" | "ready";
 
@@ -9,7 +9,6 @@ export interface FormattedRelativeDate {
 }
 
 const MS_PER_DAY = 86_400_000;
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_ABBRS = [
   "Jan",
   "Feb",
@@ -33,23 +32,16 @@ interface ParsedIsoDate {
 }
 
 function parseIsoDate(date: IsoDate): ParsedIsoDate {
-  const match = ISO_DATE_RE.exec(date);
-  if (match === null) {
+  const utcMs = parseIsoDateUtcMs(date);
+  if (utcMs === null) {
     throw new RangeError(`Invalid ISO date: "${date}"`);
   }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const utcMs = Date.UTC(year, month - 1, day);
-  const verify = new Date(utcMs);
-  if (
-    verify.getUTCFullYear() !== year ||
-    verify.getUTCMonth() !== month - 1 ||
-    verify.getUTCDate() !== day
-  ) {
-    throw new RangeError(`Invalid Gregorian calendar date: "${date}"`);
-  }
-  return { year, month, day, utcMs };
+  return {
+    year: Number(date.slice(0, 4)),
+    month: Number(date.slice(5, 7)),
+    day: Number(date.slice(8, 10)),
+    utcMs,
+  };
 }
 
 export function diffIsoDays(date: IsoDate, today: IsoDate): number {
@@ -63,12 +55,7 @@ export function addIsoDays(date: IsoDate, days: number): IsoDate {
   if (!Number.isFinite(days)) {
     throw new RangeError("addIsoDays requires a finite number of days");
   }
-  const base = parseIsoDate(date);
-  const next = new Date(base.utcMs + Math.trunc(days) * MS_PER_DAY);
-  const year = String(next.getUTCFullYear()).padStart(4, "0");
-  const month = String(next.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(next.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return domainAddIsoDays(date, Math.trunc(days));
 }
 
 export function getLocalIsoDate(now: Date = new Date()): IsoDate {
@@ -78,12 +65,21 @@ export function getLocalIsoDate(now: Date = new Date()): IsoDate {
   return `${year}-${month}-${day}`;
 }
 
-export function formatShortDate(date: IsoDate, referenceToday: IsoDate): string {
-  const target = parseIsoDate(date);
+export function formatShortDate(date: IsoDate, referenceToday?: IsoDate): string {
+  const targetUtc = parseIsoDateUtcMs(date);
+  if (targetUtc === null) {
+    return date;
+  }
+  const targetYear = Number(date.slice(0, 4));
+  const targetMonth = Number(date.slice(5, 7));
+  const targetDay = Number(date.slice(8, 10));
+  const monthLabel = MONTH_ABBRS[targetMonth - 1];
+  const base = `${monthLabel} ${targetDay}`;
+  if (referenceToday === undefined) {
+    return base;
+  }
   const reference = parseIsoDate(referenceToday);
-  const monthLabel = MONTH_ABBRS[target.month - 1];
-  const base = `${monthLabel} ${target.day}`;
-  return target.year !== reference.year ? `${base}, ${target.year}` : base;
+  return targetYear !== reference.year ? `${base}, ${targetYear}` : base;
 }
 
 export function formatCheckInDate(

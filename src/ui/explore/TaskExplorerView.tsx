@@ -19,20 +19,25 @@ import {
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
 import {
+  buildSpaceTreeOptions,
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
+  createFilterMatchIndex,
   type DerivedTaskState,
   type EntityId,
   type ExecutionType,
+  expandSpaceFilterIds,
   getEntityTitle,
   getOwnRecordValue,
   getTaskInheritedSpaceSpecs,
   isResolvedTask,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
   type Priority,
   type RootBlocker,
   rankPriority,
-  type Space,
   type Task,
   type TaskBallInCourt,
 } from "../../domain";
@@ -41,7 +46,7 @@ import { EXPLORE_PERSPECTIVE_META } from "../format/labels";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ExploreFilterSheet } from "./ExploreFilterSheet";
-import { collectSpaceSubtreeIds, type TaskStatusFilter, toggleCollapsedId } from "./sessionState";
+import { type TaskStatusFilter, toggleCollapsedId } from "./sessionState";
 import styles from "./TaskExplorerView.module.css";
 
 const TASK_STATUS_OPTIONS: readonly { readonly value: TaskStatusFilter; readonly label: string }[] =
@@ -82,52 +87,7 @@ const EXECUTION_LABELS: Readonly<Record<ExecutionType, string>> = {
   discovery: "Discovery",
 };
 
-interface SpaceOption {
-  readonly id: EntityId;
-  readonly title: string;
-  readonly depth: number;
-}
-
-function buildIndentedSpaceOptions(graph: CasaOpsGraph): readonly SpaceOption[] {
-  const childrenByParent = new Map<EntityId | null, Space[]>();
-  for (const space of Object.values(graph.spaces)) {
-    const parentKey =
-      space.parent_id !== null && getOwnRecordValue(graph.spaces, space.parent_id) !== undefined
-        ? space.parent_id
-        : null;
-    const list = childrenByParent.get(parentKey);
-    if (list !== undefined) {
-      list.push(space);
-    } else {
-      childrenByParent.set(parentKey, [space]);
-    }
-  }
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => {
-      const cmp = compareStringsDeterministic(a.title, b.title);
-      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-    });
-  }
-
-  const result: SpaceOption[] = [];
-  const visited = new Set<EntityId>();
-  const visit = (parentId: EntityId | null, depth: number) => {
-    const children = childrenByParent.get(parentId);
-    if (children === undefined) {
-      return;
-    }
-    for (const space of children) {
-      if (visited.has(space.id)) {
-        continue;
-      }
-      visited.add(space.id);
-      result.push({ id: space.id, title: space.title, depth });
-      visit(space.id, depth + 1);
-    }
-  };
-  visit(null, 0);
-  return result;
-}
+const buildIndentedSpaceOptions = buildSpaceTreeOptions;
 
 function toggleValue<T extends string>(items: readonly T[], value: T): readonly T[] {
   if (items.includes(value)) {
@@ -292,9 +252,11 @@ export function TaskExplorerView(): React.JSX.Element {
     };
   }, [graph]);
 
+  const filterIndex = useMemo(() => createFilterMatchIndex(graph), [graph]);
+
   const expandedSpaceFilterIds = useMemo(
-    () => collectSpaceSubtreeIds(graph, filters.spaceIds),
-    [graph, filters.spaceIds],
+    () => expandSpaceFilterIds(graph, filters.spaceIds, filterIndex),
+    [filterIndex, filters.spaceIds, graph],
   );
 
   const trimmedSearch = filters.search.trim().toLowerCase();
@@ -320,70 +282,8 @@ export function TaskExplorerView(): React.JSX.Element {
   const isAutoFlattened = filters.viewMode === "tree" && hasNonSpaceFilters;
   const isEffectiveTreeMode = filters.viewMode === "tree" && !hasNonSpaceFilters;
 
-  const taskMatchesSpaceFilter = (taskId: EntityId): boolean => {
-    if (expandedSpaceFilterIds.size === 0) {
-      return true;
-    }
-    const visited = new Set<EntityId>();
-    let currentId: EntityId | null = taskId;
-
-    while (currentId !== null && !visited.has(currentId)) {
-      visited.add(currentId);
-
-      const directSpaces = taskRelations.spacesByEntity.get(currentId);
-      if (directSpaces !== undefined) {
-        for (const spaceId of directSpaces) {
-          if (expandedSpaceFilterIds.has(spaceId)) {
-            return true;
-          }
-        }
-      }
-
-      const fulfilledDeliverables = taskRelations.deliverablesByTask.get(currentId);
-      if (fulfilledDeliverables !== undefined) {
-        for (const delivId of fulfilledDeliverables) {
-          const deliverable = getOwnRecordValue(graph.deliverables, delivId);
-          if (deliverable === undefined || deliverable.status === "canceled") {
-            continue;
-          }
-          const delivSpaces = taskRelations.spacesByEntity.get(delivId);
-          if (delivSpaces !== undefined) {
-            for (const spaceId of delivSpaces) {
-              if (expandedSpaceFilterIds.has(spaceId)) {
-                return true;
-              }
-            }
-          }
-        }
-      }
-
-      const currentTask: Task | undefined = getOwnRecordValue(graph.tasks, currentId);
-      currentId = currentTask?.parent_id ?? null;
-    }
-    return false;
-  };
-
-  const taskMatchesContactFilter = (
-    taskId: EntityId,
-    contactFilterSet: ReadonlySet<EntityId>,
-  ): boolean => {
-    const direct = taskRelations.directContactsByTask.get(taskId);
-    if (direct !== undefined) {
-      for (const contactId of direct) {
-        if (contactFilterSet.has(contactId)) {
-          return true;
-        }
-      }
-    }
-    const fallback = getOwnRecordValue(derived.task_contact_fallbacks, taskId);
-    if (fallback === undefined || fallback.kind === "none" || fallback.kind === "direct") {
-      return false;
-    }
-    if (fallback.kind === "inherited_single_candidate") {
-      return contactFilterSet.has(fallback.contact_id);
-    }
-    return fallback.contact_ids.some((contactId) => contactFilterSet.has(contactId));
-  };
+  const taskMatchesSpaceFilter = (taskId: EntityId): boolean =>
+    matchesSpaceFilter(filterIndex, taskId, expandedSpaceFilterIds);
 
   const sortTasks = (a: Task, b: Task): number => {
     const da = getOwnRecordValue(derived.tasks, a.id);
@@ -434,6 +334,8 @@ export function TaskExplorerView(): React.JSX.Element {
     const bundleSet = new Set(filters.bundleIds);
     const contactSet = new Set(filters.contactIds);
     const prioritySet = new Set(filters.priorities);
+    const spaceMemo = new Map<EntityId, boolean>();
+    const bundleMemo = new Map<EntityId, boolean>();
 
     for (const task of allTasks) {
       const derivedTask = getOwnRecordValue(derived.tasks, task.id);
@@ -470,48 +372,18 @@ export function TaskExplorerView(): React.JSX.Element {
         continue;
       }
 
-      if (expandedSpaceFilterIds.size > 0 && !taskMatchesSpaceFilter(task.id)) {
+      if (
+        expandedSpaceFilterIds.size > 0 &&
+        !matchesSpaceFilter(filterIndex, task.id, expandedSpaceFilterIds, spaceMemo)
+      ) {
         continue;
       }
 
-      if (bundleSet.size > 0) {
-        const directBundles = taskRelations.bundlesByEntity.get(task.id);
-        let matchesBundle = false;
-        if (directBundles !== undefined) {
-          for (const bundleId of directBundles) {
-            if (bundleSet.has(bundleId)) {
-              matchesBundle = true;
-              break;
-            }
-          }
-        }
-        if (!matchesBundle) {
-          const delivIds = taskRelations.deliverablesByTask.get(task.id) ?? [];
-          for (const delivId of delivIds) {
-            const deliverable = getOwnRecordValue(graph.deliverables, delivId);
-            if (deliverable === undefined || deliverable.status === "canceled") {
-              continue;
-            }
-            const delivBundles = taskRelations.bundlesByEntity.get(delivId);
-            if (delivBundles !== undefined) {
-              for (const bundleId of delivBundles) {
-                if (bundleSet.has(bundleId)) {
-                  matchesBundle = true;
-                  break;
-                }
-              }
-            }
-            if (matchesBundle) {
-              break;
-            }
-          }
-        }
-        if (!matchesBundle) {
-          continue;
-        }
+      if (bundleSet.size > 0 && !matchesBundleFilter(filterIndex, task.id, bundleSet, bundleMemo)) {
+        continue;
       }
 
-      if (contactSet.size > 0 && !taskMatchesContactFilter(task.id, contactSet)) {
+      if (contactSet.size > 0 && !matchesContactFilter(filterIndex, derived, task.id, contactSet)) {
         continue;
       }
 

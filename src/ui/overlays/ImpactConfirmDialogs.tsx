@@ -2,7 +2,7 @@ import { AlertTriangle, Download, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { type EntityId, getEntityTitle } from "../../domain";
-import type { CasaOpsPayloadSummary } from "../../storage";
+import { formatPayloadSummaryWithTotal } from "../format/payloadSummary";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImpactConfirmDialogs.module.css";
@@ -10,22 +10,7 @@ import styles from "./ImpactConfirmDialogs.module.css";
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-function formatSnapshotSummary(summary: CasaOpsPayloadSummary): string {
-  const total =
-    summary.spaces +
-    summary.gates +
-    summary.deliverables +
-    summary.tasks +
-    summary.bundles +
-    summary.contacts;
-  const other = total - (summary.tasks + summary.spaces + summary.contacts);
-  const taskNoun = summary.tasks === 1 ? "task" : "tasks";
-  const spaceNoun = summary.spaces === 1 ? "space" : "spaces";
-  const contactNoun = summary.contacts === 1 ? "contact" : "contacts";
-  const base = `${summary.tasks} ${taskNoun}, ${summary.spaces} ${spaceNoun}, ${summary.contacts} ${contactNoun}`;
-  const breakdown = other > 0 ? `${base}, ${other} other` : base;
-  return `${total} ${total === 1 ? "item" : "items"} (${breakdown})`;
-}
+const formatSnapshotSummary = formatPayloadSummaryWithTotal;
 
 export function ImpactConfirmDialogs(): React.JSX.Element | null {
   const {
