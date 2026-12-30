@@ -44,6 +44,7 @@ export function RefinementBar(): React.JSX.Element | null {
     navigateFocusCalendar,
     requestRestorePreImportBackup,
     rejectOtherBundleCandidates,
+    openOccurrenceNotePopover,
   } = useCasaOpsApp();
 
   const [isHovered, setIsHovered] = useState(false);
@@ -380,6 +381,15 @@ export function RefinementBar(): React.JSX.Element | null {
           if (promo.calendarDate !== undefined) {
             navigateFocusCalendar({
               start: promo.calendarDate === today ? null : promo.calendarDate,
+            });
+          }
+          break;
+        case "add_occurrence_note":
+          if (promo.entityId !== undefined && promo.entryId !== undefined) {
+            openOccurrenceNotePopover({
+              taskId: promo.entityId,
+              entryId: promo.entryId,
+              ...(promo.initialNote !== undefined ? { initialNote: promo.initialNote } : {}),
             });
           }
           break;

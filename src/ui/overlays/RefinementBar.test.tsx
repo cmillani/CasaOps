@@ -637,4 +637,38 @@ describe("RefinementBar", () => {
       vi.useRealTimers();
     }
   });
+
+  it("wires add_occurrence_note promotion button to openOccurrenceNotePopover (AC-4)", () => {
+    const openOccurrenceNotePopover = vi.fn();
+    const ctx = createMockAppContext({
+      graph: buildSampleGraph(),
+      today: TODAY,
+      openOccurrenceNotePopover,
+      refinement: makeRefinement({
+        summary: "Marked done · Next due Jul 10",
+        showDatePresets: false,
+        showNoteAction: false,
+        promotions: [
+          {
+            label: "Add note",
+            kind: "add_occurrence_note",
+            entityId: "task_1",
+            entryId: "tl_occ_1",
+          },
+        ],
+      }),
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <RefinementBar />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    expect(openOccurrenceNotePopover).toHaveBeenCalledWith({
+      taskId: "task_1",
+      entryId: "tl_occ_1",
+    });
+  });
 });

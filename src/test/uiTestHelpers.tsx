@@ -129,6 +129,7 @@ export function createMockAppContext(
     navigateFocusSegment: vi.fn(),
     navigateFocusQueues: vi.fn(),
     navigateFocusCalendar: vi.fn(),
+    navigateFocusRoutines: vi.fn(),
     setCalendarStart: vi.fn(),
     navigateExplorePerspective: vi.fn(),
     navigateToBlueprintMap: vi.fn(),
@@ -351,6 +352,25 @@ export function createMockAppContext(
     rescheduleCalendarCard: vi.fn(async () => true),
     scheduleExistingTask: vi.fn(async () => true),
     clearCalendarCheckIn: vi.fn(async () => true),
+    completeRecurringTask: vi.fn(async () => ({
+      ok: false as const,
+      message: "Mock completeRecurringTask not configured",
+    })),
+    skipRecurringTask: vi.fn(async () => ({
+      ok: false as const,
+      message: "Mock skipRecurringTask not configured",
+    })),
+    createRecurringTaskDoneToday: vi.fn(async () => ({
+      ok: false as const,
+      message: "Mock createRecurringTaskDoneToday not configured",
+    })),
+    editRecurringOccurrenceNote: vi.fn(async () => ({ ok: true as const, output: { graph } })),
+    undoLatestRecurringOccurrence: vi.fn(async () => ({
+      ok: false as const,
+      message: "Mock undoLatestRecurringOccurrence not configured",
+    })),
+    resumeOrReopenRoutine: vi.fn(async () => ({ ok: true as const, output: { graph } })),
+    openOccurrenceNotePopover: vi.fn(),
     ...overrides,
   };
 }

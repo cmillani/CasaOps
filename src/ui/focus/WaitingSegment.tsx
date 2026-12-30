@@ -44,6 +44,7 @@ export function WaitingSegment({
     updateFocusSession,
     takeTurnEntity,
     completeOrUnlock,
+    completeRecurringTask,
     updateCheckInDates,
     inspectEntity,
   } = useCasaOpsApp();
@@ -487,6 +488,8 @@ export function WaitingSegment({
           <div className={styles.list}>
             {filteredWaiting.map((entityId) => {
               const isGate = getOwnRecordValue(graph.gates, entityId) !== undefined;
+              const waitingTask = getOwnRecordValue(graph.tasks, entityId);
+              const isRecurringTask = waitingTask !== undefined && waitingTask.recurrence !== null;
               const { attribution, actionButton } = renderContactContextAndAction(entityId, isGate);
 
               return (
@@ -518,10 +521,14 @@ export function WaitingSegment({
                           type="button"
                           className={styles.actionSecondary}
                           onClick={() => {
-                            void completeOrUnlock(entityId);
+                            if (isRecurringTask) {
+                              void completeRecurringTask(entityId);
+                            } else {
+                              void completeOrUnlock(entityId);
+                            }
                           }}
                         >
-                          {isGate ? "Unlock" : "Done"}
+                          {isGate ? "Unlock" : isRecurringTask ? "Mark done" : "Done"}
                         </button>
                       </>
                     }

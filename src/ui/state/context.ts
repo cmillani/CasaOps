@@ -72,8 +72,10 @@ import type {
   NavigateToBlueprintMapOptions,
   NavigateToCalendarOptions,
   NavigateToGraphOptions,
+  NavigateToRoutinesOptions,
   PrimaryPillar,
 } from "../routing/hashRouter";
+import type { RecurrenceActionsContract } from "./useRecurrenceActions";
 
 export type {
   CaptureContext,
@@ -81,6 +83,7 @@ export type {
   CaptureSourceView,
   FocusMode,
   PendingContactDraft,
+  RecurrenceActionsContract,
 };
 
 export type BootStatus =
@@ -195,8 +198,11 @@ export interface RefinementPromotionAction {
     | "set_gate_turn"
     | "restore_pre_import"
     | "reject_other_candidates"
-    | "jump_calendar_date";
+    | "jump_calendar_date"
+    | "add_occurrence_note";
   readonly entityId?: EntityId;
+  readonly entryId?: EntityId;
+  readonly initialNote?: string;
   readonly gateTurn?: GateBallInCourt;
   readonly bundleId?: EntityId;
   readonly candidateContactIds?: readonly EntityId[];
@@ -268,7 +274,7 @@ export interface CasaOpsRuntimeDependencies {
 
 export type ImportBackupModalMode = "full" | "media_only";
 
-export interface CasaOpsAppContextValue {
+export interface CasaOpsAppContextValue extends RecurrenceActionsContract {
   readonly bootStatus: BootStatus;
   readonly bootError: StorageError | null;
   readonly activeStorage: StorageAdapter<CasaOpsGraph, CasaOpsPayloadSummary> | null;
@@ -306,6 +312,7 @@ export interface CasaOpsAppContextValue {
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateFocusQueues: () => void;
   readonly navigateFocusCalendar: (options?: NavigateToCalendarOptions) => void;
+  readonly navigateFocusRoutines: (options?: NavigateToRoutinesOptions) => void;
   readonly setCalendarStart: (
     start: IsoDate | null,
     options?: { readonly replace?: boolean },

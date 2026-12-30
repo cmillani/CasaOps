@@ -354,4 +354,120 @@ describe("BlockedSegment", () => {
     expect(within(pausedRow).getByText("Paused · Apr 5")).toHaveAttribute("data-tone", "neutral");
     expect(within(pausedRow).getByText("Paused · Apr 6")).toHaveAttribute("data-tone", "neutral");
   });
+
+  it("AC-6 & AC-7: renders repeat pill on blocked routines without Mark done, and opens RoutineCatchUpPopover when resuming overdue/dateless deferred routines", () => {
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      deliverables: {
+        dl_roof: {
+          id: "dl_roof",
+          title: "Replace Roof",
+          status: "planned",
+          priority: "P1",
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      tasks: {
+        tk_blocked_rec: {
+          id: "tk_blocked_rec",
+          title: "Clean Gutters",
+          status: "todo",
+          priority: "P2",
+          execution_type: "vendor",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: null,
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 1,
+            unit: "year",
+            month: 10,
+            day_of_month: 15,
+            anchor_date: "2026-10-15",
+          },
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+        tk_deferred_past: {
+          id: "tk_deferred_past",
+          title: "Replace Water Filter",
+          status: "deferred",
+          priority: "P2",
+          execution_type: "diy",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-04-02",
+          recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+        tk_deferred_future: {
+          id: "tk_deferred_future",
+          title: "Service AC Unit",
+          status: "deferred",
+          priority: "P2",
+          execution_type: "vendor",
+          ball_in_court: "me",
+          parent_id: null,
+          follow_up_date: null,
+          scheduled_date: "2026-05-01",
+          recurrence: { mode: "after_completion", interval: 1, unit: "year" },
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      edges: {
+        ...createEmptyGraph().edges,
+        depends_on: [{ from_id: "tk_blocked_rec", to_id: "dl_roof" }],
+      },
+    };
+    const resumeDeferredTargets = vi.fn(async () => true);
+    const resumeOrReopenRoutine = vi.fn(async () => ({ ok: true as const, output: { graph } }));
+
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      resumeDeferredTargets,
+      resumeOrReopenRoutine,
+      focusSession: {
+        ...DEFAULT_FOCUS_SESSION_STATE,
+        sectionOverrides: { deferred: true },
+      },
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <BlockedSegment />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const blockedRow = screen.getByText("Clean Gutters").closest("[data-entity-id]") as HTMLElement;
+    expect(within(blockedRow).getByText("Yearly on Oct 15")).toBeInTheDocument();
+    expect(
+      within(blockedRow).queryByRole("button", { name: /Mark done/i }),
+    ).not.toBeInTheDocument();
+
+    // Resuming overdue deferred routine opens RoutineCatchUpPopover
+    const pastRow = screen
+      .getByText("Replace Water Filter")
+      .closest("[data-entity-id]") as HTMLElement;
+    fireEvent.click(within(pastRow).getByRole("button", { name: "Resume" }));
+    expect(screen.getByRole("dialog", { name: "Resume routine" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Keep overdue \(Apr 2\)/i }));
+    expect(resumeOrReopenRoutine).toHaveBeenCalledWith("tk_deferred_past", "2026-04-02");
+
+    // Resuming future-dated deferred routine resumes directly
+    const futureRow = screen
+      .getByText("Service AC Unit")
+      .closest("[data-entity-id]") as HTMLElement;
+    fireEvent.click(within(futureRow).getByRole("button", { name: "Resume" }));
+    expect(resumeDeferredTargets).toHaveBeenCalledWith(["tk_deferred_future"]);
+  });
 });

@@ -597,4 +597,113 @@ describe("DoNowSegment", () => {
     expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(scheduledAheadSection).getByText("Future task 1")).toBeInTheDocument();
   });
+
+  it("AC-6: renders needs_schedule resolved-prereq cue, Set due date, 1-tap Mark done on due/Scheduled Ahead routines, and UpcomingRoutinesFooter", () => {
+    const graph: CasaOpsGraph = {
+      ...createEmptyGraph(),
+      deliverables: {
+        dl_install: {
+          id: "dl_install",
+          title: "Install Heat Pump",
+          status: "done",
+          priority: "P1",
+          description: "",
+          created_at: DEFAULT_NOW,
+          updated_at: DEFAULT_NOW,
+        },
+      },
+      tasks: {
+        tk_needs: makeBaseTask("tk_needs", "Clean Heat Pump Coils", {
+          scheduled_date: null,
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 2,
+            unit: "week",
+            weekdays: ["sat"],
+            anchor_date: "2026-04-04",
+          },
+        }),
+        tk_due: makeBaseTask("tk_due", "Replace HVAC Filter", {
+          scheduled_date: "2026-04-10",
+          recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+        }),
+        tk_soon: makeBaseTask("tk_soon", "Flush Water Heater", {
+          scheduled_date: "2026-04-14",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        }),
+        tk_far: makeBaseTask("tk_far", "Clean Rain Gutters", {
+          scheduled_date: "2026-10-15",
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 1,
+            unit: "year",
+            month: 10,
+            day_of_month: 15,
+            anchor_date: "2026-10-15",
+          },
+        }),
+      },
+      edges: {
+        ...createEmptyGraph().edges,
+        depends_on: [{ from_id: "tk_needs", to_id: "dl_install" }],
+      },
+    };
+    const completeRecurringTask = vi.fn(async () => ({ ok: false as const, message: "noop" }));
+    const updateTaskFields = vi.fn(async () => true);
+    const navigateFocusRoutines = vi.fn();
+
+    const ctx = createMockAppContext({
+      graph,
+      today: "2026-04-10",
+      completeRecurringTask,
+      updateTaskFields,
+      navigateFocusRoutines,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <DoNowSegment onOpenQuickContact={vi.fn()} />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    // needs_schedule shows resolved-prereq subtitle & Set due date + Mark done (snaps fixed_calendar anchor_date)
+    const needsRow = screen
+      .getByText("Clean Heat Pump Coils")
+      .closest('[data-testid="actionable-row"]') as HTMLElement;
+    expect(within(needsRow).getByText("Ready — Install Heat Pump finished")).toBeInTheDocument();
+    expect(within(needsRow).getByText("Needs due date")).toBeInTheDocument();
+    fireEvent.click(within(needsRow).getByRole("button", { name: "Set due date" }));
+    fireEvent.click(screen.getByRole("button", { name: /Start/i }));
+    expect(updateTaskFields).toHaveBeenCalledWith("tk_needs", {
+      scheduled_date: "2026-04-11",
+      recurrence: {
+        mode: "fixed_calendar",
+        interval: 2,
+        unit: "week",
+        weekdays: ["sat"],
+        anchor_date: "2026-04-11",
+      },
+    });
+
+    // due routine wires Mark done to completeRecurringTask
+    const dueRow = screen
+      .getByText("Replace HVAC Filter")
+      .closest('[data-testid="actionable-row"]') as HTMLElement;
+    fireEvent.click(within(dueRow).getByRole("button", { name: "Mark done" }));
+    expect(completeRecurringTask).toHaveBeenCalledWith("tk_due");
+
+    // within-7d routine appears in Scheduled Ahead with Mark done
+    const scheduledSection = screen.getByRole("region", { name: /Scheduled Ahead/i });
+    expect(within(scheduledSection).getByText("Flush Water Heater")).toBeInTheDocument();
+    fireEvent.click(within(scheduledSection).getByRole("button", { name: "Mark done" }));
+    expect(completeRecurringTask).toHaveBeenCalledWith("tk_soon");
+
+    // far-future routine stays out of Do Now and surfaces quiet footer link to Routines
+    expect(screen.queryByText("Clean Rain Gutters")).not.toBeInTheDocument();
+    const footerLink = screen.getByRole("button", {
+      name: /1 future routine scheduled later — View in Routines/i,
+    });
+    fireEvent.click(footerLink);
+    expect(navigateFocusRoutines).toHaveBeenCalledTimes(1);
+  });
 });

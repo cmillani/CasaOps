@@ -1,13 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type EntityId, type IsoDate, validateIsoDate } from "../../domain";
+import {
+  buildSubpathSafeUrl,
+  EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY,
+  type ExplorePerspective,
+  type GraphViewMode,
+  isExplorePerspective,
+  isGraphViewMode,
+  isSpaceViewMode,
+  parseGraphModeParam,
+  readLastExplorePerspective,
+  readSpaceViewMode,
+  SPACE_VIEW_MODE_STORAGE_KEY,
+  type SpaceViewMode,
+  writeLastExplorePerspective,
+  writeSpaceViewMode,
+} from "./hashRouteHelpers";
+
+export {
+  EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY,
+  type ExplorePerspective,
+  type GraphViewMode,
+  readLastExplorePerspective,
+  readSpaceViewMode,
+  SPACE_VIEW_MODE_STORAGE_KEY,
+  type SpaceViewMode,
+};
 
 export type PrimaryPillar = "focus" | "explore" | "graph";
-export type FocusMode = "queues" | "calendar";
+export type FocusMode = "queues" | "calendar" | "routines";
 export type FocusSegment = "do-now" | "waiting" | "blocked";
-export type ExplorePerspective =
-  "spaces" | "gates" | "deliverables" | "tasks" | "bundles" | "contacts";
-export type SpaceViewMode = "list" | "map";
-export type GraphViewMode = "canvas" | "lineage";
 
 export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
   "spaces",
@@ -17,9 +39,6 @@ export const EXPLORE_PERSPECTIVES: readonly ExplorePerspective[] = [
   "bundles",
   "contacts",
 ];
-
-export const EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY = "casaops.ui.explore.lastPerspective.v1";
-export const SPACE_VIEW_MODE_STORAGE_KEY = "casaops.ui.explore.spaceViewMode.v1";
 
 export interface AppRoute {
   readonly pillar: PrimaryPillar;
@@ -37,6 +56,11 @@ export interface AppRoute {
 
 export interface NavigateToCalendarOptions {
   readonly start?: IsoDate | null;
+  readonly inspectId?: EntityId | null;
+  readonly push?: boolean;
+}
+
+export interface NavigateToRoutinesOptions {
   readonly inspectId?: EntityId | null;
   readonly push?: boolean;
 }
@@ -68,6 +92,7 @@ export interface UseHashRouterResult {
   readonly navigateFocusSegment: (segment: FocusSegment) => void;
   readonly navigateFocusQueues: () => void;
   readonly navigateFocusCalendar: (options?: NavigateToCalendarOptions) => void;
+  readonly navigateFocusRoutines: (options?: NavigateToRoutinesOptions) => void;
   readonly setCalendarStart: (
     start: IsoDate | null,
     options?: { readonly replace?: boolean },
@@ -125,7 +150,7 @@ const DEFAULT_ROUTE: AppRoute = {
 };
 
 function isFocusMode(value: unknown): value is FocusMode {
-  return value === "queues" || value === "calendar";
+  return value === "queues" || value === "calendar" || value === "routines";
 }
 
 function isFocusSegment(value: string): value is FocusSegment {
@@ -143,41 +168,8 @@ function parseCalendarStartParam(raw: string | null): IsoDate | null {
   return validateIsoDate(trimmed).ok ? trimmed : null;
 }
 
-function isExplorePerspective(value: string): value is ExplorePerspective {
-  return (
-    value === "spaces" ||
-    value === "gates" ||
-    value === "deliverables" ||
-    value === "tasks" ||
-    value === "bundles" ||
-    value === "contacts"
-  );
-}
-
-function parseGraphModeParam(raw: string | null): GraphViewMode | null {
-  if (raw === null) {
-    return null;
-  }
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "canvas" || normalized === "map") {
-    return "canvas";
-  }
-  if (normalized === "lineage" || normalized === "chain") {
-    return "lineage";
-  }
-  return null;
-}
-
-function isGraphViewMode(value: unknown): value is GraphViewMode {
-  return value === "canvas" || value === "lineage";
-}
-
 function arraysEqual(a: readonly EntityId[], b: readonly EntityId[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
-}
-
-function isSpaceViewMode(value: unknown): value is SpaceViewMode {
-  return value === "list" || value === "map";
 }
 
 function routesEqual(a: AppRoute, b: AppRoute): boolean {
@@ -196,58 +188,6 @@ function routesEqual(a: AppRoute, b: AppRoute): boolean {
   );
 }
 
-export function readLastExplorePerspective(): ExplorePerspective {
-  if (typeof window === "undefined") {
-    return "spaces";
-  }
-  try {
-    const raw = window.localStorage.getItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY);
-    if (raw !== null && isExplorePerspective(raw)) {
-      return raw;
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
-  return "spaces";
-}
-
-function writeLastExplorePerspective(perspective: ExplorePerspective): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.localStorage.setItem(EXPLORE_LAST_PERSPECTIVE_STORAGE_KEY, perspective);
-  } catch {
-    // Ignore storage quota or restricted browsing errors
-  }
-}
-
-export function readSpaceViewMode(): SpaceViewMode {
-  if (typeof window === "undefined") {
-    return "list";
-  }
-  try {
-    const raw = window.localStorage.getItem(SPACE_VIEW_MODE_STORAGE_KEY);
-    if (raw !== null && isSpaceViewMode(raw)) {
-      return raw;
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
-  return "list";
-}
-
-function writeSpaceViewMode(mode: SpaceViewMode): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.localStorage.setItem(SPACE_VIEW_MODE_STORAGE_KEY, mode);
-  } catch {
-    // Ignore storage quota or restricted browsing errors
-  }
-}
-
 export function serializeHashRoute(route: AppRoute): string {
   const isBlueprintMap =
     route.pillar === "explore" &&
@@ -258,7 +198,9 @@ export function serializeHashRoute(route: AppRoute): string {
     route.pillar === "focus"
       ? route.focusMode === "calendar"
         ? "#/focus/calendar"
-        : `#/focus/${route.focusSegment}`
+        : route.focusMode === "routines"
+          ? "#/focus/routines"
+          : `#/focus/${route.focusSegment}`
       : isBlueprintMap
         ? "#/explore/space/map"
         : route.pillar === "explore"
@@ -342,6 +284,17 @@ export function parseHashRoute(
         graphFocusId: null,
         graphMode: null,
       };
+    } else if (segmentCandidate === "routines") {
+      route = {
+        pillar: "focus",
+        focusMode: "routines",
+        focusSegment: "do-now",
+        calendarStart: null,
+        explorePerspective: fallbackExplore,
+        inspectId,
+        graphFocusId: null,
+        graphMode: null,
+      };
     } else if (segmentCandidate !== undefined && isFocusSegment(segmentCandidate)) {
       route = {
         pillar: "focus",
@@ -415,10 +368,6 @@ export function parseHashRoute(
     route,
     needsNormalization: rawHash !== canonical,
   };
-}
-
-function buildSubpathSafeUrl(hash: string): string {
-  return `${window.location.pathname}${window.location.search}${hash}`;
 }
 
 function readHistoryState(state: unknown): RouterHistoryState | null {
@@ -966,6 +915,43 @@ export function useHashRouter(): UseHashRouterResult {
     [commitRoute],
   );
 
+  const navigateFocusRoutines = useCallback(
+    (options?: NavigateToRoutinesOptions) => {
+      const current = stateRef.current;
+      const hasInspect = options?.inspectId !== undefined;
+      const nextInspectId = hasInspect ? (options.inspectId ?? null) : current.route.inspectId;
+      const nextDrawerStack: readonly EntityId[] = hasInspect
+        ? nextInspectId !== null
+          ? [nextInspectId]
+          : []
+        : current.drawerStack;
+      const usePush = options?.push !== false;
+      const nextRoute: AppRoute = {
+        ...current.route,
+        pillar: "focus",
+        focusMode: "routines",
+        calendarStart: null,
+        inspectId: nextInspectId,
+      };
+      if (
+        routesEqual(nextRoute, current.route) &&
+        arraysEqual(nextDrawerStack, current.drawerStack)
+      ) {
+        return;
+      }
+      const nextDepth = usePush && hasInspect && nextInspectId !== null ? 1 : 0;
+      commitRoute(
+        nextRoute,
+        nextDrawerStack,
+        current.graphFocusStack,
+        usePush ? "push" : "replace",
+        nextDepth,
+        0,
+      );
+    },
+    [commitRoute],
+  );
+
   const setCalendarStart = useCallback(
     (start: IsoDate | null, options?: { readonly replace?: boolean }) => {
       const current = stateRef.current;
@@ -1407,6 +1393,7 @@ export function useHashRouter(): UseHashRouterResult {
     navigateFocusSegment,
     navigateFocusQueues,
     navigateFocusCalendar,
+    navigateFocusRoutines,
     setCalendarStart,
     navigateExplorePerspective,
     navigateToBlueprintMap,
