@@ -249,10 +249,43 @@ async function waitFor(predicate: () => boolean, maxAttempts = 200): Promise<voi
 }
 
 async function waitUntilSettled(coordinator: SyncCoordinator): Promise<void> {
-  await waitFor(() => {
+  const isSettled = (): boolean => {
     const status = coordinator.getSnapshot().status;
     return status !== "connecting" && status !== "syncing";
-  });
+  };
+  if (!isSettled()) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        unsubscribe();
+        resolve();
+      };
+      const unsubscribe = coordinator.subscribe(() => {
+        if (isSettled()) {
+          finish();
+        }
+      });
+      if (isSettled()) {
+        finish();
+        return;
+      }
+      void (async () => {
+        for (let i = 0; i < 2000 && !settled; i += 1) {
+          if (isSettled()) {
+            finish();
+            return;
+          }
+          await yieldMacrotask();
+        }
+        finish();
+      })();
+    });
+  }
+  await yieldMacrotask();
 }
 
 describe("SyncCoordinator", () => {
