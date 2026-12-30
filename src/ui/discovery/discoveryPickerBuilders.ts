@@ -35,7 +35,7 @@ export function sameIdOrderInsensitive(a: readonly string[], b: readonly string[
   return true;
 }
 
-export function statusDisplayLabel(status: string): string {
+function statusDisplayLabel(status: string): string {
   switch (status) {
     case "todo":
       return "To Do";

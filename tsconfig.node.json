@@ -25,6 +25,7 @@
     "tests/**/*.ts",
     "src/test/domainBoundary.test.ts",
     "src/test/designSystemBoundary.test.ts",
-    "src/test/ciConfigBoundary.test.ts"
+    "src/test/ciConfigBoundary.test.ts",
+    "src/test/architectureGuardrails.test.ts"
   ]
 }

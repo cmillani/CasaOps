@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/domain/index.ts",
+    "src/storage/index.ts",
+    "src/test/setup.ts",
+    "src/test/pwaRegisterStub.ts",
+    "scripts/**/*.mjs"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "e2e/**/*.ts", "tests/**/*.ts", "scripts/**/*.mjs"],
+  "ignore": [".agents/**"],
+  "ignoreDependencies": ["jscpd"],
+  "rules": {
+    "types": "off",
+    "duplicates": "off"
+  }
+}

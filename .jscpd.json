@@ -1,0 +1,14 @@
+{
+  "threshold": 0,
+  "minLines": 50,
+  "minTokens": 250,
+  "path": ["src"],
+  "ignore": [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/*.css",
+    "**/sampleHousehold.ts",
+    "**/sampleBlueprintImages.ts"
+  ],
+  "reporters": ["console"]
+}

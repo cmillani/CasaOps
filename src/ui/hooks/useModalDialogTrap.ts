@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useRef } from "react";
 
-export const MODAL_FOCUSABLE_SELECTOR = [
+const MODAL_FOCUSABLE_SELECTOR = [
   "a[href]",
   "area[href]",
   "button:not([disabled])",
@@ -11,7 +11,7 @@ export const MODAL_FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
-export function getFocusableElements(container: HTMLElement): HTMLElement[] {
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR));
 }
 

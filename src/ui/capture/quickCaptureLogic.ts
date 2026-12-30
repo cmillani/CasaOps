@@ -85,7 +85,7 @@ export function makeInheritedKey(kind: InheritedContextKeyKind, id: EntityId): s
   return `${kind}:${id}`;
 }
 
-export function getDefaultTurnForContext(
+function getDefaultTurnForContext(
   context: CaptureContext,
   entityType: CaptureEntityType,
 ): GateBallInCourt {
