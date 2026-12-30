@@ -572,6 +572,9 @@ describe("BlueprintEditOverlay mobile ergonomics (#146, #100)", () => {
       clientX: 100,
       clientY: 400,
     });
+    expect(
+      screen.getByRole("group", { name: /Selected corner precision controls/i }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Corner 5 of 5")).toBeInTheDocument();
 
     // Simulate Undo shrinking polygon from 5 vertices back to 4
@@ -594,7 +597,7 @@ describe("BlueprintEditOverlay mobile ergonomics (#146, #100)", () => {
     );
 
     expect(
-      screen.queryByRole("group", { name: /Selected corner controls/i }),
+      screen.queryByRole("group", { name: /Selected corner precision controls/i }),
     ).not.toBeInTheDocument();
   });
 });
