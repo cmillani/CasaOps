@@ -730,7 +730,7 @@ export function EntityInspectionDrawer({
   useModalDialogTrap({
     containerRef: drawerRef,
     enabled: entityId !== null,
-    suspended: activePicker !== null,
+    suspended: activePicker !== null || hasHigherModalOpen,
     trapTab: !isDesktop,
     initialFocus: "none",
     restoreFocus: false,

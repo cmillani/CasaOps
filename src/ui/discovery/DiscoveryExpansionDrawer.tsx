@@ -184,9 +184,7 @@ export function DiscoveryExpansionDrawer(
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState<boolean>(false);
 
-  // Refs for stable capture-phase Escape handler
-  const activePickerRef = useRef<ActivePickerState | null>(null);
-  activePickerRef.current = activePicker;
+  // Ref for stable capture-phase Escape handler
   const showDiscardConfirmRef = useRef<boolean>(false);
   showDiscardConfirmRef.current = showDiscardConfirm;
 

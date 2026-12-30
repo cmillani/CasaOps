@@ -159,17 +159,110 @@ describe("useModalDialogTrap", () => {
     expect(onKeyDown).toHaveBeenCalledTimes(1);
   });
 
-  it("stops Escape propagation in capture mode so underlying listeners do not fire", () => {
+  it("stops Escape propagation in capture mode so underlying listeners do not fire (including when escapeDisabled)", () => {
     const outerListener = vi.fn();
     window.addEventListener("keydown", outerListener);
     try {
       const onEscape = vi.fn();
-      render(<ModalHarness initialOpen capture onEscape={onEscape} />);
+      const { rerender } = render(
+        <ModalHarness initialOpen capture escapeDisabled onEscape={onEscape} />,
+      );
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onEscape).not.toHaveBeenCalled();
+      expect(outerListener).not.toHaveBeenCalled();
+
+      rerender(<ModalHarness initialOpen capture escapeDisabled={false} onEscape={onEscape} />);
       fireEvent.keyDown(window, { key: "Escape" });
       expect(onEscape).toHaveBeenCalledTimes(1);
       expect(outerListener).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("keydown", outerListener);
     }
+  });
+
+  it("re-runs initial focus on focusResetKey without overwriting saved opener focus and forwards preventScroll", () => {
+    function ModeModal({ mode }: { readonly mode: string }): React.JSX.Element {
+      const [open, setOpen] = useState(false);
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      useModalDialogTrap({
+        containerRef,
+        enabled: open,
+        initialFocus: "container",
+        preventScroll: true,
+        focusResetKey: mode,
+        onEscape: () => setOpen(false),
+      });
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Launch
+          </button>
+          {open && (
+            <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1}>
+              <button type="button">Inner {mode}</button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const { rerender } = render(<ModeModal mode="step-1" />);
+    const launcher = screen.getByRole("button", { name: "Launch" });
+    launcher.focus();
+    fireEvent.click(launcher);
+
+    const dialog = screen.getByRole("dialog");
+    const focusSpy = vi.spyOn(dialog, "focus");
+    const innerBtn = screen.getByRole("button", { name: "Inner step-1" });
+    innerBtn.focus();
+    expect(document.activeElement).toBe(innerBtn);
+
+    rerender(<ModeModal mode="step-2" />);
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+    expect(document.activeElement).toBe(dialog);
+
+    // Closing still restores focus to original launcher, not innerBtn
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(launcher);
+  });
+
+  it("does not hijack Tab focus from a higher sibling modal dialog", () => {
+    function StackedHarness(): React.JSX.Element {
+      const lowerRef = useRef<HTMLDivElement | null>(null);
+      const upperRef = useRef<HTMLDivElement | null>(null);
+      useModalDialogTrap({
+        containerRef: lowerRef,
+        enabled: true,
+        initialFocus: "none",
+        restoreFocus: false,
+        capture: false,
+      });
+      useModalDialogTrap({
+        containerRef: upperRef,
+        enabled: true,
+      });
+      return (
+        <>
+          <div ref={lowerRef} role="dialog" aria-modal="true" tabIndex={-1}>
+            <button type="button">Lower Button</button>
+          </div>
+          <div ref={upperRef} role="dialog" aria-modal="true" tabIndex={-1}>
+            <button type="button">Upper First</button>
+            <button type="button">Upper Last</button>
+          </div>
+        </>
+      );
+    }
+
+    render(<StackedHarness />);
+    const upperFirst = screen.getByRole("button", { name: "Upper First" });
+    const upperLast = screen.getByRole("button", { name: "Upper Last" });
+    expect(document.activeElement).toBe(upperFirst);
+
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(upperLast);
+
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(upperFirst);
   });
 });

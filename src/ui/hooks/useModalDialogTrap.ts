@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 
 export const MODAL_FOCUSABLE_SELECTOR = [
   "a[href]",
-  "[href]",
+  "area[href]",
   "button:not([disabled])",
   "input:not([disabled])",
   "select:not([disabled])",
@@ -148,19 +148,29 @@ export function useModalDialogTrap({
       }
 
       if (event.key === "Escape") {
-        if (!escapeDisabledRef.current && onEscapeRef.current !== undefined) {
+        if (onEscapeRef.current !== undefined || escapeDisabledRef.current) {
           event.preventDefault();
           if (capture) {
             event.stopPropagation();
             event.stopImmediatePropagation();
           }
-          onEscapeRef.current();
+          if (!escapeDisabledRef.current) {
+            onEscapeRef.current?.();
+          }
         }
         return;
       }
 
       if (event.key === "Tab" && trapTabRef.current && containerRef.current !== null) {
         const container = containerRef.current;
+        const active = document.activeElement;
+        const activeModal =
+          active instanceof HTMLElement
+            ? active.closest('[role="dialog"][aria-modal="true"]')
+            : null;
+        if (activeModal !== null && activeModal !== container && !container.contains(activeModal)) {
+          return;
+        }
         const focusables = getFocusableElements(container);
         if (focusables.length === 0) {
           event.preventDefault();
@@ -172,7 +182,6 @@ export function useModalDialogTrap({
         if (first === undefined || last === undefined) {
           return;
         }
-        const active = document.activeElement;
         const activeInside = active !== null && container.contains(active);
 
         if (!activeInside) {

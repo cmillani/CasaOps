@@ -481,9 +481,6 @@ function QuickCaptureDrawerContent({
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
 
-  const activePickerRef = useRef(activePicker);
-  activePickerRef.current = activePicker;
-
   const pendingDismissRef = useRef(pendingDismiss);
   pendingDismissRef.current = pendingDismiss;
 
