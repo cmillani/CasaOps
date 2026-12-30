@@ -20,7 +20,7 @@
     var(--space-4) +
     var(--space-2)
   );
-  max-height: 36dvh;
+  max-height: 28dvh;
   display: flex;
   flex-direction: column;
   background: var(--color-surface-elevated);

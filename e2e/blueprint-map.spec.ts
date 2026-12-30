@@ -446,4 +446,65 @@ test.describe("Blueprint Map E2E: Fly-To, Import, Perf Probe, Reduced Motion & A
     await page.getByRole("button", { name: /Kitchen,/i }).click();
     await expect(page.locator('[data-label-kind="component"]').first()).toBeVisible();
   });
+
+  test("[mobile 360x800] Edit mode supports corner precision bar, edge midpoint insert, Snap toggle, and Rectangle room drawing (#146, #100)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await bootSampleAndOpenMap(page);
+
+    const mapModes = page.getByRole("tablist", { name: "Map mode" });
+    await mapModes.getByRole("tab", { name: "Edit" }).click();
+
+    await expect(page.getByRole("button", { name: /Snap: On/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rectangle" })).toBeVisible();
+
+    // Select Kitchen region in Edit mode -> shows both corner handles and edge midpoint handles
+    await page.getByTestId("edit-region-sample_region_kitchen").dispatchEvent("pointerdown", {
+      pointerId: 1,
+      button: 0,
+      bubbles: true,
+    });
+    await expect(page.getByTestId("vertex-handle-0")).toBeVisible();
+    await expect(page.getByTestId("edge-handle-0")).toBeVisible();
+
+    // Tap corner 0 -> opens precision corner bar with nudge & remove buttons
+    await page.getByTestId("vertex-handle-0").dispatchEvent("pointerdown", {
+      pointerId: 2,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      bubbles: true,
+    });
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new PointerEvent("pointerup", {
+          pointerId: 2,
+          pointerType: "touch",
+          clientX: 100,
+          clientY: 100,
+          bubbles: true,
+        }),
+      );
+    });
+    await expect(page.getByTestId("blueprint-vertex-bar")).toBeVisible();
+    await page.getByRole("button", { name: "Nudge corner right" }).click();
+
+    // Switch to Rectangle shape and draw a new room via two taps on the edit SVG
+    await page.getByRole("button", { name: "Rectangle" }).click();
+    await page.getByRole("button", { name: /Draw room/i }).click();
+    const svg = page.getByTestId("blueprint-edit-svg");
+    await svg.scrollIntoViewIfNeeded();
+    const box = await svg.boundingBox();
+    expect(box).not.toBeNull();
+    if (box === null) return;
+
+    await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.25);
+    await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.48);
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByLabel(/Room label/i).fill("Sunroom");
+    await page.getByRole("button", { name: /Leave unbound/i }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+  });
 });

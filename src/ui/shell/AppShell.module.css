@@ -456,6 +456,10 @@
   cursor: not-allowed;
 }
 
+:global(:has([data-blueprint-edit="true"])) .fab {
+  display: none;
+}
+
 .skeletonWrap {
   max-width: 720px;
   margin: var(--space-4) auto;

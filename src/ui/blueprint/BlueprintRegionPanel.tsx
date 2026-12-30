@@ -1070,7 +1070,7 @@ export function BlueprintRegionPanel({
             renderUnmappedTab()
           ) : selectedRegion === undefined ? (
             <p className={styles.emptyText}>
-              Select a room or component on the map to inspect its work.
+              Select a room or component on the map to inspect its work or edit its shape.
             </p>
           ) : selectedRegion.kind === "room" ? (
             renderRoomDetails(selectedRegion)
