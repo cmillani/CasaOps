@@ -42,7 +42,7 @@ export function CaptureRecurrenceSection({
     draft.recurrence !== null && draft.alreadyDoneToday && !blockedByRenovation
       ? (() => {
           const res = computeNextRecurrenceDate(draft.recurrence, {
-            scheduled_date: draft.scheduledDate,
+            scheduled_date: null,
             action_date: today,
             action: "complete",
           });
@@ -62,7 +62,7 @@ export function CaptureRecurrenceSection({
         <div className={styles.inlinePickerPanel}>
           <RecurrencePicker
             value={draft.recurrence}
-            scheduledDate={draft.scheduledDate}
+            scheduledDate={draft.isScheduledDateCustom ? draft.scheduledDate : null}
             today={today}
             onChange={(nextRule) => {
               setDraft((prev) => setDraftRecurrence(prev, nextRule, graph, today));

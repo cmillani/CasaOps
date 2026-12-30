@@ -62,6 +62,7 @@ export function InspectorRecurringBanner({
     setInlineMode("none");
     setDoneOn(today);
     setNoteDraft("");
+    setInitialDateDraft(today);
     setCatchUpMode(null);
   }, [task.id, today]);
 
@@ -96,6 +97,12 @@ export function InspectorRecurringBanner({
     dueClass = `${styles.duePill} ${styles.duePillNeutral}`;
   } else if (isRetired) {
     dueLabel = "Retired";
+    dueClass = `${styles.duePill} ${styles.duePillNeutral}`;
+  } else if (isBlocked) {
+    dueLabel =
+      task.scheduled_date !== null
+        ? `Blocked · ${formatShortDate(task.scheduled_date, today)}`
+        : "Waiting on renovation";
     dueClass = `${styles.duePill} ${styles.duePillNeutral}`;
   } else if (task.scheduled_date === null) {
     dueLabel = "Needs due date";

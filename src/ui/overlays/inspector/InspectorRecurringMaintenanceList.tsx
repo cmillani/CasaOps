@@ -154,7 +154,7 @@ export function InspectorRecurringMaintenanceList({
         <h3 className={drawerStyles.sectionTitle}>Recurring Maintenance</h3>
         <button type="button" className={drawerStyles.compactButton} onClick={handleAddRoutine}>
           <Plus size={14} aria-hidden="true" />
-          <span>+ Add Routine</span>
+          <span>Add Routine</span>
         </button>
       </div>
 

@@ -1036,5 +1036,41 @@ describe("quickCaptureLogic", () => {
       expect(reconciled.draft.fixtureIds).toEqual([]);
       expect(reconciled.detachedLabels).toEqual(['Fixture "HVAC Unit"']);
     });
+
+    it("snaps fixed_calendar anchor_date to auto-computed first due date when switching from Monthly (after done) to Every 2 months on the 5th", () => {
+      const fx = buildFixtureGraph();
+      const base = createInitialCaptureDraft({}, fx.graph, TODAY);
+
+      const monthlyAfterDone = setDraftRecurrence(
+        base,
+        { mode: "after_completion", interval: 1, unit: "month" },
+        fx.graph,
+        TODAY,
+      );
+      expect(monthlyAfterDone.scheduledDate).toBe("2026-04-10");
+      expect(monthlyAfterDone.isScheduledDateCustom).toBe(false);
+
+      const biMonthlyOnFifth = setDraftRecurrence(
+        monthlyAfterDone,
+        {
+          mode: "fixed_calendar",
+          interval: 2,
+          unit: "month",
+          day_of_month: 5,
+          anchor_date: "2026-04-10",
+        },
+        fx.graph,
+        TODAY,
+      );
+
+      expect(biMonthlyOnFifth.scheduledDate).toBe("2026-05-05");
+      expect(biMonthlyOnFifth.recurrence).toEqual({
+        mode: "fixed_calendar",
+        interval: 2,
+        unit: "month",
+        day_of_month: 5,
+        anchor_date: "2026-05-05",
+      });
+    });
   });
 });

@@ -2660,14 +2660,38 @@ describe("EntityInspectionDrawer", () => {
     expect(resumeOrReopenRoutine).toHaveBeenLastCalledWith("tk_paused", "2026-03-20");
     unmountRetired();
 
-    // Blocked routine disables Mark done & Skip cycle
+    // Blocked dateless routine disables Mark done & Skip cycle and shows calm Waiting on renovation badge (never Needs due date)
     const dlOpen = createDeliverable(graph, { id: "dl_open", title: "Replace roof" }, ctx);
     if (!dlOpen.ok) throw new Error(dlOpen.error.message);
     const depOpen = addDependency(dlOpen.value.graph, "tk_needs", "dl_open");
     if (!depOpen.ok) throw new Error(depOpen.error.message);
-    renderDrawer({ graph: depOpen.value.graph, drawerStack: ["tk_needs"] });
+    const { unmount: unmountBlockedDateless } = renderDrawer({
+      graph: depOpen.value.graph,
+      drawerStack: ["tk_needs"],
+    });
     expect(screen.getByRole("button", { name: /^Mark done$/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^Skip cycle$/i })).toBeDisabled();
+    expect(screen.getByText("Waiting on renovation")).toBeInTheDocument();
+    expect(screen.queryByText("Needs due date")).not.toBeInTheDocument();
+    unmountBlockedDateless();
+
+    // Blocked past-dated routine shows neutral Blocked · Mar 20 badge (never Overdue Xd)
+    const tkBlockedPast = createTask(
+      dlOpen.value.graph,
+      {
+        id: "tk_blocked_past",
+        title: "Seal roof vents",
+        scheduled_date: "2026-03-20",
+        recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+      },
+      ctx,
+    );
+    if (!tkBlockedPast.ok) throw new Error(tkBlockedPast.error.message);
+    const depPast = addDependency(tkBlockedPast.value.graph, "tk_blocked_past", "dl_open");
+    if (!depPast.ok) throw new Error(depPast.error.message);
+    renderDrawer({ graph: depPast.value.graph, drawerStack: ["tk_blocked_past"] });
+    expect(screen.getByText("Blocked · Mar 20")).toBeInTheDocument();
+    expect(screen.queryByText(/Overdue/i)).not.toBeInTheDocument();
   });
 
   it("recurring Task Detail: shows inline mobile-safe Repeat ineligibility reasons, Scheduled Date rules, Target Fixtures + Show on Map, and persistent Maintenance History", async () => {
@@ -2980,7 +3004,7 @@ describe("EntityInspectionDrawer", () => {
     expect(within(spaceMaint).queryByText("Old water softener salt")).not.toBeInTheDocument();
     await user.click(within(spaceMaint).getByRole("button", { name: /Show retired \(1\)/i }));
     expect(within(spaceMaint).getByText("Old water softener salt")).toBeInTheDocument();
-    await user.click(within(spaceMaint).getByRole("button", { name: /\+ Add Routine/i }));
+    await user.click(within(spaceMaint).getByRole("button", { name: /^Add Routine$/i }));
     expect(openCapture).toHaveBeenCalledWith(
       expect.objectContaining({
         initialEntityType: "task",
@@ -2998,7 +3022,7 @@ describe("EntityInspectionDrawer", () => {
     });
     const fixtureMaint = screen.getByRole("region", { name: "Recurring Maintenance" });
     expect(within(fixtureMaint).getByText("Replace fridge filter")).toBeInTheDocument();
-    await user.click(within(fixtureMaint).getByRole("button", { name: /\+ Add Routine/i }));
+    await user.click(within(fixtureMaint).getByRole("button", { name: /^Add Routine$/i }));
     expect(openCapture).toHaveBeenLastCalledWith(
       expect.objectContaining({
         initialEntityType: "task",
@@ -3022,7 +3046,7 @@ describe("EntityInspectionDrawer", () => {
       within(bundleMaint).getByRole("button", { name: /Mark Replace fridge filter done/i }),
     );
     expect(completeRecurringTask).toHaveBeenCalledWith("tk_r_active");
-    await user.click(within(bundleMaint).getByRole("button", { name: /\+ Add Routine/i }));
+    await user.click(within(bundleMaint).getByRole("button", { name: /^Add Routine$/i }));
     expect(openCapture).toHaveBeenLastCalledWith(
       expect.objectContaining({
         initialEntityType: "task",

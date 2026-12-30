@@ -269,9 +269,13 @@ export function setDraftRecurrence(
   const nextScheduledDate = draft.isScheduledDateCustom
     ? draft.scheduledDate
     : computeAutoRecurrenceDate(nextRule, graph, draft.blockedByIds, today);
+  const normalizedRule: RecurrenceRule =
+    !draft.isScheduledDateCustom && nextRule.mode === "fixed_calendar" && nextScheduledDate !== null
+      ? { ...nextRule, anchor_date: nextScheduledDate }
+      : nextRule;
   return {
     ...draft,
-    recurrence: nextRule,
+    recurrence: normalizedRule,
     scheduledDate: nextScheduledDate,
     alreadyDoneToday: blocked ? false : draft.alreadyDoneToday,
     initialCompletionNote: blocked ? "" : draft.initialCompletionNote,

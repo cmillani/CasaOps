@@ -1109,4 +1109,39 @@ describe("QuickCaptureDrawer", () => {
     expect(screen.getByRole("button", { name: /Type: DIY/i })).toBeInTheDocument();
     expect(screen.getByText(/Fixture: Fridge · Kitchen/i)).toBeInTheDocument();
   });
+
+  it("AC-4 regression: Already done today? preview matches persisted scheduled_date for a future fixed_calendar rule", async () => {
+    const user = userEvent.setup();
+    const { getApp } = await renderWithProvider({
+      initialContext: {
+        initialEntityType: "task",
+        initialRecurrence: {
+          mode: "fixed_calendar",
+          interval: 1,
+          unit: "year",
+          month: 10,
+          day_of_month: 15,
+          anchor_date: "2026-10-15",
+        },
+      },
+      isDesktop: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
+    await user.type(screen.getByLabelText(/^Title/i), "Flush outdoor spigots");
+
+    // Today is 2026-04-10, rule is Yearly on Oct 15 -> preview & persisted date must both be Oct 15 (2026-10-15)
+    await user.click(screen.getByLabelText(/Already done today\?/i));
+    expect(screen.getByText(/Logs done today · Next due Oct 15/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    const created = Object.values(getApp().graph.tasks).find(
+      (t) => t.title === "Flush outdoor spigots",
+    );
+    expect(created?.scheduled_date).toBe("2026-10-15");
+  });
 });
