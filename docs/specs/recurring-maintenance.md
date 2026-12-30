@@ -158,13 +158,13 @@ Rules for `TARGETS`:
    - Adding `FULFILLS(taskId, deliverableId)` when `taskId` has ≥ 1 `TARGETS` edge fails with `INVALID_EDGE_ENDPOINT` (*"Remove direct fixture links before linking this task to a renovation deliverable."*).
 3. **Never propagates blocking or enters $G_{\text{prec}}$.**
 4. **Read-only spatial inheritance:**
-   - A `Task` targeting `Fixture` `F` inherits read-only spatial context from `F.space_id` across `Space` filtering (`filterMatching.ts`), `Space` reference-spec inheritance (`queries.ts`), `SpaceRollup` maintenance counters (§2.6), `Calendar` `space_id` filtering, `Routines` `space_id` filtering, and `Blueprint` region resolution (`getEntityRegions` in `src/domain/blueprint/queries.ts`) — without duplicating `IN_SPACE` edges.
+   - A `Task` targeting `Fixture` `F` inherits read-only spatial context from `F.space_id` across `Space` filtering (`src/domain/derive/filterMatching.ts`), `Space` reference-spec inheritance (`src/domain/derive/queries.ts`, adding `SpaceSpecSource` variant `"targeted_fixture"` evaluated at Tier 1 alongside `"direct_space"`), `SpaceRollup` maintenance counters (§2.6), `Calendar` `space_id` filtering, `Routines` `space_id` filtering, and `Blueprint` region resolution (`getEntityRegions` in `src/domain/blueprint/queries.ts`) — without duplicating `IN_SPACE` edges.
 5. **Room preservation on `Fixture` deletion (`deleteEntity` in `src/domain/mutations/delete.ts`):**
-   - When deleting `Fixture F`, before stripping `TARGETS(*, F.id)`: for every `Task` (`taskId`) that targeted `F` and does **not** already have `IN_SPACE(taskId, F.space_id)` or another surviving `TARGETS` edge to a `Fixture` in `F.space_id`, automatically materialize `IN_SPACE(taskId, F.space_id)`. This ensures active, paused, and retired maintenance routines (e.g., *"Service Old Boiler"*) retain their room context cleanly when an old fixture is removed! (`Deliverable` delete cascade semantics from `#84` remain unchanged.)
+   - When deleting `Fixture F`, before stripping `TARGETS(*, F.id)`: compute `fallbackSpaceId = !deletedSet.has(F.space_id) ? F.space_id : (options.move_items_to && !deletedSet.has(options.move_items_to) ? options.move_items_to : null)`. When `fallbackSpaceId !== null`, for every surviving `Task` (`taskId`, not in `deletedSet`) that targeted `F` and does **not** already have `IN_SPACE(taskId, fallbackSpaceId)` or another surviving `TARGETS` edge to a `Fixture` in `fallbackSpaceId`, automatically materialize `IN_SPACE(taskId, fallbackSpaceId)`. This ensures active, paused, and retired maintenance routines (e.g., *"Service Old Boiler"*) retain their room context when an old fixture is removed, without ever writing dangling `IN_SPACE` edges during a `Space` cascade deletion (`{ fixtures_policy: "delete" }`)! (`Deliverable` delete cascade semantics from `#84` remain unchanged.)
 
 ### 2.3 Recurring `Task` Structural & Lifecycle Invariants
 
-Enforced uniformly across `validateGraph`, `createTask`, `updateTask`, `transitionStatus`, edge mutations, `reparentTask`, `checkCandidateEdge`, and `expandDiscovery`:
+Add `"RECURRING_TASK_GRAPH_CONFLICT"` to `DomainErrorCode` in `src/domain/types.ts`. Enforced uniformly across `validateGraph`, `createTask`, `updateTask`, `transitionStatus`, edge mutations, `reparentTask`, `checkCandidateEdge`, and `expandDiscovery`:
 
 | # | Invariant | Error Code | Rationale |
 | :--- | :--- | :--- | :--- |
@@ -373,16 +373,16 @@ export function revertLatestRecurringOccurrence(
 ```ts
 export type RecurringUrgency =
   | "needs_schedule" // Active unblocked recurring task with scheduled_date === null (e.g., just unblocked from renovation)
-  | "overdue"        // scheduled_date < today
-  | "due_today"      // scheduled_date === today
-  | "coming_up"      // today < scheduled_date <= addIsoDays(today, 7)
-  | "far_future";    // scheduled_date > addIsoDays(today, 7)
+  | "overdue"        // Active unblocked recurring task with scheduled_date < today
+  | "due_today"      // Active unblocked recurring task with scheduled_date === today
+  | "coming_up"      // Active unblocked recurring task with today < scheduled_date <= addIsoDays(today, 7)
+  | "far_future";    // Active unblocked recurring task with scheduled_date > addIsoDays(today, 7)
 
 export interface DerivedTaskState extends DerivedBlockableBase {
   // ...existing fields...
   readonly is_recurring: boolean;
-  readonly is_within_recurring_lead_window: boolean; // true iff is_recurring && (scheduled_date === null || scheduled_date <= addIsoDays(today, 7))
-  readonly recurring_urgency: RecurringUrgency | null; // null if !is_recurring
+  readonly is_within_recurring_lead_window: boolean; // true iff is_recurring && status ∈ {"todo", "in_progress"} && !is_blocked && (scheduled_date === null || scheduled_date <= addIsoDays(today, 7))
+  readonly recurring_urgency: RecurringUrgency | null; // null whenever !is_recurring || status ∈ {"deferred", "canceled"} || is_blocked
   readonly last_completed_on: IsoDate | null;         // latest occurrence_completed.completed_on from graph.timeline (computed even after converting to one-time!)
   readonly occurrence_completion_count: number;       // total occurrence_completed events for this task (computed even after converting to one-time!)
   readonly has_occurrence_history: boolean;           // true iff >= 1 occurrence_completed or occurrence_skipped timeline entry exists
@@ -452,7 +452,7 @@ export interface RoutineRow {
   readonly primary_blocker_title: string | null;
   readonly primary_blocker_id: EntityId | null;
   readonly resolved_prerequisite_titles: readonly string[]; // Titles of resolved outgoing DEPENDS_ON targets (supports "Ready — <Prereq> finished" on needs_schedule rows)
-  readonly recurring_urgency: RecurringUrgency;
+  readonly recurring_urgency: RecurringUrgency | null; // null whenever status ∈ {"deferred", "canceled"} || is_blocked (matches DerivedTaskState.recurring_urgency)
   readonly days_until_due: number | null; // negative when overdue, 0 when today, >0 when upcoming, null if dateless
   readonly last_completed_on: IsoDate | null;
   readonly occurrence_completion_count: number;
@@ -473,7 +473,7 @@ export interface RoutinesViewModel {
   readonly total_unfiltered_active_count: number;         // Active + blocked + paused
 }
 ```
-*Search note:* When `filters.query` is non-empty, `buildRoutinesViewModel` also searches `retired` routines—matching `title`, `description`, `reference_specs` (`label` and `value`), linked entity names, and `occurrence_completed` / `occurrence_skipped` `event.note` text—and surfaces matching retired rows in a clearly labeled **`Retired (matches search)`** group even if `Show retired` wasn't toggled on first! Likewise, `filterMatching.ts` indexes `reference_specs` (`label` and `value`) and occurrence `event.note` text in `Explore → Tasks` search.
+*Search note:* When `filters.query` is non-empty, `buildRoutinesViewModel` also searches `retired` routines—matching `title`, `description`, `reference_specs` (`label` and `value`), linked entity names, and `occurrence_completed` / `occurrence_skipped` `event.note` text—and surfaces matching retired rows in a clearly labeled **`Retired (matches search)`** group even if `Show retired` wasn't toggled on first! To keep text search DRY and pure, extract a shared pure helper `matchesTaskSearchQuery` in `src/domain/derive/filterMatching.ts` (indexing `title`, `description`, `reference_specs` `label`/`value`, linked entity names, and occurrence `event.note`) consumed by both `buildRoutinesViewModel` and `Explore → Tasks` (`src/ui/explore/TaskExplorerView.tsx`).
 
 #### 5. `Calendar` & `Reminders` Integration (`src/domain/calendar.ts`, `src/domain/reminders.ts`)
 - **Active recurring tasks:** Project onto `Calendar` and `evaluateReminders` via `Task.scheduled_date` and `Task.follow_up_date`.
@@ -490,6 +490,8 @@ export interface RoutinesViewModel {
 - **Calendar `space_id` filter:** Matches tasks via inherited `TARGETS → Fixture.space_id` automatically.
 
 #### 6. Blueprint Map Integration (`src/domain/blueprint/`)
+- **Uniform `TARGETS` `entity_id` contract across mutations & Blueprint linking:**
+  - Migrate `addTargets(graph, entityId, fixtureId)` and `removeTargets(graph, entityId, fixtureId)` (`src/domain/mutations/edges.ts`), `MapLinkResolution` (`{ action: "add_targets", entity_id, fixture_id }` for both `Deliverable` and recurring `Task`), and `applyMapLink` (`{ kind: "targets", entity_id, fixture_id }` in `src/domain/blueprint/link.ts`) from `deliverable_id` to `entity_id`.
 - **`resolveMapLink` (`src/domain/blueprint/link.ts`):**
   - Linking a **recurring `Task`** (`task.recurrence !== null`) to a confirmed Component region bound to `Fixture F`:
     - If `TARGETS(task.id, F.id)` exists → `{ action: "noop", reason: "already_linked" }`.
@@ -510,7 +512,9 @@ export interface RoutinesViewModel {
 - **Seed normalization (`src/domain/seedNormalization.ts`):**
   - Add `"recurrence"` to the `tasks` allowlist (optional, defaults to `null`), validating `anchor_date` on `fixed_calendar` rules and normalizing canonical weekday order (`mon..sun`).
   - Update `edges.targets` allowlist to `["entity_id", "fixture_id"]`.
-  - Allow `"occurrence_completed"` and `"occurrence_skipped"` variants (with `previous_scheduled_date: IsoDate | null` and optional `note`) in `timeline` normalization.
+  - Add exact `SYSTEM_EVENT_ALLOWLISTS` entries in `src/domain/seedNormalization.ts` so strict `copyAllowedFields` normalization preserves all occurrence recovery fields without `UNKNOWN_FIELD` stripping:
+    - `occurrence_completed`: `["type", "completed_on", "previous_scheduled_date", "next_scheduled_date", "previous_ball_in_court", "previous_follow_up_date", "note"]`
+    - `occurrence_skipped`: `["type", "skipped_on", "previous_scheduled_date", "next_scheduled_date", "previous_ball_in_court", "previous_follow_up_date", "note"]`
 - **Cloud Sync (`#15`, `src/domain/syncState.ts`):**
   - `computeGraphDiffSummary` automatically compares serialized `tasks` (including `recurrence`) and `edges.targets` (`entity_id`, `fixture_id`).
   - Older `v3` clients cleanly report `UNSUPPORTED_REMOTE_SCHEMA` when encountering a `v4` remote household.
