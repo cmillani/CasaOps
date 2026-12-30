@@ -4,6 +4,7 @@ import type {
   applyMapLink,
   BackupFreshnessState,
   BackupMetadata,
+  BatchRelationshipEdge,
   BulkWireGateToBundleOutput,
   BundleContactRole,
   BundleKind,
@@ -16,7 +17,6 @@ import type {
   DerivedGraphState,
   DomainError,
   EntityId,
-  ExecutionType,
   GateBallInCourt,
   IsoDate,
   IsoTimestamp,
@@ -25,7 +25,6 @@ import type {
   NormalizedPoint,
   PersistenceMode,
   PlannedBlueprintImport,
-  Priority,
   RegionKind,
   ReminderEvaluation,
   ReminderPreferences,
@@ -63,7 +62,6 @@ import type {
 } from "../capture/types";
 import type { ExploreUiSessionState } from "../explore/sessionState";
 import type { FocusUiSessionState } from "../focus/filters";
-import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
 import type { BrowserNotificationPermissionState } from "../reminders/ReminderSettingsPopover";
 import type {
   AppRoute,
@@ -660,25 +658,6 @@ export interface CasaOpsAppContextValue {
       readonly entityId: EntityId;
       readonly role?: BundleContactRole | null;
     };
-  }) => Promise<
-    | { readonly ok: true; readonly entityId: EntityId }
-    | { readonly ok: false; readonly message: string }
-  >;
-  readonly createFallbackEntity: (input: {
-    readonly entityType: "task" | "deliverable" | "gate";
-    readonly title: string;
-    readonly priority: Priority;
-    readonly executionType?: ExecutionType | null;
-    readonly ballInCourt?: GateBallInCourt;
-    readonly unlockDate?: IsoDate | null;
-    readonly fulfillsDeliverableId?: EntityId | null;
-    readonly parentTaskId?: EntityId | null;
-    readonly parentGateId?: EntityId | null;
-    readonly advancesGateId?: EntityId | null;
-    readonly spaceId?: EntityId | null;
-    readonly bundleId?: EntityId | null;
-    readonly contactId?: EntityId | null;
-    readonly dependsOnDeliverableId?: EntityId | null;
   }) => Promise<
     | { readonly ok: true; readonly entityId: EntityId }
     | { readonly ok: false; readonly message: string }

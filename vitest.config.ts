@@ -19,7 +19,6 @@ const UI_NODE_TESTS = [
   "src/ui/graph/layout.test.ts",
   "src/ui/graph/projection.test.ts",
   "src/ui/pickers/blockingImpactPreview.test.ts",
-  "src/ui/pickers/relationshipBatch.test.ts",
   "src/ui/precedence/cycleFormatting.test.ts",
   "src/ui/state/sampleHousehold.test.ts",
   "src/ui/timeline/timelineFormatting.test.ts",

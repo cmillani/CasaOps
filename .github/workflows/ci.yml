@@ -109,7 +109,7 @@ jobs:
         run: npm ci
 
       - name: Build static PWA for E2E
-        run: npm run build
+        run: npm run build:e2e
 
       - name: Real-browser UI invariants and WCAG contrast gate (Playwright)
         run: npx playwright test --shard=${{ matrix.shard }}/2

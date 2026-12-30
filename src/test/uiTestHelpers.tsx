@@ -291,7 +291,6 @@ export function createMockAppContext(
     createSpaceEntity: vi.fn(async () => ({ ok: true as const, entityId: "space_mock_1" })),
     createBundleEntity: vi.fn(async () => ({ ok: true as const, entityId: "bundle_mock_1" })),
     createContactEntity: vi.fn(async () => ({ ok: true as const, entityId: "contact_mock_1" })),
-    createFallbackEntity: vi.fn(async () => ({ ok: true as const, entityId: "entity_mock_1" })),
     undoLastAction: vi.fn(async () => true),
     loadSampleHousehold: vi.fn(async () => true),
     estimateBackupMediaExport: vi.fn(async () => null),

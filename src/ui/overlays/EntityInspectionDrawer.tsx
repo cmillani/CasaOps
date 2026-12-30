@@ -28,6 +28,7 @@ import {
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  type BatchRelationshipEdge,
   type BundleContactRole,
   type BundleKind,
   type CasaOpsGraph,
@@ -66,7 +67,6 @@ import {
   PRIORITY_LABELS,
 } from "../format/labels";
 import { getLiveStatusPill } from "../format/status";
-import type { BatchRelationshipEdge } from "../pickers/relationshipBatch";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ActivityTimelineSection } from "../timeline/ActivityTimelineSection";
 import styles from "./EntityInspectionDrawer.module.css";
