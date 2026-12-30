@@ -150,7 +150,7 @@ function buildFilterFixtureGraph() {
 }
 
 describe("filterMatching", () => {
-  it("expands selected spaces transitively and ignores unknown space IDs", () => {
+  it("expands selected spaces transitively and preserves unknown space IDs so filtering stays active", () => {
     const { graph } = buildFilterFixtureGraph();
     const index = createFilterMatchIndex(graph);
 
@@ -160,7 +160,9 @@ describe("filterMatching", () => {
     expect(expandSpaceFilterIds(graph, ["sp_kitchen"])).toEqual(
       new Set(["sp_kitchen", "sp_pantry"]),
     );
-    expect(expandSpaceFilterIds(graph, ["sp_missing"])).toEqual(new Set());
+    const missingSet = expandSpaceFilterIds(graph, ["sp_missing"], index);
+    expect(missingSet).toEqual(new Set(["sp_missing"]));
+    expect(matchesSpaceFilter(index, "dl_active", missingSet)).toBe(false);
   });
 
   it("matches spaces inclusively across deliverables, ancestor tasks' fulfilled deliverables, advancing tasks, and sub-gates", () => {

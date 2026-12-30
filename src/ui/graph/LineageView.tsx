@@ -4,17 +4,20 @@ import {
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
+  createFilterMatchIndex,
   type DerivedBlockableBase,
   type DerivedGraphState,
   type EntityId,
+  expandSpaceFilterIds,
   getNodeLineage,
   getOwnRecordValue,
   type IsoDate,
+  matchesBundleFilter,
+  matchesSpaceFilter,
   type Priority,
   parseIsoDateUtcMs,
 } from "../../domain";
 import { formatShortDate } from "../format/dates";
-import { expandSpaceIds, matchesBundleSet, matchesSpaceSet } from "./filters";
 import { computeFocusHighlight } from "./focus";
 import styles from "./LineageView.module.css";
 import { projectGraphCanvas } from "./projection";
@@ -499,22 +502,27 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
 
   // Space & Bundle membership helper for Focus… bottom sheet filtering (canonical parity with Map)
   const nodeMatchesSheetFilters = useMemo(() => {
-    const expandedSpaces = sheetSpaceId !== "" ? expandSpaceIds([sheetSpaceId], graph) : null;
+    const filterIndex =
+      sheetSpaceId !== "" || sheetBundleId !== "" ? createFilterMatchIndex(graph) : null;
+    const expandedSpaces =
+      sheetSpaceId !== "" && filterIndex !== null
+        ? expandSpaceFilterIds(graph, [sheetSpaceId], filterIndex)
+        : null;
     const bundleSet = sheetBundleId !== "" ? new Set<EntityId>([sheetBundleId]) : null;
     const spaceMemo = new Map<EntityId, boolean>();
     const bundleMemo = new Map<EntityId, boolean>();
 
     return (node: GraphNodeViewModel): boolean => {
+      if (filterIndex === null) {
+        return true;
+      }
       if (
         expandedSpaces !== null &&
-        !matchesSpaceSet(node.id, expandedSpaces, graph, new Set(), spaceMemo)
+        !matchesSpaceFilter(filterIndex, node.id, expandedSpaces, spaceMemo)
       ) {
         return false;
       }
-      if (
-        bundleSet !== null &&
-        !matchesBundleSet(node.id, bundleSet, graph, new Set(), bundleMemo)
-      ) {
+      if (bundleSet !== null && !matchesBundleFilter(filterIndex, node.id, bundleSet, bundleMemo)) {
         return false;
       }
       return true;

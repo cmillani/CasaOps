@@ -272,7 +272,7 @@ export interface CalendarViewModel {
    - `kind`: matches if `card.kinds.includes(kind)`.
    - `space_id`: uses canonical inclusive domain matching (`src/domain/derive/filterMatching.ts`) — expands the Space subtree and matches direct `IN_SPACE` or inherited ownership across ancestor `Task`s, non-canceled fulfilled `Deliverable`s, `Gate` `DEPENDS_ON` dependents, `Gate` `ADVANCES` tasks, and `Gate` sub-gates.
    - `bundle_id`: uses canonical inclusive domain matching (`src/domain/derive/filterMatching.ts`) — matches direct `IN_BUNDLE` or inherited membership across ancestor `Task`s, non-canceled fulfilled `Deliverable`s, `Gate` `DEPENDS_ON` dependents, `Gate` `ADVANCES` tasks, and `Gate` sub-gates.
-   - `contact_id`: matches direct `HAS_CONTACT` OR `Bundle` contact fallback (`task_contact_fallbacks`) on `Task`s, and direct `HAS_CONTACT` on `Gate`s.
+   - `contact_id`: uses canonical domain matching (`src/domain/derive/filterMatching.ts`) — matches direct non-rejected `HAS_CONTACT` OR `Bundle` contact fallback (`task_contact_fallbacks`) on `Task`s, and direct or ancestor umbrella `Gate` non-rejected `HAS_CONTACT` on `Gate`s.
    - `priority`: matches `card.effective_priority === priority`.
    - `conflicts_only`: matches `card.conflict !== null`.
    - `include_completed`: includes `done` tasks and `unlocked` gates in `days` only.

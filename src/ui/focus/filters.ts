@@ -443,11 +443,11 @@ export function filterDeferredEntries(
   graph: CasaOpsGraph,
   derived: DerivedGraphState,
 ): readonly DeferredQueueEntry[] {
-  const expandedSpaces = expandSpaceFilterIds(graph, filter.spaceIds);
+  const filterIndex = createFilterMatchIndex(graph);
+  const expandedSpaces = expandSpaceFilterIds(graph, filter.spaceIds, filterIndex);
   const bundleSet = new Set<EntityId>(filter.bundleIds);
   const contactSet = new Set<EntityId>(filter.contactIds);
   const prioritySet = new Set<Priority>(filter.priorities);
-  const filterIndex = createFilterMatchIndex(graph);
   const spaceMemo = new Map<EntityId, boolean>();
   const bundleMemo = new Map<EntityId, boolean>();
 

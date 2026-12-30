@@ -238,6 +238,10 @@ export function matchesSpaceSet(
   if (expandedSpaces.size === 0) {
     return false;
   }
+  const cached = memo.get(entityId);
+  if (cached !== undefined) {
+    return cached;
+  }
   return matchesSpaceFilter(createFilterMatchIndex(graph), entityId, expandedSpaces, memo);
 }
 
@@ -250,6 +254,10 @@ export function matchesBundleSet(
 ): boolean {
   if (bundleSet.size === 0) {
     return false;
+  }
+  const cached = memo.get(entityId);
+  if (cached !== undefined) {
+    return cached;
   }
   return matchesBundleFilter(createFilterMatchIndex(graph), entityId, bundleSet, memo);
 }

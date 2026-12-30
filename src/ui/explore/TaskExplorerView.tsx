@@ -230,25 +230,11 @@ export function TaskExplorerView(): React.JSX.Element {
       }
     }
 
-    const directContactsByTask = new Map<EntityId, Set<EntityId>>();
-    for (const edge of graph.edges.has_contact) {
-      if (getOwnRecordValue(graph.tasks, edge.entity_id) === undefined) {
-        continue;
-      }
-      const set = directContactsByTask.get(edge.entity_id);
-      if (set !== undefined) {
-        set.add(edge.contact_id);
-      } else {
-        directContactsByTask.set(edge.entity_id, new Set([edge.contact_id]));
-      }
-    }
-
     return {
       spacesByEntity,
       bundlesByEntity,
       deliverablesByTask,
       gatesByTask,
-      directContactsByTask,
     };
   }, [graph]);
 
@@ -281,9 +267,6 @@ export function TaskExplorerView(): React.JSX.Element {
   const hasAnyFilterOrSearch = hasNonSpaceFilters || filters.spaceIds.length > 0;
   const isAutoFlattened = filters.viewMode === "tree" && hasNonSpaceFilters;
   const isEffectiveTreeMode = filters.viewMode === "tree" && !hasNonSpaceFilters;
-
-  const taskMatchesSpaceFilter = (taskId: EntityId): boolean =>
-    matchesSpaceFilter(filterIndex, taskId, expandedSpaceFilterIds);
 
   const sortTasks = (a: Task, b: Task): number => {
     const da = getOwnRecordValue(derived.tasks, a.id);
@@ -427,16 +410,15 @@ export function TaskExplorerView(): React.JSX.Element {
     };
   }, [
     allTasks,
-    derived.task_contact_fallbacks,
-    derived.tasks,
+    derived,
     expandedSpaceFilterIds,
+    filterIndex,
     filters.ballInCourt,
     filters.bundleIds,
     filters.contactIds,
     filters.executionTypes,
     filters.priorities,
     filters.statuses,
-    taskRelations,
     trimmedSearch,
   ]);
 
@@ -488,8 +470,11 @@ export function TaskExplorerView(): React.JSX.Element {
 
     const resolvedChildrenByActiveParent = new Map<EntityId, Task[]>();
     const topLevelResolved: Task[] = [];
+    const spaceMemo = new Map<EntityId, boolean>();
     for (const task of resolvedTasks) {
-      const matchesSpace = expandedSpaceFilterIds.size === 0 || taskMatchesSpaceFilter(task.id);
+      const matchesSpace =
+        expandedSpaceFilterIds.size === 0 ||
+        matchesSpaceFilter(filterIndex, task.id, expandedSpaceFilterIds, spaceMemo);
       if (task.parent_id !== null && includedActiveIds.has(task.parent_id)) {
         // Under an active parent, keep resolved subtasks in place when unfiltered or matching space
         if (matchesSpace) {
@@ -535,9 +520,9 @@ export function TaskExplorerView(): React.JSX.Element {
     allTasks,
     derived.tasks,
     expandedSpaceFilterIds,
+    filterIndex,
     graph.tasks,
     matchingActiveSet,
-    taskRelations,
   ]);
 
   const setViewMode = (viewMode: "flat" | "tree") => {

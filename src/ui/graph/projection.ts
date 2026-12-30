@@ -3,13 +3,18 @@ import {
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
+  createFilterMatchIndex,
   type DerivedBlockableBase,
   type DerivedGraphState,
   type EntityId,
   type ExecutionType,
+  expandSpaceFilterIds,
   getNodeLineage,
   getOwnRecordValue,
   type IsoDate,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
   type Priority,
   parseIsoDateUtcMs,
   type Space,
@@ -17,12 +22,8 @@ import {
 import { formatShortDate } from "../format/dates";
 import {
   countActiveGraphScopeFilters,
-  expandSpaceIds,
   getDeferredConflictCount,
   getDerivedBlockable,
-  matchesBundleSet,
-  matchesContactSet,
-  matchesSpaceSet,
   resolveGateChainIds,
   resolveGroupInfo,
   resolveGroupMemberIds,
@@ -1025,7 +1026,8 @@ export function projectGraphCanvas(
       inScopeSet.add(id);
     }
   } else {
-    const expandedSpaces = expandSpaceIds(filters.spaceIds, graph);
+    const filterIndex = createFilterMatchIndex(graph);
+    const expandedSpaces = expandSpaceFilterIds(graph, filters.spaceIds, filterIndex);
     const bundleSet = new Set<EntityId>(filters.bundleIds);
     const contactSet = new Set<EntityId>(filters.contactIds);
     const gateChainSet = resolveGateChainIds(filters.gateIds, graph, derived, filters.showResolved);
@@ -1036,20 +1038,23 @@ export function projectGraphCanvas(
     for (const id of baseVisibleSet) {
       if (
         filters.spaceIds.length > 0 &&
-        !matchesSpaceSet(id, expandedSpaces, graph, new Set(), spaceMemo)
+        !matchesSpaceFilter(filterIndex, id, expandedSpaces, spaceMemo)
       ) {
         continue;
       }
       if (
         filters.bundleIds.length > 0 &&
-        !matchesBundleSet(id, bundleSet, graph, new Set(), bundleMemo)
+        !matchesBundleFilter(filterIndex, id, bundleSet, bundleMemo)
       ) {
         continue;
       }
       if (filters.gateIds.length > 0 && !gateChainSet.has(id)) {
         continue;
       }
-      if (filters.contactIds.length > 0 && !matchesContactSet(id, contactSet, graph, derived)) {
+      if (
+        filters.contactIds.length > 0 &&
+        !matchesContactFilter(filterIndex, derived, id, contactSet)
+      ) {
         continue;
       }
       inScopeSet.add(id);

@@ -121,9 +121,11 @@ export function expandSpaceFilterIds(
   const expanded = new Set<EntityId>();
   const queue: EntityId[] = [];
   for (const id of selectedSpaceIds) {
-    if (!expanded.has(id) && getOwnRecordValue(graph.spaces, id) !== undefined) {
+    if (!expanded.has(id)) {
       expanded.add(id);
-      queue.push(id);
+      if (getOwnRecordValue(graph.spaces, id) !== undefined) {
+        queue.push(id);
+      }
     }
   }
   if (queue.length === 0) {
