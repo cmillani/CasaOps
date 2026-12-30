@@ -46,6 +46,28 @@ export {
   type ScheduleDateConflict,
 } from "./calendar";
 export {
+  type BuiltCaptureLlmPrompt,
+  buildCandidateEmbeddingText,
+  buildCaptureSuggestionPrompt,
+  parseCaptureLlmResponse,
+} from "./capturePromptProtocol";
+export {
+  type CaptureLinkSuggestion,
+  type CaptureSuggestionDraftSnapshot,
+  type CaptureSuggestionEntityType,
+  type CaptureSuggestionLinkKind,
+  collectEligibleCaptureCandidates,
+  DEFAULT_MAX_CAPTURE_SUGGESTIONS,
+  type EligibleCaptureCandidate,
+  type ExternalSuggestionProposal,
+  makeCaptureSuggestionKey,
+  normalizeMatchText,
+  type SuggestCaptureLinksOptions,
+  suggestCaptureLinks,
+  tokenizeMatchText,
+  validateAndHydrateExternalSuggestions,
+} from "./captureSuggestions";
+export {
   buildSpaceTreeOptions,
   computeAllTaskContactFallbacks,
   computeTaskContactFallback,

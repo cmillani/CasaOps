@@ -22,6 +22,11 @@ import {
 import { CaptureEntityFields } from "./CaptureEntityFields";
 import { CaptureLayer5Pickers } from "./CaptureLayer5Pickers";
 import {
+  applyCaptureSuggestionToDraft,
+  CaptureAiLabToggle,
+  CaptureSmartSuggestions,
+} from "./CaptureSmartSuggestions";
+import {
   type ActiveInlinePopover,
   type ActiveLayer5Picker,
   buildBlockedByOptions,
@@ -40,51 +45,18 @@ import {
   resetDraftForAddAnother,
   switchCaptureEntityType,
 } from "./quickCaptureLogic";
-import type { CaptureEntityType, PendingContactDraft } from "./types";
+import {
+  CAPTURE_ENTITY_TABS as ENTITY_TABS,
+  type PendingContactDraft,
+  type PendingDismissIntent,
+  type SavedInlineBanner,
+} from "./types";
 
 export interface QuickCaptureDrawerProps {
   readonly headerAccessorySlot?: React.ReactNode;
 }
 
-const ENTITY_TABS: readonly {
-  readonly id: CaptureEntityType;
-  readonly label: string;
-  readonly hint: string;
-}[] = [
-  {
-    id: "task",
-    label: "Task",
-    hint: "A concrete action to do, buy, ask, or research",
-  },
-  {
-    id: "deliverable",
-    label: "Deliverable",
-    hint: "A physical outcome or installation to exist in the house",
-  },
-  {
-    id: "gate",
-    label: "Gate",
-    hint: "An external blocker, approval, or future calendar unlock date",
-  },
-  {
-    id: "contact",
-    label: "Contact",
-    hint: "A vendor, contractor, utility provider, or helper",
-  },
-];
-
 const SAVED_BANNER_TIMEOUT_MS = 5000;
-
-type PendingDismissIntent =
-  | { readonly kind: "close" }
-  | { readonly kind: "open_entity"; readonly entityId: EntityId; readonly label: string };
-
-interface SavedInlineBanner {
-  readonly createdId: EntityId;
-  readonly createdTitle: string;
-  readonly singleNewContactId: EntityId | null;
-  readonly singleNewContactName: string | null;
-}
 
 export function QuickCaptureDrawer(props: QuickCaptureDrawerProps = {}): React.JSX.Element | null {
   const { captureContext } = useCasaOpsApp();
@@ -157,6 +129,10 @@ function QuickCaptureDrawerContent({
   const [savedBanner, setSavedBanner] = useState<SavedInlineBanner | null>(null);
   const [detachedNotice, setDetachedNotice] = useState<string | null>(null);
   const [guardrailNote, setGuardrailNote] = useState<string | null>(null);
+  const [aiLabOpen, setAiLabOpen] = useState(false);
+  const [dismissedSuggestionKeys, setDismissedSuggestionKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -360,6 +336,7 @@ function QuickCaptureDrawerContent({
       const nextDraft = resetDraftForAddAnother(draft, captureContext, result.output.graph);
       setDraft(nextDraft);
       setBaseline(nextDraft);
+      setDismissedSuggestionKeys(new Set());
       setInlinePopover(null);
       setDetachedNotice(null);
       setGuardrailNote(null);
@@ -548,6 +525,7 @@ function QuickCaptureDrawerContent({
               {headerAccessorySlot}
             </div>
             <div className={styles.headerRight}>
+              <CaptureAiLabToggle open={aiLabOpen} onToggle={() => setAiLabOpen((v) => !v)} />
               <button
                 type="button"
                 className={styles.closeButton}
@@ -770,6 +748,25 @@ function QuickCaptureDrawerContent({
                 </p>
               ) : null}
             </div>
+
+            <CaptureSmartSuggestions
+              graph={graph}
+              draft={draft}
+              previewGraph={previewBundle.previewGraph}
+              draftEntityId={previewBundle.draftEntityId}
+              dismissedKeys={dismissedSuggestionKeys}
+              labOpen={aiLabOpen}
+              onAcceptSuggestion={(suggestion) =>
+                setDraft((prev) => applyCaptureSuggestionToDraft(prev, suggestion))
+              }
+              onDismissSuggestion={(key) =>
+                setDismissedSuggestionKeys((prev) => new Set([...prev, key]))
+              }
+              onApplySampleTitle={(title) => {
+                setDraft((prev) => ({ ...prev, title }));
+                setTitleError(null);
+              }}
+            />
 
             {/* Duplicate Contact Nudge on Contact tab */}
             {duplicateContactOnContactTab !== null ? (

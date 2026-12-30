@@ -270,7 +270,9 @@ describe("planMediaLoader", () => {
       });
 
       const fakeCtx = {} as CanvasRenderingContext2D;
-      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(fakeCtx);
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+        (() => fakeCtx) as unknown as typeof HTMLCanvasElement.prototype.getContext,
+      );
       vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
         cb(new Blob(["abc"], { type: "image/png" }));
       });
@@ -339,7 +341,10 @@ describe("planMediaLoader", () => {
       await expect(handle.renderThumbnail(1)).resolves.toBe("");
 
       // Null blob from canvas.toBlob
-      getContextSpy.mockReturnValue({} as CanvasRenderingContext2D);
+      getContextSpy.mockImplementation(
+        (() =>
+          ({}) as CanvasRenderingContext2D) as unknown as typeof HTMLCanvasElement.prototype.getContext,
+      );
       toBlobSpy.mockImplementation((cb) => cb(null));
       await expect(handle.renderPage(1, 4096)).rejects.toThrow(/Failed to rasterize PDF page/i);
     });
