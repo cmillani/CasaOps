@@ -112,6 +112,13 @@ function validateStatusForEntity(
       message: `Status "${nextStatus}" is not valid for Task "${target.entity.id}".`,
     };
   }
+  if (target.type === "task" && target.entity.recurrence !== null && nextStatus === "done") {
+    return {
+      code: "INVALID_STATUS_TRANSITION",
+      entity_id: target.entity.id,
+      message: `Recurring task "${target.entity.id}" cannot transition to "done". Complete an occurrence or turn off recurrence first.`,
+    };
+  }
   return null;
 }
 

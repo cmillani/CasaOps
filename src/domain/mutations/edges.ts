@@ -8,6 +8,7 @@ import type {
   DomainError,
   EntityId,
   GraphMutationOutput,
+  MutationContext,
 } from "../types";
 
 const BUNDLE_CONTACT_ROLES: readonly BundleContactRole[] = ["candidate", "selected", "rejected"];
@@ -542,15 +543,16 @@ export function removeHasContact(
 
 export function addTargets(
   graph: CasaOpsGraph,
-  deliverableId: EntityId,
+  entityId: EntityId,
   fixtureId: EntityId,
+  _ctx?: MutationContext,
 ): Result<GraphMutationOutput, DomainError> {
-  const deliverableLookup = getEntity(graph, deliverableId);
-  if (deliverableLookup === null) {
+  const entityLookup = getEntity(graph, entityId);
+  if (entityLookup === null) {
     return err({
       code: "ENTITY_NOT_FOUND",
-      entity_id: deliverableId,
-      message: `Deliverable "${deliverableId}" does not exist in the graph.`,
+      entity_id: entityId,
+      message: `Entity "${entityId}" does not exist in the graph.`,
     });
   }
 
@@ -563,11 +565,11 @@ export function addTargets(
     });
   }
 
-  if (deliverableLookup.type !== "deliverable") {
+  if (entityLookup.type !== "deliverable" && entityLookup.type !== "task") {
     return err({
       code: "INVALID_EDGE_ENDPOINT",
-      entity_id: deliverableId,
-      message: `targets requires a Deliverable source, got ${deliverableLookup.type}.`,
+      entity_id: entityId,
+      message: `targets requires a Deliverable or standalone Task source, got ${entityLookup.type}.`,
     });
   }
 
@@ -580,14 +582,23 @@ export function addTargets(
   }
 
   if (
-    graph.edges.targets.some(
-      (edge) => edge.entity_id === deliverableId && edge.fixture_id === fixtureId,
-    )
+    entityLookup.type === "task" &&
+    graph.edges.fulfills.some((edge) => edge.task_id === entityId)
+  ) {
+    return err({
+      code: "INVALID_EDGE_ENDPOINT",
+      entity_id: entityId,
+      message: "Tasks linked to a renovation deliverable reach fixtures through that deliverable.",
+    });
+  }
+
+  if (
+    graph.edges.targets.some((edge) => edge.entity_id === entityId && edge.fixture_id === fixtureId)
   ) {
     return err({
       code: "DUPLICATE_EDGE",
-      entity_id: deliverableId,
-      message: `Relationship targets(${deliverableId}, ${fixtureId}) already exists.`,
+      entity_id: entityId,
+      message: `Relationship targets(${entityId}, ${fixtureId}) already exists.`,
     });
   }
 
@@ -596,7 +607,7 @@ export function addTargets(
       ...graph,
       edges: {
         ...graph.edges,
-        targets: [...graph.edges.targets, { entity_id: deliverableId, fixture_id: fixtureId }],
+        targets: [...graph.edges.targets, { entity_id: entityId, fixture_id: fixtureId }],
       },
     },
   });
@@ -604,11 +615,12 @@ export function addTargets(
 
 export function removeTargets(
   graph: CasaOpsGraph,
-  deliverableId: EntityId,
+  entityId: EntityId,
   fixtureId: EntityId,
+  _ctx?: MutationContext,
 ): Result<GraphMutationOutput, DomainError> {
   const next = graph.edges.targets.filter(
-    (edge) => !(edge.entity_id === deliverableId && edge.fixture_id === fixtureId),
+    (edge) => !(edge.entity_id === entityId && edge.fixture_id === fixtureId),
   );
   if (next.length === graph.edges.targets.length) {
     return ok({ graph });

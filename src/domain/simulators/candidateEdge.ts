@@ -6,6 +6,7 @@ import {
   isResolvedGate,
   isResolvedTask,
 } from "../graph";
+import { checkCandidateEdgeRecurrenceAndTargets } from "../mutations/recurrenceGuards";
 import type {
   CandidateEdge,
   CandidateEdgeCheck,
@@ -440,6 +441,17 @@ export function checkCandidateEdge(
       direction_hint: "duplicate",
       message: `Relationship ${candidateEdge.type}(${subjectId}, ${targetId}) already exists.`,
     };
+  }
+
+  // Step 3.5: Recurring task sink invariants & TARGETS/FULFILLS mutual exclusion
+  const recurringOrTargetsConflict = checkCandidateEdgeRecurrenceAndTargets(
+    graph,
+    candidateEdge,
+    subject,
+    target,
+  );
+  if (recurringOrTargetsConflict !== null) {
+    return recurringOrTargetsConflict;
   }
 
   const simulatedGraph = simulateCandidateGraph(graph, validated);

@@ -1047,4 +1047,78 @@ describe("checkCandidateEdge", () => {
       expect(JSON.stringify(graph)).toBe(beforeSnapshot);
     });
   });
+
+  describe("AC-2 & AC-3: recurring task sink guards and TARGETS/FULFILLS mutual exclusion", () => {
+    it("rejects recurring parent_of, fulfills, advances, and incoming depends_on while allowing outgoing depends_on", () => {
+      const rule = { mode: "after_completion" as const, interval: 1, unit: "month" as const };
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        gates: [makeGate("G1")],
+        deliverables: [makeDeliverable("D1")],
+        tasks: [
+          makeTask("T_REC", { recurrence: rule }),
+          makeTask("T_REC_2", { recurrence: rule }),
+          makeTask("T_PLAIN"),
+          makeTask("T_TARGETING"),
+        ],
+        edges: {
+          targets: [{ entity_id: "T_TARGETING", fixture_id: "FX1" }],
+        },
+        fixtures: [
+          {
+            id: "FX1",
+            title: "Boiler",
+            kind: "appliance",
+            space_id: "S1",
+            created_at: "2026-04-15T10:00:00Z",
+            updated_at: "2026-04-15T10:00:00Z",
+          },
+        ],
+      });
+
+      const conflictCases = [
+        checkCandidateEdge(graph, { type: "parent_of", child_id: "T_REC", parent_id: "T_PLAIN" }),
+        checkCandidateEdge(graph, { type: "parent_of", child_id: "T_PLAIN", parent_id: "T_REC" }),
+        checkCandidateEdge(graph, { type: "fulfills", task_id: "T_REC", deliverable_id: "D1" }),
+        checkCandidateEdge(graph, { type: "advances", task_id: "T_REC", gate_id: "G1" }),
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "T_PLAIN", to_id: "T_REC" }),
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "D1", to_id: "T_REC" }),
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "G1", to_id: "T_REC" }),
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "T_REC", to_id: "T_REC_2" }),
+      ];
+
+      for (const res of conflictCases) {
+        expect(res.allowed).toBe(false);
+        if (!res.allowed) {
+          expect(res.code).toBe("RECURRING_TASK_GRAPH_CONFLICT");
+          expect(res.direction_hint).toBe("invalid_endpoint");
+        }
+      }
+
+      // Outgoing DEPENDS_ON to non-recurring prerequisites is allowed
+      expect(
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "T_REC", to_id: "G1" }),
+      ).toEqual({ allowed: true });
+      expect(
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "T_REC", to_id: "D1" }),
+      ).toEqual({ allowed: true });
+      expect(
+        checkCandidateEdge(graph, { type: "depends_on", from_id: "T_REC", to_id: "T_PLAIN" }),
+      ).toEqual({ allowed: true });
+
+      // Standalone task with TARGETS edge cannot add FULFILLS
+      const fulfillsWithTargets = checkCandidateEdge(graph, {
+        type: "fulfills",
+        task_id: "T_TARGETING",
+        deliverable_id: "D1",
+      });
+      expect(fulfillsWithTargets.allowed).toBe(false);
+      if (!fulfillsWithTargets.allowed) {
+        expect(fulfillsWithTargets.code).toBe("INVALID_EDGE_ENDPOINT");
+        expect(fulfillsWithTargets.message).toBe(
+          "Remove direct fixture links before linking this task to a renovation deliverable.",
+        );
+      }
+    });
+  });
 });

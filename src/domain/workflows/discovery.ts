@@ -3,11 +3,14 @@ import { buildPrecedenceGraph, detectPrecedenceCycle } from "../gprec";
 import {
   getEntity,
   getOwnRecordValue,
-  isBlockableType,
   resolveAuxiliaryId,
   resolveNewEntityId,
   setOwnRecordValue,
 } from "../graph";
+import {
+  checkDiscoveryTaskNotRecurring,
+  validateDiscoveryDependsTarget,
+} from "../mutations/recurrenceGuards";
 import { transitionStatus } from "../mutations/transition";
 import { err, ok, type Result } from "../result";
 import { validateIsoDate, validateIsoTimestamp } from "../temporal";
@@ -183,6 +186,10 @@ export function expandDiscoveryTask(
     });
   }
   const discoveryTask = discoveryLookup.entity;
+  const recurringDiscoveryErr = checkDiscoveryTaskNotRecurring(discoveryTask);
+  if (recurringDiscoveryErr !== null) {
+    return err(recurringDiscoveryErr);
+  }
   if (discoveryTask.status === "canceled") {
     return err({
       code: "INVALID_DISCOVERY_EXPANSION",
@@ -349,20 +356,9 @@ export function expandDiscoveryTask(
 
     const dependsOnTargetIds = deduplicateIds(draft.depends_on_target_ids);
     for (const targetId of dependsOnTargetIds) {
-      const target = getEntity(graph, targetId);
-      if (target === null) {
-        return err({
-          code: "ENTITY_NOT_FOUND",
-          message: `Dependency target "${targetId}" not found.`,
-          entity_id: targetId,
-        });
-      }
-      if (!isBlockableType(target.type)) {
-        return err({
-          code: "INVALID_EDGE_ENDPOINT",
-          message: `Dependency target "${targetId}" is a "${target.type}", expected a blockable entity.`,
-          entity_id: targetId,
-        });
+      const targetErr = validateDiscoveryDependsTarget(getEntity(graph, targetId), targetId);
+      if (targetErr !== null) {
+        return err(targetErr);
       }
     }
 

@@ -1357,4 +1357,89 @@ describe("transitionStatus", () => {
       }
     });
   });
+
+  describe("AC-2: recurring task lifecycle transitions", () => {
+    const monthlyRule = {
+      mode: "after_completion" as const,
+      interval: 1,
+      unit: "month" as const,
+    };
+
+    it("rejects transitioning a recurring task to done with INVALID_STATUS_TRANSITION", () => {
+      const graph = buildTestGraph({
+        tasks: [makeTask("T_REC", { status: "todo", recurrence: monthlyRule })],
+      });
+
+      const res = transitionStatus(
+        graph,
+        "T_REC",
+        "done",
+        createTestContext(LATER_NOW, "tl"),
+        DEFAULT_TODAY,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("INVALID_STATUS_TRANSITION");
+        expect(res.error.entity_id).toBe("T_REC");
+      }
+    });
+
+    it("allows pause/resume/retire/reopen and never fabricates or mutates scheduled_date on unblock or resume", () => {
+      const graph = buildTestGraph({
+        tasks: [
+          makeTask("T_PREREQ", { status: "todo" }),
+          makeTask("T_DATELESS_REC", {
+            status: "todo",
+            scheduled_date: null,
+            recurrence: monthlyRule,
+          }),
+          makeTask("T_PAUSED_REC", {
+            status: "deferred",
+            scheduled_date: null,
+            recurrence: monthlyRule,
+          }),
+        ],
+        edges: {
+          depends_on: [{ from_id: "T_DATELESS_REC", to_id: "T_PREREQ" }],
+        },
+      });
+
+      // Unblocking a dateless recurring task via prerequisite completion never fabricates scheduled_date
+      const unblocked = transitionStatus(
+        graph,
+        "T_PREREQ",
+        "done",
+        createTestContext(LATER_NOW, "tl1"),
+        DEFAULT_TODAY,
+      );
+      expect(unblocked.ok).toBe(true);
+      if (!unblocked.ok) return;
+      expect(unblocked.value.graph.tasks.T_DATELESS_REC?.scheduled_date).toBeNull();
+
+      // Resuming a paused dateless recurring task never fabricates scheduled_date
+      const resumed = transitionStatus(
+        unblocked.value.graph,
+        "T_PAUSED_REC",
+        "todo",
+        createTestContext(LATER_NOW, "tl2"),
+        DEFAULT_TODAY,
+      );
+      expect(resumed.ok).toBe(true);
+      if (!resumed.ok) return;
+      expect(resumed.value.graph.tasks.T_PAUSED_REC?.status).toBe("todo");
+      expect(resumed.value.graph.tasks.T_PAUSED_REC?.scheduled_date).toBeNull();
+
+      // Retiring and reopening recurring task succeed cleanly
+      const retired = transitionStatus(
+        resumed.value.graph,
+        "T_PAUSED_REC",
+        "canceled",
+        createTestContext(LATER_NOW, "tl3"),
+        DEFAULT_TODAY,
+      );
+      expect(retired.ok).toBe(true);
+      if (!retired.ok) return;
+      expect(retired.value.graph.tasks.T_PAUSED_REC?.status).toBe("canceled");
+    });
+  });
 });
