@@ -28,6 +28,7 @@ import {
   EXECUTION_TYPE_LABELS,
   PRIORITY_LABELS,
 } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { StagedOptionPickerSheet } from "../pickers/StagedOptionPickerSheet";
 import { CycleErrorBanner } from "../precedence/CycleErrorBanner";
 import {
@@ -105,8 +106,6 @@ const EXECUTION_TYPE_OPTIONS: readonly (ExecutionType | null)[] = [
 
 const AUTO_PRIORITY_LABEL = "Auto (matches blocked items, or P3)";
 const SAVED_BANNER_TIMEOUT_MS = 5000;
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 type ActiveLayer5Picker = "contact" | "space" | "bundle" | "blocked_by" | null;
 type ActiveInlinePopover = "priority" | "type" | "scheduled" | null;
@@ -482,9 +481,6 @@ function QuickCaptureDrawerContent({
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
 
-  const activePickerRef = useRef(activePicker);
-  activePickerRef.current = activePicker;
-
   const pendingDismissRef = useRef(pendingDismiss);
   pendingDismissRef.current = pendingDismiss;
 
@@ -693,63 +689,26 @@ function QuickCaptureDrawerContent({
   handleSubmitRef.current = handleSubmit;
 
   // Layer 4 capture-phase Escape + desktop shortcuts + Tab focus trap (strictly guarded when Layer 5 is open)
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (activePickerRef.current !== null) {
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    suspended: activePicker !== null,
+    initialFocus: "none",
+    restoreFocus: false,
+    onEscape: () => {
+      if (pendingDismissRef.current !== null) {
+        setPendingDismiss(null);
+        titleInputRef.current?.focus();
         return;
       }
-
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (pendingDismissRef.current !== null) {
-          setPendingDismiss(null);
-          titleInputRef.current?.focus();
-          return;
-        }
-        requestClose();
-        return;
-      }
-
+      requestClose();
+    },
+    onKeyDown: (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         void handleSubmitRef.current(event.shiftKey ? "save_and_add_another" : "save");
-        return;
       }
-
-      if (event.key === "Tab" && dialogRef.current !== null) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        );
-        if (focusable.length === 0) {
-          event.preventDefault();
-          dialogRef.current.focus();
-          return;
-        }
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        const inside =
-          document.activeElement !== null && dialogRef.current.contains(document.activeElement);
-        if (!inside) {
-          event.preventDefault();
-          (event.shiftKey ? last : first)?.focus();
-          return;
-        }
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [requestClose]);
+    },
+  });
 
   const activeTabHint =
     ENTITY_TABS.find((t) => t.id === draft.entityType)?.hint ??

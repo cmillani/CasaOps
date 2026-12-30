@@ -3,6 +3,7 @@ import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CasaOpsGraph, DerivedGraphState, EntityId, EntityType } from "../../domain";
 import { ENTITY_TYPE_LABELS, EXECUTION_TYPE_LABELS, PRIORITY_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./QuickSearchModal.module.css";
 
@@ -408,18 +409,6 @@ export function getRecentlyResolvedItems(
   return resolved.slice(0, Math.max(0, limit)).map((entry) => entry.item);
 }
 
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  const selector = [
-    "a[href]",
-    "button:not([disabled])",
-    "input:not([disabled])",
-    "textarea:not([disabled])",
-    "select:not([disabled])",
-    '[tabindex]:not([tabindex="-1"])',
-  ].join(",");
-  return Array.from(container.querySelectorAll<HTMLElement>(selector));
-}
-
 export function QuickSearchModal(): React.JSX.Element | null {
   const {
     quickSearchOpen,
@@ -437,30 +426,25 @@ export function QuickSearchModal(): React.JSX.Element | null {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recentSectionRef = useRef<HTMLElement | null>(null);
-  const previousActiveRef = useRef<HTMLElement | null>(null);
   const listboxId = useId();
+
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: quickSearchOpen,
+    initialFocusRef: inputRef,
+    focusResetKey: quickSearchOptions.focusRecentlyCompleted,
+    onEscape: closeQuickSearch,
+  });
 
   useEffect(() => {
     if (!quickSearchOpen) {
       return;
     }
-    previousActiveRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
     setActiveIndex(0);
-
-    inputRef.current?.focus();
     if (quickSearchOptions.focusRecentlyCompleted) {
       recentSectionRef.current?.scrollIntoView?.({ block: "nearest" });
     }
-
-    return () => {
-      const prev = previousActiveRef.current;
-      previousActiveRef.current = null;
-      if (prev?.isConnected) {
-        prev.focus();
-      }
-    };
   }, [quickSearchOpen, quickSearchOptions.focusRecentlyCompleted]);
 
   const results = useMemo(() => rankSearchResults(query, graph, derived), [query, graph, derived]);
@@ -489,27 +473,6 @@ export function QuickSearchModal(): React.JSX.Element | null {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeQuickSearch();
-      return;
-    }
-
-    if (event.key === "Tab" && dialogRef.current !== null) {
-      const focusable = getFocusableElements(dialogRef.current);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-      return;
-    }
-
     if (!hasQuery || results.length === 0) {
       return;
     }

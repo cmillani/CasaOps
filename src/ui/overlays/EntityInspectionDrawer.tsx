@@ -67,6 +67,7 @@ import {
   PRIORITY_LABELS,
 } from "../format/labels";
 import { getLiveStatusPill } from "../format/status";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { ActivityTimelineSection } from "../timeline/ActivityTimelineSection";
 import styles from "./EntityInspectionDrawer.module.css";
@@ -194,9 +195,6 @@ function getTaskCompleteDisabledReason(
   }
   return reasons.length > 0 ? reasons.join(" · ") : null;
 }
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -729,37 +727,22 @@ export function EntityInspectionDrawer({
     [graph.contacts],
   );
 
+  useModalDialogTrap({
+    containerRef: drawerRef,
+    enabled: entityId !== null,
+    suspended: activePicker !== null || hasHigherModalOpen,
+    trapTab: !isDesktop,
+    initialFocus: "none",
+    restoreFocus: false,
+    capture: false,
+  });
+
   if (entityId === null) {
     return null;
   }
 
   const previousEntityTitle =
     previousEntityId !== null ? (getEntityTitle(graph, previousEntityId) ?? previousEntityId) : "";
-
-  const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isDesktop || activePicker !== null || event.key !== "Tab") {
-      return;
-    }
-    const drawerEl = drawerRef.current;
-    if (drawerEl === null) {
-      return;
-    }
-    const focusables = Array.from(drawerEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (first === undefined || last === undefined) {
-      return;
-    }
-    if (event.shiftKey) {
-      if (document.activeElement === first || !drawerEl.contains(document.activeElement)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (document.activeElement === last || !drawerEl.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   // Remote-deleted entity handling (AC-9 recovery banner if user had an open draft!)
   if (lookup === null) {
@@ -804,7 +787,6 @@ export function EntityInspectionDrawer({
           aria-label="Entity not found"
           tabIndex={-1}
           className={`${styles.drawer} ${isDesktop && isExpanded ? styles.drawerExpanded : ""}`}
-          onKeyDown={handleTrapTab}
         >
           <div className={styles.topBar}>
             <div className={styles.topBarGroup}>
@@ -1763,7 +1745,6 @@ export function EntityInspectionDrawer({
         aria-labelledby={headingId}
         tabIndex={-1}
         className={`${styles.drawer} ${isDesktop && isExpanded ? styles.drawerExpanded : ""}`}
-        onKeyDown={handleTrapTab}
       >
         <div className={styles.topBar}>
           <div className={styles.topBarGroup}>

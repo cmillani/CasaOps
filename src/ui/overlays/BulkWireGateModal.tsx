@@ -19,11 +19,9 @@ import {
   rankPriority,
 } from "../../domain";
 import { CYCLE_HINT_CODE_GUIDANCE, ENTITY_TYPE_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./BulkWireGateModal.module.css";
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const RELATION_LABELS: Record<PrecedenceRelation, string> = {
   depends_on: "waits on",
@@ -340,63 +338,11 @@ export function BulkWireGateModal(): React.JSX.Element | null {
     return result;
   }, [selectableIdSet, checkedIds]);
 
-  // Focus trap, focus restore, and Escape dismissal
-  useEffect(() => {
-    if (bulkWireModal === null) {
-      return undefined;
-    }
-
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const dialogEl = dialogRef.current;
-    if (dialogEl !== null) {
-      const firstFocusable = dialogEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      firstFocusable?.focus();
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeBulkWireModal();
-        return;
-      }
-      if (event.key === "Tab" && dialogRef.current !== null) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        );
-        if (focusables.length === 0) {
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (first === undefined || last === undefined) {
-          return;
-        }
-        if (event.shiftKey) {
-          if (
-            document.activeElement === first ||
-            !dialogRef.current.contains(document.activeElement)
-          ) {
-            event.preventDefault();
-            last.focus();
-          }
-        } else if (
-          document.activeElement === last ||
-          !dialogRef.current.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [bulkWireModal, closeBulkWireModal]);
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: bulkWireModal !== null,
+    onEscape: closeBulkWireModal,
+  });
 
   if (bulkWireModal === null) {
     return null;

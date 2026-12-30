@@ -2,9 +2,9 @@ import { Check, Search, X } from "lucide-react";
 import type React from "react";
 import { useId, useMemo, useRef, useState } from "react";
 import type { EntityId } from "../../domain";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import styles from "../precedence/PrecedencePicker.module.css";
 import { MultiSelectDirtyGuard, MultiSelectPickerFooter } from "./MultiSelectPickerChrome";
-import { useLayer5DialogTrap } from "./useLayer5DialogTrap";
 import { useStagedMultiSelect } from "./useStagedMultiSelect";
 
 export interface StagedPickerOption {
@@ -63,8 +63,8 @@ export function StagedOptionPickerSheet({
     onClose,
   });
 
-  useLayer5DialogTrap({
-    dialogRef,
+  useModalDialogTrap({
+    containerRef: dialogRef,
     initialFocusRef: searchInputRef,
     onEscape: () => {
       if (staged.showDirtyPrompt) {

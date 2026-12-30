@@ -10,7 +10,6 @@ import {
   getOwnRecordValue,
   isErr,
   type NormalizedPoint,
-  normalizeLabel,
   polygonCentroid,
   type Region,
   type RegionKind,
@@ -19,6 +18,7 @@ import {
   validateNormalizedPolygon,
 } from "../../domain";
 import styles from "./BlueprintEditOverlay.module.css";
+import { BlueprintSpaceSearchList } from "./BlueprintSpacePickerModal";
 import { formatTransformCss, type ViewportTransform } from "./viewportEngine";
 
 const DEFAULT_TRANSFORM: ViewportTransform = { tx: 0, ty: 0, scale: 1 };
@@ -398,21 +398,7 @@ export function BlueprintEditOverlay({
     }
   };
 
-  const sortedSpaces = useMemo(() => {
-    const normLabel = normalizeLabel(drawnLabel);
-    const normQuery = normalizeLabel(spaceSearch);
-    const list = Object.values(graph.spaces).filter((s) =>
-      normQuery.length === 0 ? true : normalizeLabel(s.title).includes(normQuery),
-    );
-    list.sort((a, b) => {
-      const aMatch = normLabel.length > 0 && normalizeLabel(a.title) === normLabel ? 0 : 1;
-      const bMatch = normLabel.length > 0 && normalizeLabel(b.title) === normLabel ? 0 : 1;
-      if (aMatch !== bMatch) return aMatch - bMatch;
-      const cmp = compareStringsDeterministic(a.title.toLowerCase(), b.title.toLowerCase());
-      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-    });
-    return list;
-  }, [graph.spaces, drawnLabel, spaceSearch]);
+  const allSpaces = useMemo(() => Object.values(graph.spaces), [graph.spaces]);
 
   const allFixtures = useMemo(() => {
     const list = Object.values(graph.fixtures);
@@ -834,38 +820,23 @@ export function BlueprintEditOverlay({
                     />
                   </div>
 
-                  <input
-                    type="search"
-                    className={styles.textInput}
+                  <BlueprintSpaceSearchList
+                    spaces={allSpaces}
+                    targetLabel={drawnLabel}
+                    query={spaceSearch}
+                    onQueryChange={setSpaceSearch}
                     placeholder="Search existing spaces..."
-                    aria-label="Search existing spaces"
-                    value={spaceSearch}
-                    onChange={(event) => setSpaceSearch(event.target.value)}
+                    searchAriaLabel="Search existing spaces"
+                    onSelectSpace={(space) => {
+                      const label = drawnLabel.trim() || space.title;
+                      const poly = pendingFinish.polygon;
+                      setPendingFinish(null);
+                      onCreateDrawnRoom(poly, label, {
+                        mode: "bind_existing",
+                        space_id: space.id,
+                      });
+                    }}
                   />
-
-                  <div className={styles.spaceList}>
-                    {sortedSpaces.map((space) => (
-                      <button
-                        key={space.id}
-                        type="button"
-                        className={styles.spaceOption}
-                        onPointerDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          const label = drawnLabel.trim() || space.title;
-                          const poly = pendingFinish.polygon;
-                          setPendingFinish(null);
-                          onCreateDrawnRoom(poly, label, {
-                            mode: "bind_existing",
-                            space_id: space.id,
-                          });
-                        }}
-                      >
-                        <span className={styles.spaceOptionLabel} title={space.title}>
-                          {space.title}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
 
                   <div className={styles.dividerBlock}>
                     <div className={styles.pickerActions}>
@@ -940,29 +911,14 @@ export function BlueprintEditOverlay({
                         ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
                         : "Pick a room for this component"}
                     </span>
-                    <input
-                      type="search"
-                      className={styles.textInput}
-                      placeholder="Search spaces..."
-                      aria-label="Search spaces"
-                      value={spaceSearch}
-                      onChange={(event) => setSpaceSearch(event.target.value)}
+                    <BlueprintSpaceSearchList
+                      spaces={allSpaces}
+                      targetLabel={drawnLabel}
+                      query={spaceSearch}
+                      onQueryChange={setSpaceSearch}
+                      selectedSpaceId={selectedSpaceId}
+                      onSelectSpace={(space) => setSelectedSpaceId(space.id)}
                     />
-                    <div className={styles.spaceList}>
-                      {sortedSpaces.map((space) => (
-                        <button
-                          key={space.id}
-                          type="button"
-                          className={`${styles.spaceOption}${selectedSpaceId === space.id ? ` ${styles.spaceOptionSelected}` : ""}`}
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => setSelectedSpaceId(space.id)}
-                        >
-                          <span className={styles.spaceOptionLabel} title={space.title}>
-                            {space.title}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
                   </div>
 
                   <div className={styles.pickerActions}>

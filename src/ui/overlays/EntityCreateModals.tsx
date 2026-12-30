@@ -9,11 +9,9 @@ import {
   getEntityTitle,
 } from "../../domain";
 import { BUNDLE_CONTACT_ROLE_LABELS, BUNDLE_KIND_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { type CreateEntityModalState, useCasaOpsApp } from "../state/context";
 import styles from "./EntityCreateModals.module.css";
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const BUNDLE_KINDS: readonly BundleKind[] = ["vendor_quote", "work_window", "purchase_batch"];
 
@@ -64,7 +62,6 @@ export function EntityCreateModals(): React.JSX.Element | null {
 
   const modalRef = useRef<HTMLDivElement | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const lastModalRef = useRef<CreateEntityModalState | null>(null);
 
   const headingId = useId();
@@ -108,73 +105,17 @@ export function EntityCreateModals(): React.JSX.Element | null {
 
   const isOpen = createModal !== null;
 
-  // Focus capture/restore on open/close
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    firstInputRef.current?.focus();
-
-    return () => {
-      const target = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (target?.isConnected) {
-        target.focus();
-      }
-    };
-  }, [isOpen]);
-
-  // Escape closes unless a higher-layer pendingDialog is open
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      if (pendingDialog !== null) {
-        return;
-      }
-      event.preventDefault();
-      closeCreateModal();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, pendingDialog, closeCreateModal]);
+  useModalDialogTrap({
+    containerRef: modalRef,
+    enabled: isOpen,
+    suspended: pendingDialog !== null,
+    initialFocusRef: firstInputRef,
+    onEscape: closeCreateModal,
+  });
 
   if (createModal === null) {
     return null;
   }
-
-  const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") {
-      return;
-    }
-    const modalEl = modalRef.current;
-    if (modalEl === null) {
-      return;
-    }
-    const focusables = Array.from(modalEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (first === undefined || last === undefined) {
-      return;
-    }
-    if (event.shiftKey) {
-      if (document.activeElement === first || !modalEl.contains(document.activeElement)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (document.activeElement === last || !modalEl.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   const handleSpaceSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -304,7 +245,6 @@ export function EntityCreateModals(): React.JSX.Element | null {
         aria-labelledby={headingId}
         tabIndex={-1}
         className={styles.modal}
-        onKeyDown={handleTrapTab}
       >
         <div className={styles.header}>
           <h2 id={headingId} className={styles.title}>

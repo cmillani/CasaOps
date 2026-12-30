@@ -3,12 +3,10 @@ import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { type EntityId, getEntityTitle } from "../../domain";
 import { formatPayloadSummaryWithTotal } from "../format/payloadSummary";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImpactConfirmDialogs.module.css";
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const formatSnapshotSummary = formatPayloadSummaryWithTotal;
 
@@ -40,92 +38,33 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descId = useId();
 
   const isOpen = pendingDialog !== null;
   const pendingKind = pendingDialog?.kind ?? null;
 
-  // Capture/restore focus and initialize focus inside dialog.
   useEffect(() => {
     void pendingKind;
     setActionError(null);
     if (!isOpen) {
       setIsSubmitting(false);
-      return;
     }
-
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    const first = focusables?.[0];
-    if (first !== undefined) {
-      first.focus();
-    } else {
-      dialogRef.current?.focus();
-    }
-
-    return () => {
-      const target = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (target?.isConnected) {
-        target.focus();
-      }
-    };
   }, [isOpen, pendingKind]);
 
-  // Escape closes the active confirmation dialog (blocked while submitting).
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmitting) {
-        event.preventDefault();
-        closePendingDialog();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, isSubmitting, closePendingDialog]);
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: isOpen,
+    escapeDisabled: isSubmitting,
+    focusResetKey: pendingKind,
+    onEscape: closePendingDialog,
+  });
 
   if (pendingDialog === null) {
     return null;
   }
 
   const labelFor = (id: EntityId): string => getEntityTitle(graph, id) ?? id;
-
-  const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") {
-      return;
-    }
-    const dialogEl = dialogRef.current;
-    if (dialogEl === null) {
-      return;
-    }
-    const focusables = Array.from(dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-    if (focusables.length === 0) {
-      return;
-    }
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (first === undefined || last === undefined) {
-      return;
-    }
-    if (event.shiftKey) {
-      if (document.activeElement === first || !dialogEl.contains(document.activeElement)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (document.activeElement === last || !dialogEl.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   const runConfirm = async (action: () => Promise<unknown>) => {
     setIsSubmitting(true);
@@ -609,7 +548,6 @@ export function ImpactConfirmDialogs(): React.JSX.Element | null {
         aria-describedby={descId}
         tabIndex={-1}
         className={styles.dialog}
-        onKeyDown={handleTrapTab}
       >
         <div className={styles.header}>
           <div className={styles.titleRow}>

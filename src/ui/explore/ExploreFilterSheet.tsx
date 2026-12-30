@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import styles from "./ExploreFilterSheet.module.css";
 
 export interface ExploreFilterSheetProps {
@@ -12,15 +13,6 @@ export interface ExploreFilterSheetProps {
   readonly children: React.ReactNode;
 }
 
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(", ");
-
 export function ExploreFilterSheet({
   isOpen,
   title,
@@ -31,97 +23,12 @@ export function ExploreFilterSheet({
 }: ExploreFilterSheetProps): React.JSX.Element | null {
   const titleId = useId();
   const sheetRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef<boolean>(false);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
 
-  useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      wasOpenRef.current = true;
-    } else if (!isOpen && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const target = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (target?.isConnected) {
-        target.focus();
-      }
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (wasOpenRef.current) {
-        wasOpenRef.current = false;
-        const target = previousFocusRef.current;
-        previousFocusRef.current = null;
-        if (target?.isConnected) {
-          target.focus();
-        }
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
-
-    const sheetEl = sheetRef.current;
-    if (sheetEl !== null) {
-      const focusables = sheetEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      const firstFocusable = focusables.item(0);
-      if (firstFocusable !== null) {
-        firstFocusable.focus();
-      } else {
-        sheetEl.focus();
-      }
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== "Tab" || sheetRef.current === null) {
-        return;
-      }
-
-      const focusables = Array.from(
-        sheetRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      );
-      if (focusables.length === 0) {
-        event.preventDefault();
-        return;
-      }
-
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (first === undefined || last === undefined) {
-        return;
-      }
-
-      const active = document.activeElement;
-      if (event.shiftKey) {
-        if (active === first || !sheetRef.current.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || !sheetRef.current.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen]);
+  useModalDialogTrap({
+    containerRef: sheetRef,
+    enabled: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) {
     return null;

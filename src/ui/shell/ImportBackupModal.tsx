@@ -14,6 +14,7 @@ import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CasaOpsPayloadSummary, ImportPreview, StorageError } from "../../storage";
 import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import { useCasaOpsSync } from "../state/syncContext";
 import styles from "./ImportBackupModal.module.css";
@@ -156,18 +157,6 @@ function renderSummaryCounts(summary: CasaOpsPayloadSummary): React.JSX.Element 
   );
 }
 
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  const selector = [
-    "a[href]",
-    "button:not([disabled])",
-    "input:not([disabled])",
-    "textarea:not([disabled])",
-    "select:not([disabled])",
-    '[tabindex]:not([tabindex="-1"])',
-  ].join(",");
-  return Array.from(container.querySelectorAll<HTMLElement>(selector));
-}
-
 export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX.Element | null {
   const { slowUploadHintMs = DEFAULT_SLOW_UPLOAD_HINT_MS } = props;
   const {
@@ -215,7 +204,6 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
   const opSeqRef = useRef(0);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const previousActiveRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const detailsPanelId = useId();
   const fileInputId = useId();
@@ -226,8 +214,6 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
 
   useEffect(() => {
     if (!importModalOpen) return;
-    previousActiveRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     opSeqRef.current += 1;
     setRawJson("");
     setSelectedFileName(null);
@@ -247,22 +233,8 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
       fileInputRef.current.value = "";
     }
 
-    if (dialogRef.current !== null) {
-      const focusable = getFocusableElements(dialogRef.current);
-      if (focusable.length > 0) {
-        focusable[0]?.focus();
-      } else {
-        dialogRef.current.focus();
-      }
-    }
-
     return () => {
       opSeqRef.current += 1;
-      const prev = previousActiveRef.current;
-      previousActiveRef.current = null;
-      if (prev?.isConnected) {
-        prev.focus();
-      }
     };
   }, [importModalMode, importModalOpen]);
 
@@ -293,19 +265,13 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
     closeImportModal();
   }, [canDismiss, stage, closeImportModal]);
 
-  useEffect(() => {
-    if (!importModalOpen) return;
-    const handleDocumentKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && canDismiss) {
-        event.preventDefault();
-        handleDismiss();
-      }
-    };
-    document.addEventListener("keydown", handleDocumentKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleDocumentKeyDown);
-    };
-  }, [importModalOpen, canDismiss, handleDismiss]);
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: importModalOpen,
+    escapeDisabled: !canDismiss,
+    focusResetKey: importModalMode,
+    onEscape: handleDismiss,
+  });
 
   if (!importModalOpen) {
     return null;
@@ -580,22 +546,6 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
     window.location.reload();
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Tab" && dialogRef.current !== null) {
-      const focusable = getFocusableElements(dialogRef.current);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    }
-  };
-
   const issueCount = validationError?.issues?.length ?? 0;
   const stagePanelDetail =
     stage === "uploading_cloud" && showSlowUploadHint ? SLOW_UPLOAD_DETAIL : null;
@@ -620,7 +570,6 @@ export function ImportBackupModal(props: ImportBackupModalProps = {}): React.JSX
         aria-modal="true"
         aria-busy={isBusy}
         aria-labelledby={titleId}
-        onKeyDown={handleKeyDown}
       >
         <div className={styles.header}>
           <h2 id={titleId} className={styles.title}>

@@ -11,6 +11,7 @@ import {
   validateHttpUrl,
 } from "../../domain";
 import { getDeliverableDirectSpaceSpecs } from "../explore/sessionState";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./RoomSpecsPreviewSheet.module.css";
 
@@ -21,8 +22,6 @@ interface GroupedRoomSpecs {
   readonly specs: readonly ReferenceSpec[];
 }
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const FEEDBACK_RESET_MS = 2000;
 
 function resolveTaskSpaceSourceHint(
@@ -213,63 +212,11 @@ export function RoomSpecsPreviewSheet(): React.JSX.Element | null {
     [groups],
   );
 
-  // Focus trap, focus restore, and Escape dismissal
-  useEffect(() => {
-    if (specsPreviewTarget === null || targetTitle === null) {
-      return undefined;
-    }
-
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const dialogEl = dialogRef.current;
-    if (dialogEl !== null) {
-      const firstFocusable = dialogEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      firstFocusable?.focus();
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeSpecsPreview();
-        return;
-      }
-      if (event.key === "Tab" && dialogRef.current !== null) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        );
-        if (focusables.length === 0) {
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (first === undefined || last === undefined) {
-          return;
-        }
-        if (event.shiftKey) {
-          if (
-            document.activeElement === first ||
-            !dialogRef.current.contains(document.activeElement)
-          ) {
-            event.preventDefault();
-            last.focus();
-          }
-        } else if (
-          document.activeElement === last ||
-          !dialogRef.current.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [specsPreviewTarget, targetTitle, closeSpecsPreview]);
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: specsPreviewTarget !== null && targetTitle !== null,
+    onEscape: closeSpecsPreview,
+  });
 
   useEffect(() => {
     return () => {

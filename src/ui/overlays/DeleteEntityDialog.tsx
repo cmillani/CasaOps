@@ -17,11 +17,9 @@ import {
   simulateDeleteImpact,
 } from "../../domain";
 import { ENTITY_TYPE_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { useCasaOpsApp } from "../state/context";
 import styles from "./DeleteEntityDialog.module.css";
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function getEntityParentId(entity: CoreEntity): EntityId | null {
   if ("parent_id" in entity) {
@@ -86,7 +84,6 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descId = useId();
   const radioName = useId();
@@ -201,47 +198,11 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
 
   const isOpen = deleteEntityModalId !== null && entity !== null && entityType !== null;
 
-  // Focus capture/restore on open/close
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    const first = focusables?.[0];
-    if (first !== undefined) {
-      first.focus();
-    } else {
-      dialogRef.current?.focus();
-    }
-
-    return () => {
-      const target = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (target?.isConnected) {
-        target.focus();
-      }
-    };
-  }, [isOpen]);
-
-  // Escape dismisses dialog
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeDeleteEntityModal();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, closeDeleteEntityModal]);
+  useModalDialogTrap({
+    containerRef: dialogRef,
+    enabled: isOpen,
+    onEscape: closeDeleteEntityModal,
+  });
 
   if (!isOpen || deleteEntityModalId === null || entity === null || entityType === null) {
     return null;
@@ -289,31 +250,6 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
     entityType === "space" && reparentImpact !== null
       ? getSpaceLinkedItemImpact(graph, new Set(reparentImpact.deleted_ids)).unassignedItemIds
       : [];
-
-  const handleTrapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") {
-      return;
-    }
-    const dialogEl = dialogRef.current;
-    if (dialogEl === null) {
-      return;
-    }
-    const focusables = Array.from(dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (first === undefined || last === undefined) {
-      return;
-    }
-    if (event.shiftKey) {
-      if (document.activeElement === first || !dialogEl.contains(document.activeElement)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (document.activeElement === last || !dialogEl.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   const availableTargetSpaces: readonly Space[] =
     entityType === "space"
@@ -421,7 +357,6 @@ export function DeleteEntityDialog(): React.JSX.Element | null {
         aria-describedby={descId}
         tabIndex={-1}
         className={styles.dialog}
-        onKeyDown={handleTrapTab}
       >
         <div className={styles.header}>
           <div className={styles.titleRow}>

@@ -23,6 +23,7 @@ import {
 } from "../../domain";
 import { getLiveStatusInfo, type LiveStatusTone } from "../format/status";
 import styles from "./BlueprintRegionPanel.module.css";
+import { BlueprintSpacePickerModal } from "./BlueprintSpacePickerModal";
 
 export interface BlueprintRegionPanelProps {
   readonly graph: CasaOpsGraph;
@@ -120,29 +121,6 @@ function matchesPanelFilter(
   if (filter === "blocked") return tone === "blocked";
   if (filter === "waiting") return tone === "waiting";
   return tone === "in_progress" || label === "To Do";
-}
-
-function sortSpacesForPicker(
-  spaces: readonly Space[],
-  targetLabel: string,
-  query: string,
-): readonly Space[] {
-  const normTarget = normalizeLabel(targetLabel);
-  const normQuery = normalizeLabel(query);
-
-  const filtered = spaces.filter((space) =>
-    normQuery.length === 0 ? true : normalizeLabel(space.title).includes(normQuery),
-  );
-
-  filtered.sort((a, b) => {
-    const aExact = normTarget.length > 0 && normalizeLabel(a.title) === normTarget ? 0 : 1;
-    const bExact = normTarget.length > 0 && normalizeLabel(b.title) === normTarget ? 0 : 1;
-    if (aExact !== bExact) return aExact - bExact;
-    const cmp = compareStringsDeterministic(a.title.toLowerCase(), b.title.toLowerCase());
-    return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-  });
-
-  return filtered;
 }
 
 export function BlueprintRegionPanel({
@@ -971,8 +949,6 @@ export function BlueprintRegionPanel({
           ? activePicker.fixtureTitle
           : activePicker.region.label;
 
-    const sortedSpaces = sortSpacesForPicker(allSpaces, targetLabel, pickerSearch);
-
     const pickerTitle =
       activePicker.kind === "bind_room"
         ? `Bind "${activePicker.region.label}" to Space`
@@ -980,59 +956,34 @@ export function BlueprintRegionPanel({
           ? `Move "${activePicker.fixtureTitle}" to room`
           : `Pick a room for "${targetLabel}"`;
 
-    const handleSelectSpace = (spaceId: EntityId) => {
+    const handleSelectSpace = (space: Space) => {
       const current = activePicker;
       setActivePicker(null);
       if (current.kind === "bind_room") {
-        onBindRoomToSpace(current.region.id, { mode: "bind_existing", space_id: spaceId });
+        onBindRoomToSpace(current.region.id, { mode: "bind_existing", space_id: space.id });
       } else if (current.kind === "create_fixture_space") {
-        onCreateFixtureForRegion(current.region.id, current.title, spaceId);
+        onCreateFixtureForRegion(current.region.id, current.title, space.id);
       } else if (current.kind === "confirm_suggested_space") {
-        onConfirmSuggestedRegion(current.region.id, spaceId);
+        onConfirmSuggestedRegion(current.region.id, space.id);
       } else {
-        onMoveFixtureToRoom(current.fixtureId, spaceId);
+        onMoveFixtureToRoom(current.fixtureId, space.id);
       }
     };
 
     const trimmedNewSpace = newSpaceTitle.trim();
 
     return (
-      <div className={styles.pickerBackdrop} role="presentation">
-        <div
-          className={styles.pickerCard}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="region-panel-picker-title"
-        >
-          <h3 id="region-panel-picker-title" className={styles.pickerTitle}>
-            {pickerTitle}
-          </h3>
-          <input
-            type="search"
-            className={styles.textInput}
-            placeholder="Search spaces..."
-            aria-label="Search spaces"
-            value={pickerSearch}
-            onChange={(event) => setPickerSearch(event.target.value)}
-          />
-          <div className={styles.pickerList}>
-            {sortedSpaces.map((space) => (
-              <button
-                key={space.id}
-                type="button"
-                className={styles.pickerOption}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => handleSelectSpace(space.id)}
-              >
-                <span className={styles.pickerOptionLabel} title={space.title}>
-                  {space.title}
-                </span>
-              </button>
-            ))}
-            {sortedSpaces.length === 0 && <p className={styles.emptyText}>No matching spaces.</p>}
-          </div>
-
-          {activePicker.kind === "bind_room" && (
+      <BlueprintSpacePickerModal
+        title={pickerTitle}
+        titleId="region-panel-picker-title"
+        spaces={allSpaces}
+        targetLabel={targetLabel}
+        query={pickerSearch}
+        onQueryChange={setPickerSearch}
+        onSelectSpace={handleSelectSpace}
+        onCancel={() => setActivePicker(null)}
+        extraContent={
+          activePicker.kind === "bind_room" ? (
             <div className={styles.pickerDivider}>
               <label htmlFor={newSpaceTitleId} className={styles.fieldLabel}>
                 Or create a new Space
@@ -1057,19 +1008,9 @@ export function BlueprintRegionPanel({
                 Create Space
               </button>
             </div>
-          )}
-
-          <div className={styles.actionRow}>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              onClick={() => setActivePicker(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
     );
   };
 

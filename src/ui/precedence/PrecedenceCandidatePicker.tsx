@@ -3,8 +3,8 @@ import type React from "react";
 import { useId, useMemo, useRef, useState } from "react";
 import type { CandidateEdgeCheck, CasaOpsGraph, EntityId } from "../../domain";
 import { ENTITY_TYPE_LABELS } from "../format/labels";
+import { useModalDialogTrap } from "../hooks/useModalDialogTrap";
 import { MultiSelectDirtyGuard, MultiSelectPickerFooter } from "../pickers/MultiSelectPickerChrome";
-import { useLayer5DialogTrap } from "../pickers/useLayer5DialogTrap";
 import { useStagedMultiSelect } from "../pickers/useStagedMultiSelect";
 import { CycleErrorBanner } from "./CycleErrorBanner";
 import {
@@ -91,8 +91,8 @@ export function PrecedenceCandidatePicker({
     staged.requestClose();
   };
 
-  useLayer5DialogTrap({
-    dialogRef,
+  useModalDialogTrap({
+    containerRef: dialogRef,
     initialFocusRef: searchInputRef,
     onEscape: () => {
       if (multiSelect && staged.showDirtyPrompt) {
