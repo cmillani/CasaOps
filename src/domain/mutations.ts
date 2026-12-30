@@ -45,4 +45,11 @@ export {
   updateSpace,
   updateTask,
 } from "./mutations/entities";
+export {
+  completeRecurringOccurrence,
+  createRecurringTaskWithInitialCompletion,
+  revertLatestRecurringOccurrence,
+  skipRecurringOccurrence,
+  updateRecurringOccurrenceNote,
+} from "./mutations/recurrence";
 export { transitionStatus } from "./mutations/transition";

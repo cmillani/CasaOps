@@ -26,6 +26,7 @@ import type {
   MutationContext,
   Region,
 } from "../types";
+import { preserveTaskSpacesOnFixtureDelete } from "./recurrenceGuards";
 
 export type { DeleteEntityOptions } from "../types";
 
@@ -502,7 +503,13 @@ function evaluateDeletePlan(
       : deletedBaseIds;
 
   const deletedSet = new Set<EntityId>(deletedIds);
-  const nextInSpace = computeNextInSpaceEdges(graph, deletedSet, moveItemsTo);
+  const baseNextInSpace = computeNextInSpaceEdges(graph, deletedSet, moveItemsTo);
+  const nextInSpace = preserveTaskSpacesOnFixtureDelete(
+    graph,
+    deletedSet,
+    baseNextInSpace,
+    moveItemsTo,
+  );
   const counts = computeRemovalCounts(graph, deletedSet, nextInSpace.length);
   const unboundRegionIds = collectUnboundRegionIds(graph, deletedSet);
   const clearedFloorIds =

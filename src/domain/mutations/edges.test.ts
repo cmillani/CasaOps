@@ -685,13 +685,13 @@ describe("Typed edge mutations", () => {
           error: expect.objectContaining({ code: "ENTITY_NOT_FOUND", entity_id: "FX_MISSING" }),
         }),
       );
-      expect(addTargets(graph, "T1", "FX1")).toEqual(
+      expect(addTargets(graph, "D1", "S1")).toEqual(
         expect.objectContaining({
           ok: false,
-          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "T1" }),
+          error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "S1" }),
         }),
       );
-      expect(addTargets(graph, "D1", "S1")).toEqual(
+      expect(addTargets(graph, "S1", "FX1")).toEqual(
         expect.objectContaining({
           ok: false,
           error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "S1" }),
@@ -705,6 +705,110 @@ describe("Typed edge mutations", () => {
           error: expect.objectContaining({ code: "INVALID_EDGE_ENDPOINT", entity_id: "FX1" }),
         }),
       );
+    });
+
+    it("AC-3: allows standalone Task -> Fixture TARGETS and enforces mutual exclusion with FULFILLS", () => {
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        deliverables: [makeDeliverable("D1")],
+        fixtures: [makeFixture("FX1", "S1"), makeFixture("FX2", "S1")],
+        tasks: [makeTask("T_STANDALONE"), makeTask("T_FULFILLING")],
+        edges: {
+          fulfills: [{ task_id: "T_FULFILLING", deliverable_id: "D1" }],
+        },
+      });
+
+      const t1 = addTargets(graph, "T_STANDALONE", "FX1");
+      expect(t1.ok).toBe(true);
+      if (!t1.ok) return;
+      const t2 = addTargets(t1.value.graph, "T_STANDALONE", "FX2");
+      expect(t2.ok).toBe(true);
+      if (!t2.ok) return;
+      expect(t2.value.graph.edges.targets).toEqual([
+        { entity_id: "T_STANDALONE", fixture_id: "FX1" },
+        { entity_id: "T_STANDALONE", fixture_id: "FX2" },
+      ]);
+
+      // Task with >= 1 FULFILLS edge cannot add TARGETS
+      expect(addTargets(graph, "T_FULFILLING", "FX1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({
+            code: "INVALID_EDGE_ENDPOINT",
+            entity_id: "T_FULFILLING",
+            message:
+              "Tasks linked to a renovation deliverable reach fixtures through that deliverable.",
+          }),
+        }),
+      );
+
+      // Task with >= 1 TARGETS edge cannot add FULFILLS
+      expect(addFulfills(t1.value.graph, "T_STANDALONE", "D1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({
+            code: "INVALID_EDGE_ENDPOINT",
+            entity_id: "T_STANDALONE",
+            message:
+              "Remove direct fixture links before linking this task to a renovation deliverable.",
+          }),
+        }),
+      );
+
+      // Removing TARGETS allows subsequent FULFILLS
+      const unlinked = removeTargets(t1.value.graph, "T_STANDALONE", "FX1");
+      expect(unlinked.ok).toBe(true);
+      if (!unlinked.ok) return;
+      expect(addFulfills(unlinked.value.graph, "T_STANDALONE", "D1").ok).toBe(true);
+    });
+
+    it("AC-2: rejects FULFILLS, ADVANCES, and incoming DEPENDS_ON on recurring tasks while allowing outgoing DEPENDS_ON", () => {
+      const rule = { mode: "after_completion" as const, interval: 1, unit: "month" as const };
+      const graph = buildTestGraph({
+        gates: [makeGate("G1")],
+        deliverables: [makeDeliverable("D1")],
+        tasks: [
+          makeTask("T_REC", { recurrence: rule }),
+          makeTask("T_REC_2", { recurrence: rule }),
+          makeTask("T_PLAIN"),
+        ],
+      });
+
+      expect(addFulfills(graph, "T_REC", "D1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(addAdvances(graph, "T_REC", "G1")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(addDependency(graph, "T_PLAIN", "T_REC")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(addDependency(graph, "D1", "T_REC")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(addDependency(graph, "T_REC", "T_REC_2")).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+
+      // Outgoing DEPENDS_ON to non-recurring prerequisites is allowed
+      expect(addDependency(graph, "T_REC", "G1").ok).toBe(true);
+      expect(addDependency(graph, "T_REC", "D1").ok).toBe(true);
+      expect(addDependency(graph, "T_REC", "T_PLAIN").ok).toBe(true);
     });
   });
 });

@@ -1870,4 +1870,194 @@ describe("Entity CRUD mutations", () => {
       expect(cancelRes.value.graph.edges.targets).toHaveLength(2);
     });
   });
+
+  describe("AC-2 & AC-3: recurring task guards in createTask, updateTask, and setParent", () => {
+    const monthlyRule = {
+      mode: "after_completion" as const,
+      interval: 1,
+      unit: "month" as const,
+    };
+
+    it("normalizes weekly weekdays on createTask/updateTask, allows nullable scheduled_date, and enforces recurring sink invariants", () => {
+      const base = buildTestGraph({
+        spaces: [makeSpace("S1")],
+        fixtures: [makeFixture("FX1", "S1")],
+        deliverables: [makeDeliverable("D1")],
+        gates: [makeGate("G1")],
+        tasks: [
+          makeTask("T_PARENT"),
+          makeTask("T_CHILD", { parent_id: "T_PARENT" }),
+          makeTask("T_DONE", { status: "done" }),
+          makeTask("T_FULFILLS"),
+          makeTask("T_ADVANCES"),
+          makeTask("T_DEP_TARGET"),
+          makeTask("T_DEP_FROM"),
+          makeTask("T_REC", { recurrence: monthlyRule }),
+        ],
+        edges: {
+          fulfills: [{ task_id: "T_FULFILLS", deliverable_id: "D1" }],
+          advances: [{ task_id: "T_ADVANCES", gate_id: "G1" }],
+          depends_on: [{ from_id: "T_DEP_FROM", to_id: "T_DEP_TARGET" }],
+          targets: [{ entity_id: "T_REC", fixture_id: "FX1" }],
+        },
+      });
+
+      const created = createTask(
+        base,
+        {
+          id: "T_WEEKLY",
+          title: "Water Indoor Plants",
+          scheduled_date: null,
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 1,
+            unit: "week",
+            weekdays: ["fri", "mon", "wed"],
+            anchor_date: "2026-04-13",
+          },
+        },
+        { now: LATER_NOW },
+      );
+      expect(created.ok).toBe(true);
+      if (created.ok) {
+        expect(created.value.entity.scheduled_date).toBeNull();
+        expect(created.value.entity.recurrence).toEqual({
+          mode: "fixed_calendar",
+          interval: 1,
+          unit: "week",
+          weekdays: ["mon", "wed", "fri"],
+          anchor_date: "2026-04-13",
+        });
+      }
+
+      // Reject status "done" on recurring createTask
+      expect(
+        createTask(
+          base,
+          { title: "Bad Done Routine", status: "done", recurrence: monthlyRule },
+          createTestContext(LATER_NOW),
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_STATUS_TRANSITION" }),
+        }),
+      );
+
+      // Reject parent_id on recurring createTask and reject creating child under recurring parent
+      expect(
+        createTask(
+          base,
+          { title: "Sub Routine", parent_id: "T_PARENT", recurrence: monthlyRule },
+          createTestContext(LATER_NOW),
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(
+        createTask(
+          base,
+          { title: "Child Of Routine", parent_id: "T_REC" },
+          createTestContext(LATER_NOW),
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+
+      // Reject invalid recurrence rule on createTask and updateTask
+      expect(
+        createTask(
+          base,
+          {
+            title: "Bad Interval",
+            recurrence: { mode: "after_completion", interval: 0, unit: "day" },
+          },
+          createTestContext(LATER_NOW),
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "INVALID_FIELD" }),
+        }),
+      );
+
+      // updateTask rejects enabling recurrence on done, parent, child, fulfills, advances, or incoming depends_on tasks
+      expect(updateTask(base, "T_DONE", { recurrence: monthlyRule }, { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({
+            code: "INVALID_STATUS_TRANSITION",
+            entity_id: "T_DONE",
+          }),
+        }),
+      );
+      for (const badId of ["T_PARENT", "T_CHILD", "T_FULFILLS", "T_ADVANCES", "T_DEP_TARGET"]) {
+        expect(updateTask(base, badId, { recurrence: monthlyRule }, { now: LATER_NOW })).toEqual(
+          expect.objectContaining({
+            ok: false,
+            error: expect.objectContaining({
+              code: "RECURRING_TASK_GRAPH_CONFLICT",
+              entity_id: badId,
+            }),
+          }),
+        );
+      }
+
+      // updateTask allows enabling recurrence on task with outgoing DEPENDS_ON and normalizes weekdays
+      const enabled = updateTask(
+        base,
+        "T_DEP_FROM",
+        {
+          recurrence: {
+            mode: "fixed_calendar",
+            interval: 1,
+            unit: "week",
+            weekdays: ["sun", "tue"],
+            anchor_date: "2026-04-13",
+          },
+        },
+        { now: LATER_NOW },
+      );
+      expect(enabled.ok).toBe(true);
+      if (enabled.ok) {
+        expect(enabled.value.entity.recurrence).toEqual({
+          mode: "fixed_calendar",
+          interval: 1,
+          unit: "week",
+          weekdays: ["tue", "sun"],
+          anchor_date: "2026-04-13",
+        });
+      }
+
+      // Turning off recurrence preserves existing TARGETS edges (AC-3)
+      const disabled = updateTask(base, "T_REC", { recurrence: null }, { now: LATER_NOW });
+      expect(disabled.ok).toBe(true);
+      if (disabled.ok) {
+        expect(disabled.value.entity.recurrence).toBeNull();
+        expect(disabled.value.graph.edges.targets).toEqual([
+          { entity_id: "T_REC", fixture_id: "FX1" },
+        ]);
+      }
+
+      // setParent rejects recurring task as child OR as parent
+      expect(setParent(base, "T_REC", "T_PARENT", { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+      expect(setParent(base, "T_DEP_FROM", "T_REC", { now: LATER_NOW })).toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.objectContaining({ code: "RECURRING_TASK_GRAPH_CONFLICT" }),
+        }),
+      );
+    });
+  });
 });

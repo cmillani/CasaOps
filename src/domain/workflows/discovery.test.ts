@@ -1332,4 +1332,80 @@ describe("expandDiscoveryTask (AC-16)", () => {
       }
     });
   });
+
+  describe("AC-2: recurring task discovery expansion guards", () => {
+    const monthlyRule = {
+      mode: "after_completion" as const,
+      interval: 1,
+      unit: "month" as const,
+    };
+
+    it("rejects expanding a recurring discovery task with INVALID_DISCOVERY_EXPANSION", () => {
+      const graph = buildTestGraph({
+        tasks: [
+          makeTask("T_REC_DISC", {
+            title: "Recurring Inspection",
+            execution_type: "discovery",
+            status: "todo",
+            recurrence: monthlyRule,
+          }),
+        ],
+      });
+
+      const res = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_REC_DISC",
+          items: [{ kind: "task", temp_key: "t1", title: "Follow-up" }],
+        },
+        createTestContext(DEFAULT_NOW, "spawn"),
+        DEFAULT_TODAY,
+      );
+
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("INVALID_DISCOVERY_EXPANSION");
+        expect(res.error.entity_id).toBe("T_REC_DISC");
+      }
+    });
+
+    it("rejects spawned items depending on an existing recurring task with RECURRING_TASK_GRAPH_CONFLICT", () => {
+      const graph = buildTestGraph({
+        tasks: [
+          makeTask("T_DISC", {
+            title: "One-time Discovery",
+            execution_type: "discovery",
+            status: "todo",
+          }),
+          makeTask("T_REC", {
+            title: "Monthly Routine",
+            recurrence: monthlyRule,
+          }),
+        ],
+      });
+
+      const res = expandDiscoveryTask(
+        graph,
+        {
+          discovery_task_id: "T_DISC",
+          items: [
+            {
+              kind: "task",
+              temp_key: "t1",
+              title: "Spawned Step",
+              depends_on_target_ids: ["T_REC"],
+            },
+          ],
+        },
+        createTestContext(DEFAULT_NOW, "spawn"),
+        DEFAULT_TODAY,
+      );
+
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("RECURRING_TASK_GRAPH_CONFLICT");
+        expect(res.error.entity_id).toBe("T_REC");
+      }
+    });
+  });
 });

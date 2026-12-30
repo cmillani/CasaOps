@@ -1306,5 +1306,92 @@ describe("simulateDeleteImpact and deleteEntity", () => {
       expect(after.fixtures.FX1).toBeDefined();
       expect(after.edges.targets).toEqual([]);
     });
+
+    it("AC-3: materializes IN_SPACE for surviving targeting Tasks when deleting a Fixture, skipping duplicates and other-fixture coverage", () => {
+      const rule = { mode: "after_completion" as const, interval: 6, unit: "month" as const };
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S_UTIL", { title: "Utility Room" }), makeSpace("S_OTHER")],
+        deliverables: [makeDeliverable("D_BOILER")],
+        fixtures: [
+          makeFixture("FX_BOILER", "S_UTIL", { title: "Old Boiler" }),
+          makeFixture("FX_PUMP", "S_UTIL", { title: "Booster Pump" }),
+        ],
+        tasks: [
+          makeTask("T_ACTIVE", { status: "todo", recurrence: rule }),
+          makeTask("T_PAUSED", { status: "deferred", recurrence: rule }),
+          makeTask("T_RETIRED", { status: "canceled", recurrence: rule }),
+          makeTask("T_HAS_SPACE", { status: "todo", recurrence: rule }),
+          makeTask("T_HAS_OTHER_FX", { status: "todo", recurrence: rule }),
+        ],
+        edges: {
+          in_space: [{ entity_id: "T_HAS_SPACE", space_id: "S_UTIL" }],
+          targets: [
+            { entity_id: "D_BOILER", fixture_id: "FX_BOILER" },
+            { entity_id: "T_ACTIVE", fixture_id: "FX_BOILER" },
+            { entity_id: "T_PAUSED", fixture_id: "FX_BOILER" },
+            { entity_id: "T_RETIRED", fixture_id: "FX_BOILER" },
+            { entity_id: "T_HAS_SPACE", fixture_id: "FX_BOILER" },
+            { entity_id: "T_HAS_OTHER_FX", fixture_id: "FX_BOILER" },
+            { entity_id: "T_HAS_OTHER_FX", fixture_id: "FX_PUMP" },
+          ],
+        },
+      });
+
+      const after = expectImpactMatchesDeleteDelta(graph, "FX_BOILER");
+
+      // Active, paused, and retired tasks targeting only FX_BOILER gain IN_SPACE(task, S_UTIL).
+      // Deliverable D_BOILER does NOT gain IN_SPACE; T_HAS_SPACE is not duplicated; T_HAS_OTHER_FX already targets FX_PUMP in S_UTIL.
+      expect(after.edges.in_space).toEqual([
+        { entity_id: "T_HAS_SPACE", space_id: "S_UTIL" },
+        { entity_id: "T_ACTIVE", space_id: "S_UTIL" },
+        { entity_id: "T_PAUSED", space_id: "S_UTIL" },
+        { entity_id: "T_RETIRED", space_id: "S_UTIL" },
+      ]);
+      expect(after.edges.targets).toEqual([{ entity_id: "T_HAS_OTHER_FX", fixture_id: "FX_PUMP" }]);
+    });
+
+    it("AC-3: never writes dangling IN_SPACE during Space cascade delete without move_items_to, and materializes to move_items_to when supplied", () => {
+      const rule = { mode: "after_completion" as const, interval: 1, unit: "month" as const };
+      const graph = buildTestGraph({
+        spaces: [makeSpace("S_DEL"), makeSpace("S_KEEP")],
+        fixtures: [
+          makeFixture("FX_1", "S_DEL"),
+          makeFixture("FX_2", "S_DEL"),
+          makeFixture("FX_KEEP", "S_KEEP"),
+        ],
+        tasks: [
+          makeTask("T_BOTH", { recurrence: rule }),
+          makeTask("T_ALSO_KEEP_FX", { recurrence: rule }),
+        ],
+        edges: {
+          targets: [
+            { entity_id: "T_BOTH", fixture_id: "FX_1" },
+            { entity_id: "T_BOTH", fixture_id: "FX_2" },
+            { entity_id: "T_ALSO_KEEP_FX", fixture_id: "FX_1" },
+            { entity_id: "T_ALSO_KEEP_FX", fixture_id: "FX_KEEP" },
+          ],
+        },
+      });
+
+      // Without move_items_to -> fallbackSpaceId is null -> zero dangling IN_SPACE edges
+      const noMoveAfter = expectImpactMatchesDeleteDelta(graph, "S_DEL", {
+        fixtures_policy: "delete",
+      });
+      expect(noMoveAfter.edges.in_space).toEqual([]);
+      expect(noMoveAfter.edges.targets).toEqual([
+        { entity_id: "T_ALSO_KEEP_FX", fixture_id: "FX_KEEP" },
+      ]);
+
+      // With move_items_to: S_KEEP -> T_BOTH gets a single deduplicated IN_SPACE(T_BOTH, S_KEEP),
+      // while T_ALSO_KEEP_FX already targets surviving FX_KEEP in S_KEEP so no duplicate IN_SPACE is added
+      const withMoveAfter = expectImpactMatchesDeleteDelta(graph, "S_DEL", {
+        fixtures_policy: "delete",
+        move_items_to: "S_KEEP",
+      });
+      expect(withMoveAfter.edges.in_space).toEqual([{ entity_id: "T_BOTH", space_id: "S_KEEP" }]);
+      expect(withMoveAfter.edges.targets).toEqual([
+        { entity_id: "T_ALSO_KEEP_FX", fixture_id: "FX_KEEP" },
+      ]);
+    });
   });
 });

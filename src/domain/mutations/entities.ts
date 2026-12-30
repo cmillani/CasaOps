@@ -49,6 +49,7 @@ import type {
   UpdateSpacePatch,
   UpdateTaskPatch,
 } from "../types";
+import { validateCreateTaskGuards, validateUpdateTaskRecurrence } from "./recurrenceGuards";
 
 const PRIORITIES: readonly Priority[] = ["P0", "P1", "P2", "P3"];
 const EXECUTION_TYPES: readonly ExecutionType[] = [
@@ -615,17 +616,14 @@ export function createTask(
   if (!nowRes.ok) {
     return nowRes;
   }
-
   const titleRes = validateNonEmptyText(input.title, "title");
   if (!titleRes.ok) {
     return titleRes;
   }
-
   const descRes = validateStringField(input.description, "description", "");
   if (!descRes.ok) {
     return descRes;
   }
-
   const execTypeRes = validateNullableEnumField(
     input.execution_type,
     EXECUTION_TYPES,
@@ -634,51 +632,42 @@ export function createTask(
   if (!execTypeRes.ok) {
     return execTypeRes;
   }
-
   const statusRes = validateEnumField(input.status, TASK_STATUSES, "status", "todo");
   if (!statusRes.ok) {
     return statusRes;
   }
-
   const priorityRes = validateEnumField(input.priority, PRIORITIES, "priority", "P2");
   if (!priorityRes.ok) {
     return priorityRes;
   }
-
   const ballRes = validateEnumField(input.ball_in_court, TASK_BALL_IN_COURT, "ball_in_court", "me");
   if (!ballRes.ok) {
     return ballRes;
   }
-
   const followUpRes = validateNullableIsoDateField(input.follow_up_date, "follow_up_date");
   if (!followUpRes.ok) {
     return followUpRes;
   }
-
   const scheduledDateRes = validateNullableIsoDateField(input.scheduled_date, "scheduled_date");
   if (!scheduledDateRes.ok) {
     return scheduledDateRes;
   }
-
   const parentId = input.parent_id ?? null;
   const parentRes = validateNewParent(graph, input.id, "task", parentId);
   if (!parentRes.ok) {
     return parentRes;
   }
-
-  if (
-    parentRes.value !== null &&
-    parentRes.value.entity.status === "done" &&
-    statusRes.value !== "done" &&
-    statusRes.value !== "canceled"
-  ) {
-    return err({
-      code: "CONTAINMENT_INCONSISTENCY",
-      entity_id: parentRes.value.entity.id,
-      message: `Cannot attach unresolved task "${titleRes.value}" under completed parent task "${parentRes.value.entity.title}" (${parentRes.value.entity.id}).`,
-    });
+  const guardRes = validateCreateTaskGuards(
+    input.recurrence,
+    statusRes.value,
+    parentId,
+    parentRes.value?.entity ?? null,
+    input.id,
+    titleRes.value,
+  );
+  if (!guardRes.ok) {
+    return guardRes;
   }
-
   const idRes = resolveNewEntityId(graph, input.id, ctx);
   if (!idRes.ok) {
     return idRes;
@@ -695,7 +684,7 @@ export function createTask(
     ball_in_court: ballRes.value,
     follow_up_date: followUpRes.value,
     scheduled_date: scheduledDateRes.value,
-    recurrence: null,
+    recurrence: guardRes.value,
     created_at: nowRes.value,
     updated_at: nowRes.value,
   };
@@ -719,17 +708,14 @@ export function updateTask(
     return header;
   }
   const { now, existing } = header.value;
-
   const titleRes = validateOptionalTitle(patch.title, "title", existing.title);
   if (!titleRes.ok) {
     return titleRes;
   }
-
   const descRes = validateStringField(patch.description, "description", existing.description);
   if (!descRes.ok) {
     return descRes;
   }
-
   const execTypeRes = validateNullableEnumField(
     patch.execution_type,
     EXECUTION_TYPES,
@@ -739,12 +725,10 @@ export function updateTask(
   if (!execTypeRes.ok) {
     return execTypeRes;
   }
-
   const priorityRes = validateEnumField(patch.priority, PRIORITIES, "priority", existing.priority);
   if (!priorityRes.ok) {
     return priorityRes;
   }
-
   const followUpRes = validateNullableIsoDateField(
     patch.follow_up_date,
     "follow_up_date",
@@ -753,7 +737,6 @@ export function updateTask(
   if (!followUpRes.ok) {
     return followUpRes;
   }
-
   const scheduledDateRes = validateNullableIsoDateField(
     patch.scheduled_date,
     "scheduled_date",
@@ -762,6 +745,11 @@ export function updateTask(
   if (!scheduledDateRes.ok) {
     return scheduledDateRes;
   }
+  const recurrenceRes = validateUpdateTaskRecurrence(graph, existing, patch.recurrence);
+  if (!recurrenceRes.ok) {
+    return recurrenceRes;
+  }
+
   const entity: Task = {
     id: existing.id,
     title: titleRes.value,
@@ -773,7 +761,7 @@ export function updateTask(
     ball_in_court: existing.ball_in_court,
     follow_up_date: followUpRes.value,
     scheduled_date: scheduledDateRes.value,
-    recurrence: existing.recurrence,
+    recurrence: recurrenceRes.value,
     created_at: existing.created_at,
     updated_at: now,
   };
