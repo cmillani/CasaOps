@@ -7,7 +7,6 @@ import {
   compareStringsDeterministic,
   type EntityId,
   type FloorPlan,
-  getOwnRecordValue,
   isErr,
   type NormalizedPoint,
   polygonCentroid,
@@ -17,9 +16,14 @@ import {
   resolveFixtureSpace,
   validateNormalizedPolygon,
 } from "../../domain";
+import { BlueprintEditModals, type PendingDrawFinish } from "./BlueprintEditModals";
 import styles from "./BlueprintEditOverlay.module.css";
-import { BlueprintSpaceSearchList } from "./BlueprintSpacePickerModal";
-import { formatTransformCss, type ViewportTransform } from "./viewportEngine";
+import {
+  computeEditVisibleLabelRegionIds,
+  formatTransformCss,
+  getRegionLabelMetrics,
+  type ViewportTransform,
+} from "./viewportEngine";
 
 const DEFAULT_TRANSFORM: ViewportTransform = { tx: 0, ty: 0, scale: 1 };
 
@@ -31,6 +35,7 @@ export interface BlueprintEditOverlayProps {
   readonly planWidth: number;
   readonly planHeight: number;
   readonly transform?: ViewportTransform;
+  readonly baseFitScale?: number;
   readonly stageMountEl?: HTMLDivElement | null;
   readonly toolbarMountEl?: HTMLDivElement | null;
   readonly canUndo?: boolean;
@@ -75,15 +80,6 @@ type DragSession =
       readonly initialPolygon: readonly NormalizedPoint[];
     };
 
-type PendingDrawFinish =
-  | { readonly kind: "room"; readonly polygon: readonly NormalizedPoint[] }
-  | {
-      readonly kind: "component";
-      readonly polygon: readonly NormalizedPoint[];
-      readonly defaultSpaceId: EntityId | null;
-    }
-  | null;
-
 function clamp01(value: number): number {
   if (value < 0) return 0;
   if (value > 1) return 1;
@@ -122,10 +118,6 @@ function toSvgPoints(
   return polygon.map(([x, y]) => `${x * planWidth},${y * planHeight}`).join(" ");
 }
 
-function truncateEditLabel(label: string): string {
-  return label.length <= 18 ? label : `${label.slice(0, 17)}…`;
-}
-
 export function BlueprintEditOverlay({
   graph,
   floor,
@@ -134,6 +126,7 @@ export function BlueprintEditOverlay({
   planWidth,
   planHeight,
   transform,
+  baseFitScale,
   stageMountEl,
   toolbarMountEl,
   canUndo = false,
@@ -161,8 +154,6 @@ export function BlueprintEditOverlay({
   const editLabelId = useId();
   const editKindId = useId();
   const editBindId = useId();
-  const roomLabelInputId = useId();
-  const compTitleInputId = useId();
 
   const [drawMode, setDrawMode] = useState<RegionKind | null>(null);
   const [draftVertices, setDraftVertices] = useState<readonly NormalizedPoint[]>([]);
@@ -239,55 +230,36 @@ export function BlueprintEditOverlay({
     setPendingFinish(null);
   }, [pendingFinish]);
 
-  // Keyboard finish (Enter) / cancel (Escape) while drawing
+  // Unified keyboard handling for drawing (Enter/Escape) and edit modal dismissal (Escape)
   useEffect(() => {
-    if (drawMode === null) return;
+    if (drawMode === null && pendingFinish === null && pendingDeleteRegion === null) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setDrawMode(null);
-        setDraftVertices([]);
-        setInlineError(null);
-      } else if (event.key === "Enter") {
+        if (pendingDeleteRegion !== null) {
+          setPendingDeleteRegion(null);
+        } else if (pendingFinish !== null) {
+          cancelPendingFinish();
+        } else if (drawMode !== null) {
+          setDrawMode(null);
+          setDraftVertices([]);
+          setInlineError(null);
+        }
+      } else if (event.key === "Enter" && drawMode !== null) {
         event.preventDefault();
         finishDrawing(draftVertices, drawMode);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [drawMode, draftVertices, finishDrawing]);
-
-  // Escape dismissal for post-draw room/component chooser modal (restores draft polygon)
-  useEffect(() => {
-    if (pendingFinish === null) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        cancelPendingFinish();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [pendingFinish, cancelPendingFinish]);
-
-  // Escape dismissal for delete-region confirmation dialog
-  useEffect(() => {
-    if (pendingDeleteRegion === null) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setPendingDeleteRegion(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [pendingDeleteRegion]);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    drawMode,
+    draftVertices,
+    finishDrawing,
+    pendingFinish,
+    cancelPendingFinish,
+    pendingDeleteRegion,
+  ]);
 
   // Global window pointer move/up/cancel handlers for single-commit drag
   useEffect(() => {
@@ -440,6 +412,30 @@ export function BlueprintEditOverlay({
     };
   };
 
+  const editVisibleLabels = useMemo(
+    () =>
+      computeEditVisibleLabelRegionIds({
+        regions,
+        transform: effectiveTransform,
+        baseFitScale: baseFitScale ?? safeScale,
+        planWidth,
+        planHeight,
+        selectedRegionId,
+        isInteracting: drawMode !== null || draftEditPolygon !== null,
+      }),
+    [
+      regions,
+      effectiveTransform,
+      baseFitScale,
+      safeScale,
+      planWidth,
+      planHeight,
+      selectedRegionId,
+      drawMode,
+      draftEditPolygon,
+    ],
+  );
+
   const editSvg = (
     <svg
       data-testid="blueprint-edit-svg"
@@ -460,8 +456,9 @@ export function BlueprintEditOverlay({
         const activePoly =
           draftEditPolygon?.regionId === region.id ? draftEditPolygon.polygon : region.polygon;
         const centroid = polygonCentroid(activePoly);
-        const displayLabel = truncateEditLabel(region.label);
-        const labelPillWidth = Math.max(44, displayLabel.length * 7 + 14);
+        const showEditLabel = editVisibleLabels.has(region.id);
+        const labelMetrics = getRegionLabelMetrics(region.label, region.kind);
+        const isComp = region.kind === "component";
 
         return (
           <g key={region.id}>
@@ -474,20 +471,26 @@ export function BlueprintEditOverlay({
                 drawMode === null ? (event) => startBodyDrag(event, region) : undefined
               }
             />
-            {centroid !== null && (
+            {centroid !== null && showEditLabel && (
               <g
+                data-testid={`edit-region-label-${region.id}`}
                 transform={`translate(${centroid[0] * planWidth}, ${centroid[1] * planHeight}) scale(${invScale})`}
               >
                 <rect
-                  x={-labelPillWidth / 2}
-                  y={-11}
-                  width={labelPillWidth}
-                  height={22}
-                  rx={4}
-                  className={styles.regionLabelPill}
+                  x={-labelMetrics.width / 2}
+                  y={-labelMetrics.height / 2}
+                  width={labelMetrics.width}
+                  height={labelMetrics.height}
+                  rx={labelMetrics.rx}
+                  className={isComp ? styles.componentLabelPill : styles.regionLabelPill}
                 />
-                <text x={0} y={4} textAnchor="middle" className={styles.regionLabelText}>
-                  {displayLabel}
+                <text
+                  x={0}
+                  y={isComp ? 3.5 : 4}
+                  textAnchor="middle"
+                  className={isComp ? styles.componentLabelText : styles.regionLabelText}
+                >
+                  {labelMetrics.text}
                 </text>
               </g>
             )}
@@ -751,206 +754,32 @@ export function BlueprintEditOverlay({
         );
       })()}
 
-      {(() => {
-        const modals = (
-          <>
-            {pendingDeleteRegion !== null && (
-              <div className={styles.pickerBackdrop} role="presentation">
-                <div
-                  className={styles.pickerCard}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="confirm-delete-region-title"
-                >
-                  <h3 id="confirm-delete-region-title" className={styles.pickerTitle}>
-                    Delete region &ldquo;{pendingDeleteRegion.label}&rdquo;?
-                  </h3>
-                  <p className={styles.confirmBody}>
-                    This removes the shape from the floor plan. The linked{" "}
-                    {pendingDeleteRegion.kind === "room" ? "Space" : "Fixture"} and all its tasks
-                    and deliverables are kept.
-                  </p>
-                  <div className={styles.pickerActions}>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => setPendingDeleteRegion(null)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.dangerBtn}
-                      onClick={() => {
-                        const regionId = pendingDeleteRegion.id;
-                        setPendingDeleteRegion(null);
-                        onDeleteRegion(regionId);
-                      }}
-                    >
-                      Confirm delete
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {pendingFinish !== null && pendingFinish.kind === "room" && (
-              <div className={styles.pickerBackdrop} role="presentation">
-                <div
-                  className={styles.pickerCard}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="draw-room-chooser-title"
-                >
-                  <h3 id="draw-room-chooser-title" className={styles.pickerTitle}>
-                    Name &amp; bind room
-                  </h3>
-
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor={roomLabelInputId} className={styles.fieldLabel}>
-                      Room label
-                    </label>
-                    <input
-                      id={roomLabelInputId}
-                      type="text"
-                      className={styles.textInput}
-                      placeholder="e.g., Kitchen"
-                      value={drawnLabel}
-                      onChange={(event) => setDrawnLabel(event.target.value)}
-                    />
-                  </div>
-
-                  <BlueprintSpaceSearchList
-                    spaces={allSpaces}
-                    targetLabel={drawnLabel}
-                    query={spaceSearch}
-                    onQueryChange={setSpaceSearch}
-                    placeholder="Search existing spaces..."
-                    searchAriaLabel="Search existing spaces"
-                    onSelectSpace={(space) => {
-                      const label = drawnLabel.trim() || space.title;
-                      const poly = pendingFinish.polygon;
-                      setPendingFinish(null);
-                      onCreateDrawnRoom(poly, label, {
-                        mode: "bind_existing",
-                        space_id: space.id,
-                      });
-                    }}
-                  />
-
-                  <div className={styles.dividerBlock}>
-                    <div className={styles.pickerActions}>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        onClick={cancelPendingFinish}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        disabled={drawnLabel.trim().length === 0}
-                        onClick={() => {
-                          const label = drawnLabel.trim();
-                          const poly = pendingFinish.polygon;
-                          setPendingFinish(null);
-                          onCreateDrawnRoom(poly, label, { mode: "unbound" });
-                        }}
-                      >
-                        Leave unbound
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.primaryBtn}
-                        disabled={drawnLabel.trim().length === 0}
-                        onClick={() => {
-                          const label = drawnLabel.trim();
-                          const poly = pendingFinish.polygon;
-                          setPendingFinish(null);
-                          onCreateDrawnRoom(poly, label, { mode: "create_space", title: label });
-                        }}
-                      >
-                        Create Space
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {pendingFinish !== null && pendingFinish.kind === "component" && (
-              <div className={styles.pickerBackdrop} role="presentation">
-                <div
-                  className={styles.pickerCard}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="draw-comp-chooser-title"
-                >
-                  <h3 id="draw-comp-chooser-title" className={styles.pickerTitle}>
-                    New component
-                  </h3>
-
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor={compTitleInputId} className={styles.fieldLabel}>
-                      Component title
-                    </label>
-                    <input
-                      id={compTitleInputId}
-                      type="text"
-                      className={styles.textInput}
-                      placeholder="e.g., Island Sink"
-                      value={drawnLabel}
-                      onChange={(event) => setDrawnLabel(event.target.value)}
-                    />
-                  </div>
-
-                  <div className={styles.dividerBlock}>
-                    <span className={styles.fieldLabel}>
-                      {selectedSpaceId !== null
-                        ? `Room: ${getOwnRecordValue(graph.spaces, selectedSpaceId)?.title ?? selectedSpaceId}`
-                        : "Pick a room for this component"}
-                    </span>
-                    <BlueprintSpaceSearchList
-                      spaces={allSpaces}
-                      targetLabel={drawnLabel}
-                      query={spaceSearch}
-                      onQueryChange={setSpaceSearch}
-                      selectedSpaceId={selectedSpaceId}
-                      onSelectSpace={(space) => setSelectedSpaceId(space.id)}
-                    />
-                  </div>
-
-                  <div className={styles.pickerActions}>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={cancelPendingFinish}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      disabled={drawnLabel.trim().length === 0 || selectedSpaceId === null}
-                      onClick={() => {
-                        if (selectedSpaceId === null) return;
-                        const title = drawnLabel.trim();
-                        const poly = pendingFinish.polygon;
-                        setPendingFinish(null);
-                        onCreateDrawnComponent(poly, title, selectedSpaceId);
-                      }}
-                    >
-                      Create component
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        );
-        return typeof document !== "undefined" ? createPortal(modals, document.body) : modals;
-      })()}
+      <BlueprintEditModals
+        graph={graph}
+        allSpaces={allSpaces}
+        pendingDeleteRegion={pendingDeleteRegion}
+        pendingFinish={pendingFinish}
+        drawnLabel={drawnLabel}
+        spaceSearch={spaceSearch}
+        selectedSpaceId={selectedSpaceId}
+        onChangeDrawnLabel={setDrawnLabel}
+        onChangeSpaceSearch={setSpaceSearch}
+        onSelectSpaceId={setSelectedSpaceId}
+        onDismissDelete={() => setPendingDeleteRegion(null)}
+        onConfirmDelete={(regionId) => {
+          setPendingDeleteRegion(null);
+          onDeleteRegion(regionId);
+        }}
+        onCancelPendingFinish={cancelPendingFinish}
+        onCommitDrawnRoom={(poly, label, choice) => {
+          setPendingFinish(null);
+          onCreateDrawnRoom(poly, label, choice);
+        }}
+        onCommitDrawnComponent={(poly, title, spaceId) => {
+          setPendingFinish(null);
+          onCreateDrawnComponent(poly, title, spaceId);
+        }}
+      />
     </div>
   );
 }

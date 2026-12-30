@@ -430,4 +430,20 @@ test.describe("Blueprint Map E2E: Fly-To, Import, Perf Probe, Reduced Motion & A
     );
     expect(topElementIsInSheet).toBe(true);
   });
+
+  test("[mobile 360x800] hides component labels in zoomed-out Overview and reveals compact labels on room focus (#145)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await bootSampleAndOpenMap(page);
+
+    // Overview on mobile: room labels visible, component labels hidden
+    await expect(page.locator('[data-label-kind="room"]').first()).toBeVisible();
+    await expect(page.locator('[data-label-kind="component"]')).toHaveCount(0);
+
+    // Focusing Kitchen reveals its compact component label (e.g., Fridge)
+    await page.getByRole("button", { name: /Kitchen,/i }).click();
+    await expect(page.locator('[data-label-kind="component"]').first()).toBeVisible();
+  });
 });

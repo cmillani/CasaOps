@@ -252,6 +252,31 @@ describe("BlueprintCanvas", () => {
       );
     });
 
+    it("hides component text labels in zoomed-out Overview and reveals compact component labels on room focus or zoom-in (#145)", () => {
+      const { rerender, props } = renderCanvas();
+
+      // In zoomed-out Overview (scale === baseFitScale), component labels are hidden while open-work badges remain
+      const sinkBtn = screen.getByRole("button", { name: /Kitchen Sink, 2 open/i });
+      expect(within(sinkBtn).queryByTestId("region-label-reg_sink")).not.toBeInTheDocument();
+      expect(within(sinkBtn).getByTestId("open-badge-reg_sink")).toHaveTextContent("2");
+
+      // Zooming in >= 1.65x reveals compact component label
+      const zoomInBtn = screen.getByRole("button", { name: "Zoom in" });
+      fireEvent.click(zoomInBtn);
+      fireEvent.click(zoomInBtn);
+      fireEvent.click(zoomInBtn); // 1.25^3 = 1.95x
+      const sinkLabel = within(sinkBtn).getByTestId("region-label-reg_sink");
+      expect(sinkLabel).toHaveTextContent("Kitchen Sink");
+      expect(sinkLabel).toHaveAttribute("data-label-kind", "component");
+
+      // Focusing parent room also reveals its component label
+      rerender(<BlueprintCanvas {...props} focus={{ kind: "room", regionId: "reg_kitchen" }} />);
+      const focusedSinkBtn = screen.getByRole("button", { name: /Kitchen Sink, 2 open/i });
+      expect(within(focusedSinkBtn).getByTestId("region-label-reg_sink")).toHaveTextContent(
+        "Kitchen Sink",
+      );
+    });
+
     it("respects layer visibility flags", () => {
       renderCanvas({
         layers: {

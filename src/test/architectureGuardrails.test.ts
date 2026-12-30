@@ -28,7 +28,6 @@ const LARGE_FILE_RATCHET_LIMITS: Readonly<Record<string, number>> = {
   "src/storage/storageEngine.ts": 2087,
   "src/storage/syncCoordinator.ts": 2841,
   "src/ui/blueprint/BlueprintCanvas.tsx": 1583,
-  "src/ui/blueprint/BlueprintEditOverlay.tsx": 957,
   "src/ui/blueprint/BlueprintImportModal.tsx": 966,
   "src/ui/blueprint/BlueprintMapView.tsx": 1073,
   "src/ui/blueprint/BlueprintRegionPanel.tsx": 1088,

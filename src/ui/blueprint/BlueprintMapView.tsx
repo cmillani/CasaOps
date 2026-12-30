@@ -824,12 +824,11 @@ export function BlueprintMapView({
                         planWidth={ctx.planWidth}
                         planHeight={ctx.planHeight}
                         transform={ctx.transform}
+                        baseFitScale={ctx.baseFitScale}
                         stageMountEl={ctx.stageMountEl}
                         toolbarMountEl={editToolbarMountEl}
                         canUndo={refinement?.canUndo === true}
-                        onUndo={() => {
-                          void undoLastAction();
-                        }}
+                        onUndo={() => void undoLastAction()}
                         screenToNormalized={ctx.screenToNormalized}
                         onCommitGeometry={(regionId, polygon) => {
                           void updateBlueprintRegionGeometry(regionId, polygon);
