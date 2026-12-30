@@ -200,6 +200,14 @@ export function formatTimelineEntry(entry: TimelineEntry, graph: CasaOpsGraph): 
       const bundleTitle = getEntityTitle(graph, event.bundle_id) ?? event.bundle_title;
       return `Linked gate ${gateTitle} to bundle ${bundleTitle}`;
     }
+    case "occurrence_completed":
+      return event.note !== undefined
+        ? `Completed on ${event.completed_on} · ${event.note}`
+        : `Completed on ${event.completed_on} (next due ${event.next_scheduled_date})`;
+    case "occurrence_skipped":
+      return event.note !== undefined
+        ? `Skipped on ${event.skipped_on} · ${event.note}`
+        : `Skipped on ${event.skipped_on} (next due ${event.next_scheduled_date})`;
   }
 }
 

@@ -296,6 +296,7 @@ describe("BlueprintRegionList", () => {
     },
   ];
 
+  const zeroRec = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
   const rollups: Readonly<Record<string, RegionRollup>> = {
     reg_kitchen: {
       open: 105,
@@ -304,6 +305,7 @@ describe("BlueprintRegionList", () => {
       waiting: 0,
       deferred: 0,
       highest_priority: "P0",
+      ...zeroRec,
     },
     reg_hall: {
       open: 5,
@@ -312,6 +314,7 @@ describe("BlueprintRegionList", () => {
       waiting: 0,
       deferred: 0,
       highest_priority: "P1",
+      ...zeroRec,
     },
     reg_sink: {
       open: 1,
@@ -320,6 +323,7 @@ describe("BlueprintRegionList", () => {
       waiting: 0,
       deferred: 0,
       highest_priority: "P2",
+      ...zeroRec,
     },
   };
 

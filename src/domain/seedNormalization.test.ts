@@ -76,6 +76,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: "2026-10-05",
         scheduled_date: "2026-10-12",
+        recurrence: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -90,6 +91,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         ball_in_court: "external",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -104,6 +106,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -118,6 +121,7 @@ function createCanonicalGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: ts,
         updated_at: ts,
       },
@@ -270,7 +274,7 @@ describe("normalizeCasaOpsSeedPayload", () => {
   describe("version scope and non-object inputs", () => {
     it("returns payload untouched when ctx.source_version > SCHEMA_VERSION or invalid", () => {
       const raw = { spaces: { s1: { title: "Bath 1", future_field: true } } };
-      for (const badVersion of [0, -1, 1.5, 4]) {
+      for (const badVersion of [0, -1, 1.5, 5]) {
         const result = normalizeCasaOpsSeedPayload(raw, {
           exported_at: "2026-10-01T12:00:00Z",
           source_version: badVersion,
@@ -472,6 +476,7 @@ describe("normalizeCasaOpsSeedPayload", () => {
         ball_in_court: "external",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: "2026-10-01T12:00:00Z",
         updated_at: "2026-10-01T12:00:00Z",
       });
@@ -1204,6 +1209,104 @@ describe("normalizeCasaOpsSeedPayload", () => {
       });
       expect((payload.floor_plans as unknown[])[1]).toBe("non-object-floor");
       expect((payload.regions as unknown[])[1]).toBe(42);
+    });
+
+    it("AC-8: normalizes v4 recurrence (canonical weekday ordering & unknown-field rejection), targets entity_id, and occurrence timeline events", () => {
+      const v4Ctx: NormalizationContext = {
+        exported_at: "2026-10-01T12:00:00Z",
+        source_version: 4,
+      };
+      const rawV4 = {
+        spaces: { sp_k: { title: "Kitchen" } },
+        fixtures: { fx_ac: { title: "Split AC", kind: "appliance", space_id: "sp_k" } },
+        tasks: {
+          t_weekly: {
+            title: "Water indoor plants",
+            status: "todo",
+            priority: "P2",
+            ball_in_court: "me",
+            scheduled_date: "2026-10-06",
+            recurrence: {
+              mode: "fixed_calendar",
+              interval: 1,
+              unit: "week",
+              weekdays: ["fri", "tue"],
+              anchor_date: "2026-10-06",
+            },
+          },
+          t_unknown_rec_field: {
+            title: "Clean filter",
+            status: "todo",
+            priority: "P2",
+            ball_in_court: "me",
+            recurrence: {
+              mode: "after_completion",
+              interval: 3,
+              unit: "month",
+              bogus_rec: 1,
+            },
+          },
+        },
+        edges: {
+          targets: [
+            { entity_id: "t_weekly", fixture_id: "fx_ac" },
+            { deliverable_id: "legacy_id", fixture_id: "fx_ac" },
+          ],
+        },
+        timeline: [
+          {
+            id: "tl_c",
+            entity_id: "t_weekly",
+            created_at: "2026-10-01T12:00:00Z",
+            kind: "system",
+            event: {
+              type: "occurrence_completed",
+              completed_on: "2026-10-01",
+              previous_scheduled_date: "2026-10-01",
+              next_scheduled_date: "2026-10-06",
+              previous_ball_in_court: "external",
+              previous_follow_up_date: "2026-09-29",
+              note: "Done early",
+            },
+          },
+          {
+            id: "tl_s",
+            entity_id: "t_weekly",
+            created_at: "2026-10-01T12:00:00Z",
+            kind: "system",
+            event: {
+              type: "occurrence_skipped",
+              skipped_on: "2026-10-02",
+              previous_scheduled_date: null,
+              next_scheduled_date: "2026-10-09",
+              bogus_evt: true,
+            },
+          },
+        ],
+      };
+
+      const norm = normalizeCasaOpsSeedPayload(rawV4, v4Ctx);
+      const issuePaths = norm.issues.map((i) => `${i.code}:${i.path}`);
+      expect(issuePaths).toEqual([
+        "UNKNOWN_FIELD:tasks.t_unknown_rec_field.recurrence.bogus_rec",
+        "UNKNOWN_FIELD:edges.targets[1].deliverable_id",
+        "UNKNOWN_FIELD:timeline[1].event.bogus_evt",
+      ]);
+
+      const payload = norm.payload as Record<string, unknown>;
+      const tasks = payload.tasks as Record<string, Record<string, unknown>>;
+      const weeklyRec = tasks.t_weekly?.recurrence as Record<string, unknown> | undefined;
+      expect(weeklyRec?.weekdays).toEqual(["tue", "fri"]);
+      const timeline = payload.timeline as Array<Record<string, unknown>>;
+      expect(timeline[0]?.event).toEqual({
+        type: "occurrence_completed",
+        completed_on: "2026-10-01",
+        previous_scheduled_date: "2026-10-01",
+        next_scheduled_date: "2026-10-06",
+        previous_ball_in_court: "external",
+        previous_follow_up_date: "2026-09-29",
+        note: "Done early",
+      });
     });
   });
 });

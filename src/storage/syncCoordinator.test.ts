@@ -40,6 +40,7 @@ function makeTask(id: string, title: string, description = ""): Task {
     ball_in_court: "me",
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     created_at: BASE_TIME,
     updated_at: BASE_TIME,
   };

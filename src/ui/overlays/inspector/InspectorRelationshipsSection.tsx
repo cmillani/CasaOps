@@ -771,7 +771,7 @@ export function InspectorRelationshipsSection({
               const targetedFixtureIds =
                 lookup.type === "deliverable"
                   ? graph.edges.targets
-                      .filter((edge) => edge.deliverable_id === entityId)
+                      .filter((edge) => edge.entity_id === entityId)
                       .map((edge) => edge.fixture_id)
                   : [];
               const derivedFixtureSpaceIds =

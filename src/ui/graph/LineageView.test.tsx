@@ -92,6 +92,7 @@ function makeTask(id: string, title: string, overrides: Partial<Task> = {}): Tas
     parent_id: null,
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     description: "",
     created_at: CREATED_AT,
     updated_at: CREATED_AT,

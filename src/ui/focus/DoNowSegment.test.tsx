@@ -22,6 +22,7 @@ function makeBaseTask(
     parent_id: null,
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     description: "",
     created_at: DEFAULT_NOW,
     updated_at: DEFAULT_NOW,

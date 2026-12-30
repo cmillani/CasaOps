@@ -22,6 +22,7 @@ import type {
 
 const SPACE_SPEC_SOURCE_RANK: Readonly<Record<SpaceSpecSource, number>> = {
   direct_space: 1,
+  targeted_fixture: 1,
   parent_task: 2,
   fulfilled_deliverable: 3,
   dependent_deliverable: 4,

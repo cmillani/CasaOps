@@ -258,6 +258,7 @@ describe("getRegionRollup (AC-5)", () => {
     // Waiting: t-quote => 1
     // Deferred: d-backsplash (direct) + t-pick-tile (effective) => 2
     // Highest priority among open: P0 (from t-order-seal, propagated to d-seal too)
+    const zeroRec = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
     expect(getRegionRollup(graphWithMap, derived, "reg-kitchen")).toEqual({
       open: 4,
       actionable: 1,
@@ -265,6 +266,7 @@ describe("getRegionRollup (AC-5)", () => {
       waiting: 1,
       deferred: 2,
       highest_priority: "P0",
+      ...zeroRec,
     });
 
     // Component rollup: d-seal + t-order-seal => open 2, actionable 1, blocked 0, waiting 0, deferred 0, P0
@@ -275,6 +277,7 @@ describe("getRegionRollup (AC-5)", () => {
       waiting: 0,
       deferred: 0,
       highest_priority: "P0",
+      ...zeroRec,
     });
 
     // Suggested region returns all zeroes and no highest_priority
@@ -284,6 +287,7 @@ describe("getRegionRollup (AC-5)", () => {
       blocked: 0,
       waiting: 0,
       deferred: 0,
+      ...zeroRec,
     });
 
     // Unknown region returns zeroes
@@ -293,6 +297,7 @@ describe("getRegionRollup (AC-5)", () => {
       blocked: 0,
       waiting: 0,
       deferred: 0,
+      ...zeroRec,
     });
   });
 });

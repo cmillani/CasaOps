@@ -289,7 +289,7 @@ export function getExistingLinkCandidates(
     const alreadyLinked = new Set<EntityId>(
       graph.edges.targets
         .filter((e) => e.fixture_id === existingLinkPicker.fixtureId)
-        .map((e) => e.deliverable_id),
+        .map((e) => e.entity_id),
     );
     for (const deliv of Object.values(graph.deliverables)) {
       if (deliv.status === "done" || deliv.status === "canceled" || alreadyLinked.has(deliv.id)) {

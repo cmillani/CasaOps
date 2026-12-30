@@ -998,13 +998,11 @@ export function deriveCoreState(
         }
       }
     }
-
     let overduePushedGateIds: readonly EntityId[] = [];
     if (isActiveUnblockedTask(task.id)) {
       const overdueSet = new Set<EntityId>();
       const visitedGates = new Set<EntityId>();
       const queue: EntityId[] = [];
-
       for (const gateId of index.advancesGates.get(task.id) ?? []) {
         const gate = getOwnRecordValue(graph.gates, gateId);
         if (gate !== undefined && gate.status === "locked" && !visitedGates.has(gateId)) {
@@ -1012,7 +1010,6 @@ export function deriveCoreState(
           queue.push(gateId);
         }
       }
-
       for (
         let currentGateId = queue.shift();
         currentGateId !== undefined;
@@ -1037,17 +1034,14 @@ export function deriveCoreState(
           }
         }
       }
-
       overduePushedGateIds = [...overdueSet].sort(compareIds);
     }
-
     const isReadyToComplete =
       !base.is_resolved &&
       !base.is_effectively_deferred &&
       !base.is_blocked &&
       unresolvedChildCount === 0 &&
       doneChildCount >= 1;
-
     setOwnRecordValue(tasks, task.id, {
       ...base,
       done_child_count: doneChildCount,
@@ -1056,8 +1050,13 @@ export function deriveCoreState(
       deferred_child_ids: [...deferredChildSet].sort(compareIds),
       overdue_pushed_gate_ids: overduePushedGateIds,
       is_ready_to_complete: isReadyToComplete,
+      is_recurring: false,
+      is_within_recurring_lead_window: false,
+      recurring_urgency: null,
+      last_completed_on: null,
+      occurrence_completion_count: 0,
+      has_occurrence_history: false,
     });
   }
-
   return { gates, deliverables, tasks };
 }

@@ -142,7 +142,7 @@ export function resolveMapLink(
   // Row 2 (Deliverable + Component)
   if (entity.type === "deliverable") {
     const alreadyLinked = graph.edges.targets.some(
-      (edge) => edge.deliverable_id === itemId && edge.fixture_id === fixtureId,
+      (edge) => edge.entity_id === itemId && edge.fixture_id === fixtureId,
     );
     if (alreadyLinked) {
       return { action: "noop", reason: "already_linked" };
@@ -157,7 +157,7 @@ export function resolveMapLink(
     if (edge.fixture_id !== fixtureId) {
       continue;
     }
-    const deliverable = getOwnRecordValue(graph.deliverables, edge.deliverable_id);
+    const deliverable = getOwnRecordValue(graph.deliverables, edge.entity_id);
     if (deliverable !== undefined && isOpenDeliverable(deliverable)) {
       openDeliverables.push(deliverable);
     }

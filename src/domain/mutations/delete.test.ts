@@ -1095,7 +1095,7 @@ describe("simulateDeleteImpact and deleteEntity", () => {
             { entity_id: "D_DINING_ONLY", space_id: "S_DINING" },
             { entity_id: "T_LIGHT", space_id: "S_WING" },
           ],
-          targets: [{ deliverable_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" }],
+          targets: [{ entity_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" }],
         },
         floor_plans: [
           makeFloorPlan("FP_1", 0, { space_id: "S_WING" }),
@@ -1134,7 +1134,7 @@ describe("simulateDeleteImpact and deleteEntity", () => {
       expect(after.fixtures.FX_PENDANT?.updated_at).toBe(LATER_NOW);
       expect(after.fixtures.FX_BENCH?.space_id).toBe("S_KITCHEN");
       expect(after.edges.targets).toEqual([
-        { deliverable_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" },
+        { entity_id: "D_DINING_ONLY", fixture_id: "FX_PENDANT" },
       ]);
       // IN_SPACE edges re-pointed & deduplicated
       expect(after.edges.in_space).toEqual([
@@ -1162,7 +1162,7 @@ describe("simulateDeleteImpact and deleteEntity", () => {
         fixtures: [makeFixture("FX_TABLE", "S_DINING"), makeFixture("FX_FRIDGE", "S_KITCHEN")],
         edges: {
           in_space: [{ entity_id: "D_TABLE", space_id: "S_DINING" }],
-          targets: [{ deliverable_id: "D_TABLE", fixture_id: "FX_TABLE" }],
+          targets: [{ entity_id: "D_TABLE", fixture_id: "FX_TABLE" }],
         },
         floor_plans: [makeFloorPlan("FP_1", 0, { space_id: "S_DINING" })],
         regions: [
@@ -1262,8 +1262,8 @@ describe("simulateDeleteImpact and deleteEntity", () => {
         fixtures: [makeFixture("FX1", "S1"), makeFixture("FX2", "S1")],
         edges: {
           targets: [
-            { deliverable_id: "D1", fixture_id: "FX1" },
-            { deliverable_id: "D1", fixture_id: "FX2" },
+            { entity_id: "D1", fixture_id: "FX1" },
+            { entity_id: "D1", fixture_id: "FX2" },
           ],
         },
         floor_plans: [makeFloorPlan("FP1", 0)],
@@ -1284,7 +1284,7 @@ describe("simulateDeleteImpact and deleteEntity", () => {
 
       const after = expectImpactMatchesDeleteDelta(graph, "FX1");
       expect(Object.keys(after.fixtures)).toEqual(["FX2"]);
-      expect(after.edges.targets).toEqual([{ deliverable_id: "D1", fixture_id: "FX2" }]);
+      expect(after.edges.targets).toEqual([{ entity_id: "D1", fixture_id: "FX2" }]);
       const unbound = after.regions.find((r) => r.id === "REG_FX1");
       expect(unbound).toBeDefined();
       expect(Object.hasOwn(unbound ?? {}, "bound_entity_id")).toBe(false);
@@ -1297,7 +1297,7 @@ describe("simulateDeleteImpact and deleteEntity", () => {
         deliverables: [makeDeliverable("D1")],
         fixtures: [makeFixture("FX1", "S1")],
         edges: {
-          targets: [{ deliverable_id: "D1", fixture_id: "FX1" }],
+          targets: [{ entity_id: "D1", fixture_id: "FX1" }],
         },
       });
 

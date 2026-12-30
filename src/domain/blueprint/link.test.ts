@@ -253,7 +253,7 @@ describe("resolveMapLink & applyMapLink (AC-9)", () => {
     expect(afterCreate.created_deliverable_id).toBeDefined();
     expect(
       afterCreate.graph.edges.targets.some(
-        (e) => e.deliverable_id === afterCreate.created_deliverable_id && e.fixture_id === "f-sink",
+        (e) => e.entity_id === afterCreate.created_deliverable_id && e.fixture_id === "f-sink",
       ),
     ).toBe(true);
     expect(

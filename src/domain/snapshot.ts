@@ -5,7 +5,7 @@ import type { IsoTimestamp, MediaMimeType } from "./types";
 /**
  * Current persisted snapshot schema version for JSON export/import and local storage.
  */
-export const SCHEMA_VERSION = 3 as const;
+export const SCHEMA_VERSION = 4 as const;
 
 export type EntityId = string;
 

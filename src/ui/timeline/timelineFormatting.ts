@@ -330,5 +330,29 @@ export function formatTimelineDisplay(
         deletedCount,
       };
     }
+
+    case "occurrence_completed":
+      return {
+        kind: "system",
+        text:
+          event.note !== undefined
+            ? `Completed on ${event.completed_on} · ${event.note}`
+            : `Completed on ${event.completed_on} (next due ${event.next_scheduled_date})`,
+        chips: [],
+        overflowChips: [],
+        deletedCount: 0,
+      };
+
+    case "occurrence_skipped":
+      return {
+        kind: "system",
+        text:
+          event.note !== undefined
+            ? `Skipped on ${event.skipped_on} · ${event.note}`
+            : `Skipped on ${event.skipped_on} (next due ${event.next_scheduled_date})`,
+        chips: [],
+        overflowChips: [],
+        deletedCount: 0,
+      };
   }
 }

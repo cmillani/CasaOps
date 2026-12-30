@@ -46,13 +46,13 @@ describe("validateEntityId", () => {
 });
 
 describe("snapshot envelope contract (AC-1)", () => {
-  it("creates a versioned envelope using the current SCHEMA_VERSION (v3)", () => {
+  it("creates a versioned envelope using the current SCHEMA_VERSION (v4)", () => {
     const exportedAt = "2026-05-01T12:00:00.000Z";
     const envelope = createSnapshotEnvelope({ spaces: [] }, exportedAt);
 
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     expect(envelope).toEqual({
-      schema_version: 3,
+      schema_version: 4,
       exported_at: exportedAt,
       payload: { spaces: [] },
     });
@@ -73,12 +73,12 @@ describe("snapshot envelope contract (AC-1)", () => {
 
   it("supports custom maxSupportedVersion when validating newer envelopes", () => {
     const input = {
-      schema_version: 4,
+      schema_version: 5,
       exported_at: "2026-05-01T12:00:00.000Z",
       payload: { entities: [] },
     };
 
-    const result = validateSnapshotEnvelope(input, 4);
+    const result = validateSnapshotEnvelope(input, 5);
     expect(result).toEqual({ ok: true, value: input });
   });
 

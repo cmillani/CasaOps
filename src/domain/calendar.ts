@@ -76,6 +76,9 @@ export interface CalendarCard {
   readonly blocked_context: BlockedCardContext | null;
   readonly is_overdue: boolean;
   readonly is_today: boolean;
+  readonly is_recurring: boolean;
+  readonly schedule_summary: string | null;
+  readonly is_recurring_occurrence: boolean;
 }
 
 export interface CalendarDayColumn {
@@ -736,12 +739,13 @@ function buildTaskCards(
       blocked_context: blockedContext,
       is_overdue: !isCompleted && date < today,
       is_today: date === today,
+      is_recurring: false,
+      schedule_summary: null,
+      is_recurring_occurrence: false,
     });
   }
-
   return cards;
 }
-
 function buildGateCards(
   derived: DerivedGraphState,
   gate: Gate,
@@ -754,13 +758,11 @@ function buildGateCards(
   if (derivedGate === undefined) {
     return [];
   }
-
   const isActive = gate.status === "locked";
   const isCompleted = includeCompleted && gate.status === "unlocked";
   if (!isActive && !isCompleted) {
     return [];
   }
-
   const kindsByDate = new Map<IsoDate, CalendarEntryKind[]>();
   if (gate.unlock_date !== null) {
     pushMapArray(kindsByDate, gate.unlock_date, "gate_unlock");
@@ -768,11 +770,9 @@ function buildGateCards(
   if (gate.follow_up_date !== null) {
     pushMapArray(kindsByDate, gate.follow_up_date, "follow_up");
   }
-
   if (kindsByDate.size === 0) {
     return [];
   }
-
   const cards: CalendarCard[] = [];
   for (const [date, rawKinds] of kindsByDate.entries()) {
     if (isCompleted && (date < windowStart || date > windowEnd)) {
@@ -783,7 +783,6 @@ function buildGateCards(
     if (primaryKind === undefined) {
       continue;
     }
-
     cards.push({
       card_id: `${gate.id}:${date}`,
       entity_id: gate.id,
@@ -807,12 +806,13 @@ function buildGateCards(
       blocked_context: null,
       is_overdue: !isCompleted && date < today,
       is_today: date === today,
+      is_recurring: false,
+      schedule_summary: null,
+      is_recurring_occurrence: false,
     });
   }
-
   return cards;
 }
-
 export function buildCalendarViewModel(
   graph: CasaOpsGraph,
   derived: DerivedGraphState,

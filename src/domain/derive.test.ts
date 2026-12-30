@@ -43,6 +43,7 @@ describe("deriveGraphState & derive barrel exports", () => {
         actionable_now: [],
         waiting_on_third_parties: [],
         upcoming_dates: [],
+        upcoming_routines: [],
         passive_watch: [],
         blocked: [],
         deferred: [],
@@ -109,6 +110,9 @@ describe("deriveGraphState & derive barrel exports", () => {
         deferred: 0,
         canceled: 0,
         has_active_or_done: true,
+        recurring_total: 0,
+        recurring_due_count: 0,
+        recurring_overdue_count: 0,
       },
       S_GARAGE: {
         space_id: "S_GARAGE",
@@ -117,6 +121,9 @@ describe("deriveGraphState & derive barrel exports", () => {
         deferred: 0,
         canceled: 0,
         has_active_or_done: true,
+        recurring_total: 0,
+        recurring_due_count: 0,
+        recurring_overdue_count: 0,
       },
     });
 
@@ -130,6 +137,9 @@ describe("deriveGraphState & derive barrel exports", () => {
         canceled: 0,
         has_active_or_done: true,
         effective_priority: "P1",
+        recurring_total: 0,
+        recurring_due_count: 0,
+        recurring_overdue_count: 0,
       },
     });
 

@@ -118,6 +118,66 @@ function migrateV2ToV3Payload(payload: unknown): Result<unknown, SnapshotMigrati
   return ok(nextPayload);
 }
 
+function migrateV3ToV4Payload(payload: unknown): Result<unknown, SnapshotMigrationStepError> {
+  if (!isPlainObject(payload)) {
+    return ok(payload);
+  }
+
+  const nextPayload = clonePlainObject(payload);
+
+  const rawTasks = Object.hasOwn(payload, "tasks") ? payload.tasks : undefined;
+  if (isPlainObject(rawTasks)) {
+    const nextTasks: Record<string, unknown> = {};
+    for (const key of Object.keys(rawTasks)) {
+      const rawTask = rawTasks[key];
+      if (!isPlainObject(rawTask)) {
+        setOwnProperty(nextTasks, key, rawTask);
+        continue;
+      }
+
+      const nextTask = clonePlainObject(rawTask);
+      if (!Object.hasOwn(nextTask, "recurrence") || nextTask.recurrence === undefined) {
+        setOwnProperty(nextTask, "recurrence", null);
+      }
+      setOwnProperty(nextTasks, key, nextTask);
+    }
+    setOwnProperty(nextPayload, "tasks", nextTasks);
+  }
+
+  const rawEdges = Object.hasOwn(payload, "edges") ? payload.edges : undefined;
+  if (isPlainObject(rawEdges)) {
+    const rawTargets = Object.hasOwn(rawEdges, "targets") ? rawEdges.targets : undefined;
+    if (Array.isArray(rawTargets)) {
+      const nextEdges = clonePlainObject(rawEdges);
+      const nextTargets = rawTargets.map((rawEdge: unknown) => {
+        if (!isPlainObject(rawEdge)) {
+          return rawEdge;
+        }
+        const hasEntityId = Object.hasOwn(rawEdge, "entity_id") && rawEdge.entity_id !== undefined;
+        const legacyDeliverableId = Object.hasOwn(rawEdge, "deliverable_id")
+          ? rawEdge.deliverable_id
+          : undefined;
+        if (!hasEntityId && typeof legacyDeliverableId === "string") {
+          const migratedEdge: Record<string, unknown> = {};
+          setOwnProperty(migratedEdge, "entity_id", legacyDeliverableId);
+          for (const key of Object.keys(rawEdge)) {
+            if (key === "deliverable_id" || key === "entity_id") {
+              continue;
+            }
+            setOwnProperty(migratedEdge, key, rawEdge[key]);
+          }
+          return migratedEdge;
+        }
+        return clonePlainObject(rawEdge);
+      });
+      setOwnProperty(nextEdges, "targets", nextTargets);
+      setOwnProperty(nextPayload, "edges", nextEdges);
+    }
+  }
+
+  return ok(nextPayload);
+}
+
 export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [
   {
     from_version: 1,
@@ -128,6 +188,11 @@ export const CASAOPS_SNAPSHOT_MIGRATIONS: SnapshotMigrationRegistry = [
     from_version: 2,
     to_version: 3,
     migrate: (payload) => migrateV2ToV3Payload(payload),
+  },
+  {
+    from_version: 3,
+    to_version: 4,
+    migrate: (payload) => migrateV3ToV4Payload(payload),
   },
 ];
 

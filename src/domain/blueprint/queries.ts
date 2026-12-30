@@ -25,6 +25,9 @@ export interface RegionRollup {
   readonly waiting: number;
   readonly deferred: number;
   readonly highest_priority?: Priority;
+  readonly recurring_total: number;
+  readonly recurring_due_count: number;
+  readonly recurring_overdue_count: number;
 }
 
 export type ResolveFixtureSpaceResult =
@@ -307,8 +310,10 @@ export function getRegionRollup(
     blocked: 0,
     waiting: 0,
     deferred: 0,
+    recurring_total: 0,
+    recurring_due_count: 0,
+    recurring_overdue_count: 0,
   };
-
   const region = graph.regions.find((r) => r.id === regionId);
   if (
     region === undefined ||
@@ -317,17 +322,13 @@ export function getRegionRollup(
   ) {
     return empty;
   }
-
   const deliverableIds = new Set<EntityId>();
   const taskIds = new Set<EntityId>();
-
   if (region.kind === "room") {
     const spaceId = region.bound_entity_id;
     if (getOwnRecordValue(graph.spaces, spaceId) === undefined) {
       return empty;
     }
-
-    // (a) Direct IN_SPACE deliverables and tasks
     for (const edge of graph.edges.in_space) {
       if (edge.space_id !== spaceId) {
         continue;
@@ -338,8 +339,6 @@ export function getRegionRollup(
         taskIds.add(edge.entity_id);
       }
     }
-
-    // (b) Deliverables that TARGETS any Fixture whose space_id is this Space
     const spaceFixtureIds = new Set<EntityId>();
     for (const fixture of Object.values(graph.fixtures)) {
       if (fixture.space_id === spaceId) {
@@ -349,13 +348,11 @@ export function getRegionRollup(
     for (const edge of graph.edges.targets) {
       if (
         spaceFixtureIds.has(edge.fixture_id) &&
-        getOwnRecordValue(graph.deliverables, edge.deliverable_id) !== undefined
+        getOwnRecordValue(graph.deliverables, edge.entity_id) !== undefined
       ) {
-        deliverableIds.add(edge.deliverable_id);
+        deliverableIds.add(edge.entity_id);
       }
     }
-
-    // (c) Tasks that FULFILLS any deliverable from (a) or (b)
     for (const edge of graph.edges.fulfills) {
       if (
         deliverableIds.has(edge.deliverable_id) &&
@@ -369,16 +366,14 @@ export function getRegionRollup(
     if (getOwnRecordValue(graph.fixtures, fixtureId) === undefined) {
       return empty;
     }
-
     for (const edge of graph.edges.targets) {
       if (
         edge.fixture_id === fixtureId &&
-        getOwnRecordValue(graph.deliverables, edge.deliverable_id) !== undefined
+        getOwnRecordValue(graph.deliverables, edge.entity_id) !== undefined
       ) {
-        deliverableIds.add(edge.deliverable_id);
+        deliverableIds.add(edge.entity_id);
       }
     }
-
     for (const edge of graph.edges.fulfills) {
       if (
         deliverableIds.has(edge.deliverable_id) &&
@@ -457,9 +452,10 @@ export function getRegionRollup(
     }
   }
 
+  const baseRollup: RegionRollup = { ...empty, open, actionable, blocked, waiting, deferred };
   return highestPriority === undefined
-    ? { open, actionable, blocked, waiting, deferred }
-    : { open, actionable, blocked, waiting, deferred, highest_priority: highestPriority };
+    ? baseRollup
+    : { ...baseRollup, highest_priority: highestPriority };
 }
 
 export function getEntityRegions(graph: CasaOpsGraph, entityId: EntityId): readonly Region[] {
@@ -479,7 +475,7 @@ export function getEntityRegions(graph: CasaOpsGraph, entityId: EntityId): reado
       }
     }
     for (const edge of graph.edges.targets) {
-      if (edge.deliverable_id === entityId) {
+      if (edge.entity_id === entityId) {
         fixtureIds.add(edge.fixture_id);
       }
     }
@@ -505,7 +501,7 @@ export function getEntityRegions(graph: CasaOpsGraph, entityId: EntityId): reado
         }
       }
       for (const edge of graph.edges.targets) {
-        if (fulfilledDeliverables.has(edge.deliverable_id)) {
+        if (fulfilledDeliverables.has(edge.entity_id)) {
           fixtureIds.add(edge.fixture_id);
         }
       }

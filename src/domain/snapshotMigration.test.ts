@@ -20,17 +20,19 @@ function makeEnvelope(
   };
 }
 
-describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
-  it("registers the v1 -> v2 and v2 -> v3 migration steps in CASAOPS_SNAPSHOT_MIGRATIONS", () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toHaveLength(2);
+describe("migrateSnapshotEnvelope (AC-1, AC-2, AC-6 & AC-8)", () => {
+  it("registers the v1 -> v2, v2 -> v3, and v3 -> v4 migration steps in CASAOPS_SNAPSHOT_MIGRATIONS", () => {
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS).toHaveLength(3);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.from_version).toBe(1);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[0]?.to_version).toBe(2);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[1]?.from_version).toBe(2);
     expect(CASAOPS_SNAPSHOT_MIGRATIONS[1]?.to_version).toBe(3);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[2]?.from_version).toBe(3);
+    expect(CASAOPS_SNAPSHOT_MIGRATIONS[2]?.to_version).toBe(4);
   });
 
-  it("AC-1: migrates a v1 snapshot to v3 with empty fixtures, targets, floor_plans, regions without mutating input, and is idempotent on v3", () => {
+  it("AC-1/AC-8: migrates a v1 snapshot to v4 with empty fixtures, targets, floor_plans, regions without mutating input, and is idempotent on v4", () => {
     const v1Payload = Object.freeze({
       spaces: Object.freeze({
         s1: Object.freeze({
@@ -66,7 +68,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
     if (!migrated.ok) return;
 
     expect(migrated.value.migrated_from_version).toBe(1);
-    expect(migrated.value.envelope.schema_version).toBe(3);
+    expect(migrated.value.envelope.schema_version).toBe(4);
     expect(migrated.value.envelope.exported_at).toBe("2026-05-01T12:00:00Z");
     expect(migrated.value.envelope.payload).toEqual({
       ...v1Payload,
@@ -79,7 +81,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
       regions: [],
     });
 
-    // Re-running on v3 is a pure idempotent no-op
+    // Re-running on v4 is a pure idempotent no-op
     const secondPass = migrateSnapshot(migrated.value.envelope);
     expect(secondPass.ok).toBe(true);
     if (!secondPass.ok) return;
@@ -117,7 +119,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
     expect(result.value.envelope.media).toEqual(media);
   });
 
-  it("migrates v2 payloads to v3 idempotently without mutating input, defaulting missing scheduled_date to null while preserving valid values and malformed entries", () => {
+  it("migrates v2 payloads to v4 idempotently without mutating input, defaulting missing scheduled_date and recurrence to null while preserving valid values and malformed entries", () => {
     const originalTaskNoDate = Object.freeze({
       id: "t1",
       title: "Patch drywall",
@@ -150,7 +152,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
     if (!migrated.ok) return;
 
     expect(migrated.value.migrated_from_version).toBe(2);
-    expect(migrated.value.envelope.schema_version).toBe(3);
+    expect(migrated.value.envelope.schema_version).toBe(4);
     expect(migrated.value.envelope.exported_at).toBe(v2Envelope.exported_at);
     expect(migrated.value.envelope.payload).not.toBe(originalPayload);
 
@@ -168,6 +170,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
       ball_in_court: "me",
       due_date: "2026-05-01",
       scheduled_date: null,
+      recurrence: null,
     });
     expect(migratedTasks.t2).toEqual({
       id: "t2",
@@ -176,6 +179,7 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
       priority: "P1",
       ball_in_court: "external",
       scheduled_date: "2026-05-14",
+      recurrence: null,
     });
     expect(migratedTasks.t3_malformed).toBe("not-an-object");
     expect(migratedTasks.t4_null).toBeNull();
@@ -195,9 +199,81 @@ describe("migrateSnapshotEnvelope (AC-1, AC-2 & AC-6)", () => {
       const res = migrateSnapshotEnvelope(makeEnvelope(2, badPayload), CASAOPS_SNAPSHOT_MIGRATIONS);
       expect(res.ok).toBe(true);
       if (res.ok) {
-        expect(res.value.envelope.schema_version).toBe(3);
+        expect(res.value.envelope.schema_version).toBe(4);
         expect(res.value.envelope.payload).toEqual(badPayload);
       }
+    }
+  });
+
+  it("AC-8: migrates v3 payloads to v4 idempotently (defaulting missing Task.recurrence to null and rewriting TargetsEdge.deliverable_id -> entity_id)", () => {
+    const existingRule = Object.freeze({
+      mode: "after_completion",
+      interval: 3,
+      unit: "month",
+    });
+    const v3Payload = Object.freeze({
+      tasks: Object.freeze({
+        t_one_time: Object.freeze({
+          id: "t_one_time",
+          title: "Install trim",
+          scheduled_date: "2026-05-10",
+        }),
+        t_already_rec: Object.freeze({
+          id: "t_already_rec",
+          title: "Clean AC Filters",
+          scheduled_date: "2026-05-20",
+          recurrence: existingRule,
+        }),
+        t_malformed: "bad-task",
+      }),
+      edges: Object.freeze({
+        targets: Object.freeze([
+          Object.freeze({ deliverable_id: "d_fridge", fixture_id: "fx_fridge" }),
+          Object.freeze({ entity_id: "t_already_rec", fixture_id: "fx_ac" }),
+          "malformed-edge",
+        ]),
+      }),
+    });
+
+    const migrated = migrateSnapshot(makeEnvelope(3, v3Payload));
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+
+    expect(migrated.value.migrated_from_version).toBe(3);
+    expect(migrated.value.envelope.schema_version).toBe(4);
+    expect(migrated.value.envelope.payload).toEqual({
+      tasks: {
+        t_one_time: {
+          id: "t_one_time",
+          title: "Install trim",
+          scheduled_date: "2026-05-10",
+          recurrence: null,
+        },
+        t_already_rec: {
+          id: "t_already_rec",
+          title: "Clean AC Filters",
+          scheduled_date: "2026-05-20",
+          recurrence: existingRule,
+        },
+        t_malformed: "bad-task",
+      },
+      edges: {
+        targets: [
+          { entity_id: "d_fridge", fixture_id: "fx_fridge" },
+          { entity_id: "t_already_rec", fixture_id: "fx_ac" },
+          "malformed-edge",
+        ],
+      },
+    });
+
+    // Re-running v3 -> v4 step directly on migrated v4 payload is idempotent
+    const v3ToV4 = CASAOPS_SNAPSHOT_MIGRATIONS[2];
+    expect(v3ToV4).toBeDefined();
+    if (v3ToV4 !== undefined) {
+      const rerun = v3ToV4.migrate(migrated.value.envelope.payload, {
+        exported_at: "2026-05-01T12:00:00.000Z",
+      });
+      expect(rerun).toEqual({ ok: true, value: migrated.value.envelope.payload });
     }
   });
 

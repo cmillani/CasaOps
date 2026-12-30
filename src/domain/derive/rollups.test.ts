@@ -100,6 +100,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
       // S_BATH items: D_DONE (done), D_DEFERRED (deferred), T_STANDALONE_PARENT (active),
       // T_CHILD_CROSS_SPACE (done), T_CHILD_INHERITED_DEF (deferred via parent)
       // Excluded: T_CHILD_SAME_SUBTREE (parent in S_BATH), T_FULFILLS_TASK (has FULFILLS)
+      const zeroRec = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
       expect(space_rollups.S_BATH).toEqual({
         space_id: "S_BATH",
         done: 2,
@@ -107,6 +108,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 2,
         canceled: 0,
         has_active_or_done: true,
+        ...zeroRec,
       });
 
       // S_UPSTAIRS adds D_ACTIVE (active); D_DONE and T_STANDALONE_PARENT are deduplicated
@@ -117,6 +119,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 2,
         canceled: 0,
         has_active_or_done: true,
+        ...zeroRec,
       });
 
       // S_ROOT matches S_UPSTAIRS (D_DONE deduplicated, G_PERMIT ignored)
@@ -127,6 +130,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 2,
         canceled: 0,
         has_active_or_done: true,
+        ...zeroRec,
       });
 
       // S_EMPTY has only D_CANCELED -> has_active_or_done is false
@@ -137,6 +141,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 0,
         canceled: 1,
         has_active_or_done: false,
+        ...zeroRec,
       });
     });
 
@@ -156,6 +161,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
       });
 
       const { space_rollups } = buildDerivedState(graph);
+      const zeroRec = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
 
       // In S_CHILD alone, T_P is NOT in S_CHILD -> T_C is top-level standalone within S_CHILD
       expect(space_rollups.S_CHILD).toEqual({
@@ -165,6 +171,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 0,
         canceled: 0,
         has_active_or_done: true,
+        ...zeroRec,
       });
 
       // In S_PARENT subtree = { S_PARENT, S_CHILD }, T_P IS in S -> T_C is excluded to avoid double counting
@@ -175,6 +182,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         deferred: 0,
         canceled: 0,
         has_active_or_done: true,
+        ...zeroRec,
       });
     });
   });
@@ -212,6 +220,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
       });
 
       const { bundle_rollups } = buildDerivedState(graph);
+      const zeroRec = { recurring_total: 0, recurring_due_count: 0, recurring_overdue_count: 0 };
 
       expect(bundle_rollups.B_ACTIVE).toEqual({
         bundle_id: "B_ACTIVE",
@@ -221,6 +230,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         canceled: 1,
         has_active_or_done: true,
         effective_priority: "P0",
+        ...zeroRec,
       });
 
       expect(bundle_rollups.B_NO_ACTIVE).toEqual({
@@ -231,6 +241,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         canceled: 1,
         has_active_or_done: false,
         effective_priority: null,
+        ...zeroRec,
       });
 
       expect(bundle_rollups.B_EMPTY).toEqual({
@@ -241,6 +252,7 @@ describe("Explorer Rollups & Node Lineage (AC-12)", () => {
         canceled: 0,
         has_active_or_done: false,
         effective_priority: null,
+        ...zeroRec,
       });
     });
   });

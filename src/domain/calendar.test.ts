@@ -85,6 +85,7 @@ function makeTask(id: EntityId, overrides: Partial<Task> = {}): Task {
     ball_in_court: "me",
     follow_up_date: null,
     scheduled_date: null,
+    recurrence: null,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,

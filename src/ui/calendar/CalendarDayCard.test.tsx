@@ -27,6 +27,9 @@ function makeCard(overrides: Partial<CalendarCard> = {}): CalendarCard {
     blocked_context: null,
     is_overdue: false,
     is_today: false,
+    is_recurring: false,
+    schedule_summary: null,
+    is_recurring_occurrence: false,
     ...overrides,
   };
 }

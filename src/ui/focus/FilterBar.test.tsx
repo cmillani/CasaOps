@@ -65,6 +65,7 @@ function buildFilterGraph(): CasaOpsGraph {
         parent_id: null,
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         description: "",
         created_at: ts,
         updated_at: ts,

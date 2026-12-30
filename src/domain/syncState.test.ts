@@ -109,6 +109,7 @@ function makeRichGraph(): CasaOpsGraph {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: TS_1,
         updated_at: TS_1,
       },
@@ -591,6 +592,7 @@ describe("computeGraphDiffSummary", () => {
           ball_in_court: "me",
           follow_up_date: null,
           scheduled_date: null,
+          recurrence: null,
           created_at: TS_2,
           updated_at: TS_2,
         },
@@ -605,6 +607,7 @@ describe("computeGraphDiffSummary", () => {
           ball_in_court: "me",
           follow_up_date: null,
           scheduled_date: null,
+          recurrence: null,
           created_at: TS_2,
           updated_at: TS_2,
         },
@@ -730,6 +733,7 @@ describe("computeGraphDiffSummary", () => {
         ball_in_court: "me",
         follow_up_date: null,
         scheduled_date: null,
+        recurrence: null,
         created_at: TS_1,
         updated_at: TS_1,
       };
@@ -830,7 +834,7 @@ describe("computeGraphDiffSummary", () => {
       },
       edges: {
         ...base.edges,
-        targets: [{ deliverable_id: "del-lighting", fixture_id: "fix-fridge" }],
+        targets: [{ entity_id: "del-lighting", fixture_id: "fix-fridge" }],
       },
     };
     const fixDiff = computeGraphDiffSummary(localWithFixture, base);
