@@ -175,6 +175,20 @@ export function BlueprintEditOverlay({
     interactions.setSelectedVertexIndex(null);
   }, [selectedRegion?.id, selectedRegion?.label, interactions.setSelectedVertexIndex]);
 
+  const selectedPolygonLength = selectedRegion?.polygon.length ?? 0;
+  useEffect(() => {
+    if (
+      interactions.selectedVertexIndex !== null &&
+      interactions.selectedVertexIndex >= selectedPolygonLength
+    ) {
+      interactions.setSelectedVertexIndex(null);
+    }
+  }, [
+    selectedPolygonLength,
+    interactions.selectedVertexIndex,
+    interactions.setSelectedVertexIndex,
+  ]);
+
   const isLoupeVisible = interactions.loupeState !== null;
   useEffect(() => {
     onLoupeActiveChange?.(isLoupeVisible);
@@ -359,7 +373,14 @@ export function BlueprintEditOverlay({
           setInlineError(null);
         }}
         onToggleSnap={() => setSnapEnabled((prev) => !prev)}
-        {...(onUndo !== undefined ? { onUndo } : {})}
+        {...(onUndo !== undefined
+          ? {
+              onUndo: () => {
+                interactions.setSelectedVertexIndex(null);
+                onUndo();
+              },
+            }
+          : {})}
         onUndoDraftPoint={() => {
           setInlineError(null);
           setDraftVertices((prev) => prev.slice(0, -1));

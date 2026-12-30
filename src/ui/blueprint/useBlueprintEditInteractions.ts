@@ -360,6 +360,154 @@ export function useBlueprintEditInteractions({
     setInlineError,
   ]);
 
+  // Clear transient draw feedback & pointer bookkeeping whenever drawMode exits
+  useEffect(() => {
+    if (drawMode !== null) return;
+    activePointersRef.current.clear();
+    multiTouchGestureRef.current = false;
+    activeDrawPointerRef.current = null;
+    clearTransientFeedback();
+  }, [drawMode, clearTransientFeedback]);
+
+  // Reconcile drawing pointer moves, releases, and cancels at window level so two-finger
+  // pinch-zoom (captured by BlueprintCanvas) and pointer releases outside the SVG never leak
+  // pointerIds or wedge drawing/loupe state.
+  useEffect(() => {
+    if (drawMode === null) return undefined;
+
+    const handleWindowDrawMove = (event: PointerEvent) => {
+      if (multiTouchGestureRef.current) return;
+      const active = activeDrawPointerRef.current;
+      if (active === null || active.pointerId !== event.pointerId) return;
+
+      const rawPt = clampNormalizedPoint(screenToNormalized(event.clientX, event.clientY));
+      const selfRefs = drawShape === "rectangle" ? [] : draftVertices;
+      const { point, guides } = resolveSnappedPoint(rawPt, selfRefs, null);
+      setLiveDrawPoint(point);
+      setActiveGuides(guides);
+      triggerSnapHaptic(lastSnapKeyRef, guides);
+      if (active.pointerType === "touch") {
+        setLoupeState({ focalPoint: point, placement: computeLoupePlacement(event.clientX) });
+      }
+    };
+
+    const handleWindowDrawUp = (event: PointerEvent) => {
+      const wasTracked =
+        activePointersRef.current.has(event.pointerId) ||
+        activeDrawPointerRef.current?.pointerId === event.pointerId;
+      if (!wasTracked) return;
+
+      activePointersRef.current.delete(event.pointerId);
+
+      if (multiTouchGestureRef.current) {
+        if (activePointersRef.current.size === 0) {
+          multiTouchGestureRef.current = false;
+        }
+        activeDrawPointerRef.current = null;
+        clearTransientFeedback();
+        return;
+      }
+
+      if (event.button !== 0 && event.pointerType === "mouse") {
+        activeDrawPointerRef.current = null;
+        clearTransientFeedback();
+        return;
+      }
+
+      const active = activeDrawPointerRef.current;
+      activeDrawPointerRef.current = null;
+      const rawPt = clampNormalizedPoint(screenToNormalized(event.clientX, event.clientY));
+
+      if (drawShape === "rectangle") {
+        const dragDist =
+          active !== null
+            ? Math.hypot(event.clientX - active.startClientX, event.clientY - active.startClientY)
+            : 0;
+        const anchorCorner =
+          rectStartCorner !== null
+            ? rectStartCorner
+            : dragDist >= RECT_DRAG_FINISH_PX && active !== null
+              ? active.startPoint
+              : null;
+        const { point: snappedEnd } = resolveSnappedPoint(rawPt, [], null);
+        clearTransientFeedback();
+
+        if (anchorCorner === null) {
+          setInlineError(null);
+          setRectStartCorner(snappedEnd);
+          return;
+        }
+
+        const rectPoly = buildRectanglePolygon(anchorCorner, snappedEnd);
+        if (rectPoly === null) {
+          setInlineError("Drag or tap two opposite corners to form a valid rectangle.");
+          setRectStartCorner(null);
+          return;
+        }
+        onFinishDrawing(rectPoly, drawMode);
+        return;
+      }
+
+      const first = draftVertices[0];
+      if (draftVertices.length >= 3 && first !== undefined) {
+        const distScreenPx =
+          Math.hypot((rawPt[0] - first[0]) * planWidth, (rawPt[1] - first[1]) * planHeight) *
+          safeScale;
+        if (distScreenPx <= CLOSE_POLYGON_RADIUS_PX) {
+          clearTransientFeedback();
+          onFinishDrawing(draftVertices, drawMode);
+          return;
+        }
+      }
+
+      const { point: snappedPt } = resolveSnappedPoint(rawPt, draftVertices, null);
+      clearTransientFeedback();
+      setInlineError(null);
+      setDraftVertices((prev) => [...prev, snappedPt]);
+    };
+
+    const handleWindowDrawCancel = (event: PointerEvent) => {
+      const wasTracked =
+        activePointersRef.current.has(event.pointerId) ||
+        activeDrawPointerRef.current?.pointerId === event.pointerId;
+      if (!wasTracked) return;
+
+      activePointersRef.current.delete(event.pointerId);
+      if (activeDrawPointerRef.current?.pointerId === event.pointerId) {
+        activeDrawPointerRef.current = null;
+      }
+      if (activePointersRef.current.size === 0) {
+        multiTouchGestureRef.current = false;
+      }
+      clearTransientFeedback();
+    };
+
+    window.addEventListener("pointermove", handleWindowDrawMove);
+    window.addEventListener("pointerup", handleWindowDrawUp, { capture: true });
+    window.addEventListener("pointercancel", handleWindowDrawCancel, { capture: true });
+    return () => {
+      window.removeEventListener("pointermove", handleWindowDrawMove);
+      window.removeEventListener("pointerup", handleWindowDrawUp, { capture: true });
+      window.removeEventListener("pointercancel", handleWindowDrawCancel, { capture: true });
+    };
+  }, [
+    drawMode,
+    drawShape,
+    draftVertices,
+    rectStartCorner,
+    planWidth,
+    planHeight,
+    safeScale,
+    screenToNormalized,
+    resolveSnappedPoint,
+    computeLoupePlacement,
+    clearTransientFeedback,
+    setDraftVertices,
+    setRectStartCorner,
+    setInlineError,
+    onFinishDrawing,
+  ]);
+
   const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (drawMode === null) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -371,13 +519,8 @@ export function useBlueprintEditInteractions({
       return;
     }
 
-    const rawPt = screenToNormalized(event.clientX, event.clientY);
-    const selfRefs =
-      drawShape === "rectangle"
-        ? rectStartCorner !== null
-          ? [rectStartCorner]
-          : []
-        : draftVertices;
+    const rawPt = clampNormalizedPoint(screenToNormalized(event.clientX, event.clientY));
+    const selfRefs = drawShape === "rectangle" ? [] : draftVertices;
     const { point, guides } = resolveSnappedPoint(rawPt, selfRefs, null);
     activeDrawPointerRef.current = {
       pointerId: event.pointerId,
@@ -395,112 +538,18 @@ export function useBlueprintEditInteractions({
 
   const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     if (drawMode === null || multiTouchGestureRef.current) return;
-    const active = activeDrawPointerRef.current;
-    const isHoverRectPreview =
-      active === null && drawShape === "rectangle" && rectStartCorner !== null;
-    if (active === null && !isHoverRectPreview) return;
-    if (active !== null && active.pointerId !== event.pointerId) return;
+    if (activeDrawPointerRef.current !== null) return;
+    if (drawShape !== "rectangle" || rectStartCorner === null) return;
 
-    const rawPt = screenToNormalized(event.clientX, event.clientY);
-    const selfRefs =
-      drawShape === "rectangle"
-        ? rectStartCorner !== null
-          ? [rectStartCorner]
-          : active !== null
-            ? [active.startPoint]
-            : []
-        : draftVertices;
-    const { point, guides } = resolveSnappedPoint(rawPt, selfRefs, null);
+    const rawPt = clampNormalizedPoint(screenToNormalized(event.clientX, event.clientY));
+    const { point, guides } = resolveSnappedPoint(rawPt, [], null);
     setLiveDrawPoint(point);
     setActiveGuides(guides);
-    if (active !== null) {
-      triggerSnapHaptic(lastSnapKeyRef, guides);
-      if (active.pointerType === "touch") {
-        setLoupeState({ focalPoint: point, placement: computeLoupePlacement(event.clientX) });
-      }
-    }
   };
 
-  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (drawMode === null) return;
-    activePointersRef.current.delete(event.pointerId);
+  const handleSvgPointerUp = (_event: React.PointerEvent<SVGSVGElement>) => {};
 
-    if (multiTouchGestureRef.current) {
-      if (activePointersRef.current.size === 0) {
-        multiTouchGestureRef.current = false;
-      }
-      activeDrawPointerRef.current = null;
-      clearTransientFeedback();
-      return;
-    }
-
-    if (event.button !== 0 && event.pointerType === "mouse") return;
-
-    const active = activeDrawPointerRef.current;
-    activeDrawPointerRef.current = null;
-    const rawPt = clampNormalizedPoint(screenToNormalized(event.clientX, event.clientY));
-
-    if (drawShape === "rectangle") {
-      const dragDist =
-        active !== null
-          ? Math.hypot(event.clientX - active.startClientX, event.clientY - active.startClientY)
-          : 0;
-      const anchorCorner =
-        rectStartCorner !== null
-          ? rectStartCorner
-          : dragDist >= RECT_DRAG_FINISH_PX && active !== null
-            ? active.startPoint
-            : null;
-      const { point: snappedEnd } = resolveSnappedPoint(
-        rawPt,
-        anchorCorner !== null ? [anchorCorner] : [],
-        null,
-      );
-      clearTransientFeedback();
-
-      if (anchorCorner === null) {
-        setInlineError(null);
-        setRectStartCorner(snappedEnd);
-        return;
-      }
-
-      const rectPoly = buildRectanglePolygon(anchorCorner, snappedEnd);
-      if (rectPoly === null) {
-        setInlineError("Drag or tap two opposite corners to form a valid rectangle.");
-        setRectStartCorner(null);
-        return;
-      }
-      onFinishDrawing(rectPoly, drawMode);
-      return;
-    }
-
-    const first = draftVertices[0];
-    if (draftVertices.length >= 3 && first !== undefined) {
-      const distScreenPx =
-        Math.hypot((rawPt[0] - first[0]) * planWidth, (rawPt[1] - first[1]) * planHeight) *
-        safeScale;
-      if (distScreenPx <= CLOSE_POLYGON_RADIUS_PX) {
-        onFinishDrawing(draftVertices, drawMode);
-        return;
-      }
-    }
-
-    const { point: snappedPt } = resolveSnappedPoint(rawPt, draftVertices, null);
-    clearTransientFeedback();
-    setInlineError(null);
-    setDraftVertices((prev) => [...prev, snappedPt]);
-  };
-
-  const handleSvgPointerCancel = (event: React.PointerEvent<SVGSVGElement>) => {
-    activePointersRef.current.delete(event.pointerId);
-    if (activeDrawPointerRef.current?.pointerId === event.pointerId) {
-      activeDrawPointerRef.current = null;
-    }
-    if (activePointersRef.current.size === 0) {
-      multiTouchGestureRef.current = false;
-    }
-    clearTransientFeedback();
-  };
+  const handleSvgPointerCancel = (_event: React.PointerEvent<SVGSVGElement>) => {};
 
   const startVertexDrag = (
     event: React.PointerEvent<SVGCircleElement>,

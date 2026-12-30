@@ -404,4 +404,197 @@ describe("BlueprintEditOverlay mobile ergonomics (#146, #100)", () => {
     unmount();
     expect(onLoupeActiveChange).toHaveBeenLastCalledWith(false);
   });
+
+  it("reconciles two-finger pinch released on window without wedging subsequent drawing", () => {
+    const graph = buildGraph();
+    const floor = graph.floor_plans[0];
+    if (floor === undefined) throw new Error("Missing floor");
+    const onLoupeActiveChange = vi.fn();
+
+    render(
+      <BlueprintEditOverlay
+        graph={graph}
+        floor={floor}
+        regions={graph.regions}
+        selectedRegionId={null}
+        planWidth={1000}
+        planHeight={1000}
+        onLoupeActiveChange={onLoupeActiveChange}
+        screenToNormalized={(x, y) => [x / 1000, y / 1000]}
+        onCommitGeometry={vi.fn()}
+        onCreateDrawnRoom={vi.fn()}
+        onCreateDrawnComponent={vi.fn()}
+        onUpdateRegionMeta={vi.fn()}
+        onDeleteRegion={vi.fn()}
+        onSelectRegion={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Draw room" }));
+    const svg = screen.getByTestId("blueprint-edit-svg");
+
+    // Simulate two-finger pinch started over SVG and released on window (captured by canvas)
+    fireEvent.pointerDown(svg, { pointerId: 40, pointerType: "touch", clientX: 200, clientY: 500 });
+    fireEvent.pointerDown(svg, { pointerId: 41, pointerType: "touch", clientX: 300, clientY: 500 });
+    fireEvent.pointerUp(window, {
+      pointerId: 40,
+      pointerType: "touch",
+      clientX: 180,
+      clientY: 500,
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 41,
+      pointerType: "touch",
+      clientX: 320,
+      clientY: 500,
+    });
+
+    // Next single-finger tap must place a vertex normally (not stuck in multiTouchGestureRef)
+    fireEvent.pointerDown(svg, { pointerId: 42, pointerType: "touch", clientX: 120, clientY: 600 });
+    expect(screen.getByTestId("blueprint-edit-loupe")).toBeInTheDocument();
+    // Release outside SVG (on window) still stamps point and clears loupe
+    fireEvent.pointerUp(window, {
+      pointerId: 42,
+      pointerType: "touch",
+      clientX: 120,
+      clientY: 600,
+    });
+
+    expect(screen.getByText(/1 point/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("blueprint-edit-loupe")).not.toBeInTheDocument();
+    expect(onLoupeActiveChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("allows narrow rectangles without self-snapping to their own anchor corner and clears loupe when closing a polygon by tapping its first vertex", () => {
+    const graph = buildGraph();
+    const floor = graph.floor_plans[0];
+    if (floor === undefined) throw new Error("Missing floor");
+    const onLoupeActiveChange = vi.fn();
+    const onCreateDrawnComponent = vi.fn();
+
+    render(
+      <BlueprintEditOverlay
+        graph={graph}
+        floor={floor}
+        regions={graph.regions}
+        selectedRegionId={null}
+        planWidth={1000}
+        planHeight={1000}
+        onLoupeActiveChange={onLoupeActiveChange}
+        screenToNormalized={(x, y) => [x / 1000, y / 1000]}
+        onCommitGeometry={vi.fn()}
+        onCreateDrawnRoom={vi.fn()}
+        onCreateDrawnComponent={onCreateDrawnComponent}
+        onUpdateRegionMeta={vi.fn()}
+        onDeleteRegion={vi.fn()}
+        onSelectRegion={vi.fn()}
+      />,
+    );
+
+    // 1. Narrow 6px-tall rectangle (< 9px snap tolerance) must NOT collapse to zero height
+    fireEvent.click(screen.getByRole("button", { name: "Rectangle" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draw component" }));
+    const svg = screen.getByTestId("blueprint-edit-svg");
+
+    fireEvent.pointerDown(svg, { pointerId: 50, button: 0, clientX: 100, clientY: 700 });
+    fireEvent.pointerMove(window, { pointerId: 50, button: 0, clientX: 300, clientY: 706 });
+    fireEvent.pointerUp(window, { pointerId: 50, button: 0, clientX: 300, clientY: 706 });
+
+    expect(screen.getByRole("dialog", { name: /New component/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // 2. Polygon touch draw closed by tapping first vertex must immediately clear loupe
+    fireEvent.click(screen.getByRole("button", { name: "Polygon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draw component" }));
+
+    const tapTouch = (id: number, x: number, y: number) => {
+      fireEvent.pointerDown(svg, { pointerId: id, pointerType: "touch", clientX: x, clientY: y });
+      fireEvent.pointerUp(svg, { pointerId: id, pointerType: "touch", clientX: x, clientY: y });
+    };
+    tapTouch(51, 200, 600);
+    tapTouch(52, 320, 600);
+    tapTouch(53, 320, 720);
+    tapTouch(54, 202, 602); // Close onto first vertex
+
+    expect(screen.getByRole("dialog", { name: /New component/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("blueprint-edit-loupe")).not.toBeInTheDocument();
+    expect(onLoupeActiveChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("resets selected vertex bar when region vertex count shrinks after Undo", () => {
+    const graph = buildGraph();
+    const floor = graph.floor_plans[0];
+    if (floor === undefined) throw new Error("Missing floor");
+    const regions5 = graph.regions.map((r) =>
+      r.id === "reg_kitchen"
+        ? {
+            ...r,
+            polygon: [
+              [0.1, 0.1] as const,
+              [0.25, 0.1] as const,
+              [0.4, 0.1] as const,
+              [0.4, 0.4] as const,
+              [0.1, 0.4] as const,
+            ],
+          }
+        : r,
+    );
+
+    const { rerender } = render(
+      <BlueprintEditOverlay
+        graph={graph}
+        floor={floor}
+        regions={regions5}
+        selectedRegionId="reg_kitchen"
+        planWidth={1000}
+        planHeight={1000}
+        screenToNormalized={(x, y) => [x / 1000, y / 1000]}
+        onCommitGeometry={vi.fn()}
+        onCreateDrawnRoom={vi.fn()}
+        onCreateDrawnComponent={vi.fn()}
+        onUpdateRegionMeta={vi.fn()}
+        onDeleteRegion={vi.fn()}
+        onSelectRegion={vi.fn()}
+      />,
+    );
+
+    const handle4 = screen.getByTestId("vertex-handle-4");
+    fireEvent.pointerDown(handle4, {
+      pointerId: 60,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 400,
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 60,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 400,
+    });
+    expect(screen.getByText("Corner 5 of 5")).toBeInTheDocument();
+
+    // Simulate Undo shrinking polygon from 5 vertices back to 4
+    rerender(
+      <BlueprintEditOverlay
+        graph={graph}
+        floor={floor}
+        regions={graph.regions}
+        selectedRegionId="reg_kitchen"
+        planWidth={1000}
+        planHeight={1000}
+        screenToNormalized={(x, y) => [x / 1000, y / 1000]}
+        onCommitGeometry={vi.fn()}
+        onCreateDrawnRoom={vi.fn()}
+        onCreateDrawnComponent={vi.fn()}
+        onUpdateRegionMeta={vi.fn()}
+        onDeleteRegion={vi.fn()}
+        onSelectRegion={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("group", { name: /Selected corner controls/i }),
+    ).not.toBeInTheDocument();
+  });
 });
