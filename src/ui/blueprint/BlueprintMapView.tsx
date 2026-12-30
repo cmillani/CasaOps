@@ -1,15 +1,10 @@
 import type React from "react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   compareIds,
-  compareStringsDeterministic,
   type EntityId,
-  type FloorPlan,
   getEntityRegions,
-  getEntityTitle,
-  getEntityType,
   getFloorUnroomedFixtures,
-  getOwnRecordValue,
   getRegionRollup,
   type Region,
   type RegionRollup,
@@ -19,11 +14,11 @@ import {
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import {
   BlueprintCanvas,
-  type BlueprintFocusSelection,
   type BlueprintLayerVisibility,
   type BlueprintMapMode,
 } from "./BlueprintCanvas";
 import { BlueprintEditOverlay } from "./BlueprintEditOverlay";
+import { BlueprintFloorDialogs } from "./BlueprintFloorDialogs";
 import { BlueprintImportModal, type BlueprintImportModalMode } from "./BlueprintImportModal";
 import { BlueprintLegend } from "./BlueprintLegend";
 import { BlueprintLinkModeBar, type BlueprintLinkModeBarProps } from "./BlueprintLinkModeBar";
@@ -32,105 +27,17 @@ import { BlueprintRegionList } from "./BlueprintRegionList";
 import { BlueprintRegionPanel } from "./BlueprintRegionPanel";
 import { BlueprintReviewQueue } from "./BlueprintReviewQueue";
 import { BlueprintToolbar } from "./BlueprintToolbar";
+import {
+  type ExistingLinkPickerState,
+  type FloorDialogState,
+  loadInitialLegendOpen,
+  loadPersistedLayers,
+  markLegendDismissed,
+  resolveBlueprintMapRoute,
+  savePersistedLayers,
+  usePrefersReducedMotion,
+} from "./blueprintMapHelpers";
 import type { ViewportInsets } from "./viewportEngine";
-
-const LAYERS_STORAGE_KEY = "casaops.ui.blueprint.layers.v1";
-const LEGEND_DISMISSED_STORAGE_KEY = "casaops.ui.blueprint.legendDismissed.v1";
-
-const DEFAULT_LAYERS: BlueprintLayerVisibility = {
-  rooms: true,
-  components: true,
-  priorityTint: true,
-  openWorkBadges: true,
-};
-
-function loadPersistedLayers(): BlueprintLayerVisibility {
-  if (typeof window === "undefined") {
-    return DEFAULT_LAYERS;
-  }
-  try {
-    const raw = window.localStorage.getItem(LAYERS_STORAGE_KEY);
-    if (raw === null) return DEFAULT_LAYERS;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return DEFAULT_LAYERS;
-    }
-    const obj = parsed as Record<string, unknown>;
-    return {
-      rooms: typeof obj.rooms === "boolean" ? obj.rooms : true,
-      components: typeof obj.components === "boolean" ? obj.components : true,
-      priorityTint: typeof obj.priorityTint === "boolean" ? obj.priorityTint : true,
-      openWorkBadges: typeof obj.openWorkBadges === "boolean" ? obj.openWorkBadges : true,
-    };
-  } catch {
-    return DEFAULT_LAYERS;
-  }
-}
-
-function savePersistedLayers(layers: BlueprintLayerVisibility): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(layers));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function loadInitialLegendOpen(): boolean {
-  if (typeof window === "undefined") {
-    return true;
-  }
-  try {
-    return window.localStorage.getItem(LEGEND_DISMISSED_STORAGE_KEY) !== "1";
-  } catch {
-    return true;
-  }
-}
-
-function markLegendDismissed(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(LEGEND_DISMISSED_STORAGE_KEY, "1");
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(mq.matches);
-    const handler = (event: MediaQueryListEvent) => setReduced(event.matches);
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", handler);
-      return () => mq.removeEventListener("change", handler);
-    }
-    return undefined;
-  }, []);
-
-  return reduced;
-}
-
-type FloorDialogState =
-  | { readonly kind: "rename"; readonly floor: FloorPlan }
-  | { readonly kind: "reorder"; readonly orderedIds: readonly EntityId[] }
-  | { readonly kind: "delete"; readonly floor: FloorPlan }
-  | null;
-
-type ExistingLinkPickerState =
-  | { readonly kind: "room"; readonly spaceId: EntityId }
-  | { readonly kind: "fixture"; readonly fixtureId: EntityId }
-  | null;
 
 export interface BlueprintMapViewProps {
   readonly openAddFloorOnMount?: boolean;
@@ -183,8 +90,6 @@ export function BlueprintMapView({
 
   const isDesktop = useIsDesktop();
   const reducedMotion = usePrefersReducedMotion();
-  const renameInputId = useId();
-  const pickerSearchId = useId();
   const [editToolbarMountEl, setEditToolbarMountEl] = useState<HTMLDivElement | null>(null);
   const [dismissedMissingFloorId, setDismissedMissingFloorId] = useState<EntityId | null>(null);
 
@@ -197,133 +102,16 @@ export function BlueprintMapView({
   );
 
   // Resolve active floor & focus from hash route, normalizing invalid/mismatched ids via replace (§4.2)
-  const routeResolution = useMemo(() => {
-    const requestedFloorId = route.blueprintFloorId ?? null;
-    const requestedFocusId = route.blueprintFocusId ?? null;
-    let invalidRoute = false;
-    let floorMismatchNormalized = false;
-
-    let resolvedFloor: FloorPlan | undefined =
-      requestedFloorId !== null
-        ? sortedFloors.find((f) => f.id === requestedFloorId)
-        : sortedFloors[0];
-
-    if (requestedFloorId !== null && resolvedFloor === undefined) {
-      invalidRoute = true;
-      resolvedFloor = sortedFloors[0];
-    }
-
-    let resolvedFocus: BlueprintFocusSelection = { kind: "none" };
-    if (requestedFocusId !== null) {
-      const regionMatch = graph.regions.find((r) => r.id === requestedFocusId);
-      if (regionMatch !== undefined) {
-        if (resolvedFloor === undefined || regionMatch.floor_id !== resolvedFloor.id) {
-          const matchedFloor = sortedFloors.find((f) => f.id === regionMatch.floor_id);
-          if (matchedFloor !== undefined) {
-            if (requestedFloorId !== null) {
-              floorMismatchNormalized = true;
-            }
-            resolvedFloor = matchedFloor;
-          }
-        }
-        resolvedFocus =
-          regionMatch.kind === "room"
-            ? { kind: "room", regionId: regionMatch.id }
-            : { kind: "component", regionId: regionMatch.id };
-      } else {
-        const entityType = getEntityType(graph, requestedFocusId);
-        if (entityType === "space") {
-          const roomRegion =
-            graph.regions.find(
-              (r) =>
-                r.kind === "room" &&
-                r.status === "confirmed" &&
-                r.bound_entity_id === requestedFocusId &&
-                (resolvedFloor === undefined || r.floor_id === resolvedFloor.id),
-            ) ??
-            graph.regions.find(
-              (r) =>
-                r.kind === "room" &&
-                r.status === "confirmed" &&
-                r.bound_entity_id === requestedFocusId,
-            );
-          if (roomRegion !== undefined) {
-            if (resolvedFloor === undefined || roomRegion.floor_id !== resolvedFloor.id) {
-              const matchedFloor = sortedFloors.find((f) => f.id === roomRegion.floor_id);
-              if (matchedFloor !== undefined) {
-                if (requestedFloorId !== null) {
-                  floorMismatchNormalized = true;
-                }
-                resolvedFloor = matchedFloor;
-              }
-            }
-            resolvedFocus = { kind: "room", regionId: roomRegion.id };
-          } else {
-            invalidRoute = true;
-          }
-        } else if (entityType === "fixture") {
-          const compRegion = graph.regions.find(
-            (r) =>
-              r.kind === "component" &&
-              r.status === "confirmed" &&
-              r.bound_entity_id === requestedFocusId,
-          );
-          if (compRegion !== undefined) {
-            if (resolvedFloor === undefined || compRegion.floor_id !== resolvedFloor.id) {
-              const matchedFloor = sortedFloors.find((f) => f.id === compRegion.floor_id);
-              if (matchedFloor !== undefined) {
-                if (requestedFloorId !== null) {
-                  floorMismatchNormalized = true;
-                }
-                resolvedFloor = matchedFloor;
-              }
-            }
-            resolvedFocus = { kind: "component", regionId: compRegion.id };
-          } else {
-            invalidRoute = true;
-          }
-        } else if (entityType === "task" || entityType === "deliverable") {
-          const mapped = getEntityRegions(graph, requestedFocusId);
-          if (mapped.length > 0) {
-            if (
-              resolvedFloor !== undefined &&
-              !mapped.some((r) => r.floor_id === resolvedFloor?.id)
-            ) {
-              const firstMapped = mapped[0];
-              if (firstMapped !== undefined) {
-                const matchedFloor = sortedFloors.find((f) => f.id === firstMapped.floor_id);
-                if (matchedFloor !== undefined) {
-                  if (requestedFloorId !== null) {
-                    floorMismatchNormalized = true;
-                  }
-                  resolvedFloor = matchedFloor;
-                }
-              }
-            }
-            const activeFloorId = resolvedFloor?.id;
-            resolvedFocus = {
-              kind: "item",
-              entityId: requestedFocusId,
-              highlightedRegionIds: mapped
-                .filter((r) => r.floor_id === activeFloorId)
-                .map((r) => r.id),
-            };
-          } else {
-            invalidRoute = true;
-          }
-        } else {
-          invalidRoute = true;
-        }
-      }
-    }
-
-    return {
-      activeFloor: resolvedFloor,
-      focus: resolvedFocus,
-      invalidRoute,
-      floorMismatchNormalized,
-    };
-  }, [graph, route.blueprintFloorId, route.blueprintFocusId, sortedFloors]);
+  const routeResolution = useMemo(
+    () =>
+      resolveBlueprintMapRoute(
+        graph,
+        sortedFloors,
+        route.blueprintFloorId ?? null,
+        route.blueprintFocusId ?? null,
+      ),
+    [graph, route.blueprintFloorId, route.blueprintFocusId, sortedFloors],
+  );
 
   const { activeFloor, focus, invalidRoute, floorMismatchNormalized } = routeResolution;
 
@@ -367,34 +155,10 @@ export function BlueprintMapView({
     readonly nextPage: number;
   } | null>(null);
   const [floorDialog, setFloorDialog] = useState<FloorDialogState>(null);
-  const [renameDraft, setRenameDraft] = useState<string>("");
   const [existingLinkPicker, setExistingLinkPicker] = useState<ExistingLinkPickerState>(null);
-  const [existingPickerSearch, setExistingPickerSearch] = useState<string>("");
   const [linkPendingPrompt, setLinkPendingPrompt] =
     useState<BlueprintLinkModeBarProps["pendingPrompt"]>(null);
   const [linkInlineError, setLinkInlineError] = useState<string | null>(null);
-
-  // Escape dismissal for inline floor & existing-link picker modals
-  useEffect(() => {
-    if (floorDialog === null && existingLinkPicker === null) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      event.preventDefault();
-      if (existingLinkPicker !== null) {
-        setExistingLinkPicker(null);
-      } else if (floorDialog !== null) {
-        setFloorDialog(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [existingLinkPicker, floorDialog]);
 
   // Media blob -> objectURL resolution with proper revocation
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -766,7 +530,6 @@ export function BlueprintMapView({
       } else if (action === "apply_detection") {
         setImportModalMode({ kind: "apply_detection", floor: activeFloor });
       } else if (action === "rename") {
-        setRenameDraft(activeFloor.label);
         setFloorDialog({ kind: "rename", floor: activeFloor });
       } else if (action === "reorder") {
         setFloorDialog({ kind: "reorder", orderedIds: sortedFloors.map((f) => f.id) });
@@ -776,62 +539,6 @@ export function BlueprintMapView({
     },
     [activeFloor, lastPdfSession, sortedFloors],
   );
-
-  const existingLinkCandidates = useMemo(() => {
-    if (existingLinkPicker === null) {
-      return [];
-    }
-    const query = existingPickerSearch.trim().toLowerCase();
-    const candidates: Array<{
-      readonly id: EntityId;
-      readonly title: string;
-      readonly kindLabel: string;
-    }> = [];
-
-    if (existingLinkPicker.kind === "room") {
-      const alreadyLinked = new Set<EntityId>(
-        graph.edges.in_space
-          .filter((e) => e.space_id === existingLinkPicker.spaceId)
-          .map((e) => e.entity_id),
-      );
-      for (const deliv of Object.values(graph.deliverables)) {
-        if (deliv.status === "done" || deliv.status === "canceled" || alreadyLinked.has(deliv.id)) {
-          continue;
-        }
-        if (query === "" || deliv.title.toLowerCase().includes(query)) {
-          candidates.push({ id: deliv.id, title: deliv.title, kindLabel: "Deliverable" });
-        }
-      }
-      for (const task of Object.values(graph.tasks)) {
-        if (task.status === "done" || task.status === "canceled" || alreadyLinked.has(task.id)) {
-          continue;
-        }
-        if (query === "" || task.title.toLowerCase().includes(query)) {
-          candidates.push({ id: task.id, title: task.title, kindLabel: "Task" });
-        }
-      }
-    } else {
-      const alreadyLinked = new Set<EntityId>(
-        graph.edges.targets
-          .filter((e) => e.fixture_id === existingLinkPicker.fixtureId)
-          .map((e) => e.deliverable_id),
-      );
-      for (const deliv of Object.values(graph.deliverables)) {
-        if (deliv.status === "done" || deliv.status === "canceled" || alreadyLinked.has(deliv.id)) {
-          continue;
-        }
-        if (query === "" || deliv.title.toLowerCase().includes(query)) {
-          candidates.push({ id: deliv.id, title: deliv.title, kindLabel: "Deliverable" });
-        }
-      }
-    }
-
-    candidates.sort((a, b) => {
-      const cmp = compareStringsDeterministic(a.title.toLowerCase(), b.title.toLowerCase());
-      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-    });
-    return candidates;
-  }, [existingLinkPicker, existingPickerSearch, graph]);
 
   if (activeFloor === undefined) {
     return (
@@ -1209,11 +916,9 @@ export function BlueprintMapView({
                 });
               }}
               onLinkExistingToRoom={(spaceId) => {
-                setExistingPickerSearch("");
                 setExistingLinkPicker({ kind: "room", spaceId });
               }}
               onLinkExistingDeliverableToFixture={(fixtureId) => {
-                setExistingPickerSearch("");
                 setExistingLinkPicker({ kind: "fixture", fixtureId });
               }}
               onUnlinkFromRoom={(entityId, spaceId) => {
@@ -1342,253 +1047,26 @@ export function BlueprintMapView({
         />
       )}
 
-      {floorDialog?.kind === "rename" && (
-        <div className={styles.modalBackdrop} role="presentation">
-          <form
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Rename floor"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (renameDraft.trim().length === 0) return;
-              void renameBlueprintFloor(floorDialog.floor.id, renameDraft).then((okRes) => {
-                if (okRes) setFloorDialog(null);
-              });
-            }}
-          >
-            <h3 className={styles.modalTitle}>Rename floor</h3>
-            <label htmlFor={renameInputId} className={styles.modalText}>
-              Floor name
-            </label>
-            <input
-              id={renameInputId}
-              type="text"
-              className={styles.textInput}
-              // biome-ignore lint/a11y/noAutofocus: Modal dialog places initial keyboard focus on its primary input.
-              autoFocus
-              value={renameDraft}
-              onChange={(event) => setRenameDraft(event.target.value)}
-            />
-            <div className={styles.modalActions}>
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                onClick={() => setFloorDialog(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className={styles.primaryAction}
-                disabled={renameDraft.trim().length === 0}
-              >
-                Save
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {floorDialog?.kind === "reorder" && (
-        <div className={styles.modalBackdrop} role="presentation">
-          <div
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Reorder floors"
-          >
-            <h3 className={styles.modalTitle}>Reorder floors</h3>
-            <ul className={styles.reorderList}>
-              {floorDialog.orderedIds.map((floorId, idx) => {
-                const floor = sortedFloors.find((f) => f.id === floorId);
-                return (
-                  <li key={floorId} className={styles.reorderRow}>
-                    <span className={styles.reorderLabel}>{floor?.label ?? floorId}</span>
-                    <div className={styles.reorderButtons}>
-                      <button
-                        type="button"
-                        className={styles.secondaryAction}
-                        disabled={idx === 0}
-                        aria-label={`Move ${floor?.label ?? floorId} up`}
-                        onClick={() => {
-                          const next = [...floorDialog.orderedIds];
-                          const prevId = next[idx - 1];
-                          const currId = next[idx];
-                          if (prevId !== undefined && currId !== undefined) {
-                            next[idx - 1] = currId;
-                            next[idx] = prevId;
-                            setFloorDialog({ kind: "reorder", orderedIds: next });
-                          }
-                        }}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryAction}
-                        disabled={idx === floorDialog.orderedIds.length - 1}
-                        aria-label={`Move ${floor?.label ?? floorId} down`}
-                        onClick={() => {
-                          const next = [...floorDialog.orderedIds];
-                          const nextId = next[idx + 1];
-                          const currId = next[idx];
-                          if (nextId !== undefined && currId !== undefined) {
-                            next[idx + 1] = currId;
-                            next[idx] = nextId;
-                            setFloorDialog({ kind: "reorder", orderedIds: next });
-                          }
-                        }}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className={styles.modalActions}>
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                onClick={() => setFloorDialog(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.primaryAction}
-                onClick={() => {
-                  void reorderBlueprintFloors(floorDialog.orderedIds).then((okRes) => {
-                    if (okRes) setFloorDialog(null);
-                  });
-                }}
-              >
-                Save order
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {floorDialog?.kind === "delete" && (
-        <div className={styles.modalBackdrop} role="presentation">
-          <div
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Delete floor"
-          >
-            <h3 className={styles.modalTitle}>Delete "{floorDialog.floor.label}"?</h3>
-            <p className={styles.modalText}>
-              Regions and the floor plan image on this floor will be removed. Bound Spaces and
-              Fixtures are kept.
-            </p>
-            <div className={styles.modalActions}>
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                onClick={() => setFloorDialog(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.dangerAction}
-                onClick={() => {
-                  const deletingId = floorDialog.floor.id;
-                  void deleteBlueprintFloor(deletingId).then((okRes) => {
-                    if (okRes) {
-                      setFloorDialog(null);
-                      const remaining = sortedFloors.filter((f) => f.id !== deletingId);
-                      if (remaining[0] !== undefined) {
-                        navigateToBlueprintMap({
-                          floorId: remaining[0].id,
-                          focusId: null,
-                          replace: true,
-                        });
-                      }
-                    }
-                  });
-                }}
-              >
-                Delete floor
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {existingLinkPicker !== null && (
-        <div className={styles.pickerBackdrop} role="presentation">
-          <div
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-label={
-              existingLinkPicker.kind === "room"
-                ? "Link existing item to room"
-                : "Link existing deliverable to fixture"
-            }
-          >
-            <h3 className={styles.modalTitle}>
-              {existingLinkPicker.kind === "room"
-                ? `Link existing item to ${getEntityTitle(graph, existingLinkPicker.spaceId) ?? "room"}`
-                : `Link deliverable to ${getOwnRecordValue(graph.fixtures, existingLinkPicker.fixtureId)?.title ?? "fixture"}`}
-            </h3>
-            <input
-              id={pickerSearchId}
-              type="search"
-              className={styles.textInput}
-              // biome-ignore lint/a11y/noAutofocus: Modal dialog places initial keyboard focus on its search input.
-              autoFocus
-              placeholder="Filter items…"
-              aria-label="Filter items to link"
-              value={existingPickerSearch}
-              onChange={(event) => setExistingPickerSearch(event.target.value)}
-            />
-            {existingLinkCandidates.length === 0 ? (
-              <p className={styles.modalText}>No unlinked open items match.</p>
-            ) : (
-              <ul className={styles.pickerList}>
-                {existingLinkCandidates.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className={styles.pickerOptionButton}
-                      onClick={() => {
-                        if (existingLinkPicker.kind === "room") {
-                          void addInSpaceEdge(item.id, existingLinkPicker.spaceId).then((okRes) => {
-                            if (okRes) setExistingLinkPicker(null);
-                          });
-                        } else {
-                          void addTargetsEdge(item.id, existingLinkPicker.fixtureId).then(
-                            (okRes) => {
-                              if (okRes) setExistingLinkPicker(null);
-                            },
-                          );
-                        }
-                      }}
-                    >
-                      <span className={styles.pickerOptionLabel}>{item.title}</span>
-                      <span className={styles.pickerOptionKind}>{item.kindLabel}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className={styles.modalActions}>
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                onClick={() => setExistingLinkPicker(null)}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BlueprintFloorDialogs
+        graph={graph}
+        sortedFloors={sortedFloors}
+        floorDialog={floorDialog}
+        existingLinkPicker={existingLinkPicker}
+        onChangeFloorDialog={setFloorDialog}
+        onCloseExistingLinkPicker={() => setExistingLinkPicker(null)}
+        onRenameFloor={renameBlueprintFloor}
+        onReorderFloors={reorderBlueprintFloors}
+        onDeleteFloor={deleteBlueprintFloor}
+        onNavigateAfterDelete={(nextFloorId) => {
+          navigateToBlueprintMap({
+            floorId: nextFloorId,
+            focusId: null,
+            replace: true,
+          });
+        }}
+        onAddInSpaceEdge={addInSpaceEdge}
+        onAddTargetsEdge={addTargetsEdge}
+      />
     </div>
   );
 }
