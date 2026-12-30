@@ -358,6 +358,43 @@ describe("viewportEngine", () => {
       expect(visible.has("reg_fridge")).toBe(false);
     });
 
+    it("gates Overview zoomed-in component labels on >= 1.65x zoom AND >= 44x22px screen size", () => {
+      const tinyComp: Region = {
+        id: "reg_outlet",
+        floor_id: "floor_1",
+        kind: "component",
+        label: "Outlet",
+        status: "confirmed",
+        polygon: [
+          [0.8, 0.8],
+          [0.82, 0.8],
+          [0.82, 0.82],
+          [0.8, 0.82],
+        ],
+      };
+      // scale 0.9 / baseFitScale 0.35 = 2.57x (>= 1.65x)
+      // sinkComp = 0.06*1000*0.9 = 54px x 28.8px (>= 44x22) -> visible
+      // tinyComp = 0.02*1000*0.9 = 18px x 14.4px (< 44x22) -> hidden
+      const visible = computeVisibleLabelRegionIds({
+        regions: [kitchenRoom, sinkComp, tinyComp],
+        transform: { tx: 0, ty: 0, scale: 0.9 },
+        baseFitScale: 0.35,
+        planWidth: 1000,
+        planHeight: 800,
+        focusKind: "none",
+        focusedRegionIds: new Set(),
+        openCountByRegionId: {},
+        anchorByRegionId: new Map([
+          ["reg_kitchen", [0.35, 0.35]],
+          ["reg_sink", [0.13, 0.12]],
+          ["reg_outlet", [0.81, 0.81]],
+        ]),
+      });
+
+      expect(visible.has("reg_sink")).toBe(true);
+      expect(visible.has("reg_outlet")).toBe(false);
+    });
+
     it("uses compact metrics for component labels compared to room labels", () => {
       const roomMetrics = getRegionLabelMetrics("Kitchen", "room");
       const compMetrics = getRegionLabelMetrics("Tall Refrigerator Unit", "component");

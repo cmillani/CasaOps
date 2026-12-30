@@ -371,6 +371,7 @@ export function computeVisibleLabelRegionIds(params: {
   readonly planHeight: number;
   readonly focusKind: "none" | "room" | "component" | "item";
   readonly focusedRegionIds: ReadonlySet<EntityId>;
+  readonly dimmedRegionIds?: ReadonlySet<EntityId>;
   readonly openCountByRegionId: Readonly<Record<EntityId, number>>;
   readonly anchorByRegionId: ReadonlyMap<EntityId, NormalizedPoint>;
 }): ReadonlySet<EntityId> {
@@ -382,6 +383,7 @@ export function computeVisibleLabelRegionIds(params: {
     planHeight,
     focusKind,
     focusedRegionIds,
+    dimmedRegionIds,
     openCountByRegionId,
     anchorByRegionId,
   } = params;
@@ -391,6 +393,7 @@ export function computeVisibleLabelRegionIds(params: {
   interface Candidate {
     readonly region: Region;
     readonly isFocused: boolean;
+    readonly isDimmed: boolean;
     readonly openCount: number;
     readonly area: number;
     readonly rect: ScreenRect;
@@ -401,6 +404,7 @@ export function computeVisibleLabelRegionIds(params: {
 
   for (const region of regions) {
     const isFocused = focusedRegionIds.has(region.id);
+    const isDimmed = dimmedRegionIds?.has(region.id) === true;
     const bbox = polygonBoundingBox(region.polygon);
     const screenSize = normalizedBoxScreenSize(bbox, transform, planWidth, planHeight);
 
@@ -434,6 +438,7 @@ export function computeVisibleLabelRegionIds(params: {
     candidates.push({
       region,
       isFocused,
+      isDimmed,
       openCount: openCountByRegionId[region.id] ?? 0,
       area: polygonArea(region.polygon),
       rect: {
@@ -454,18 +459,77 @@ export function computeVisibleLabelRegionIds(params: {
   });
 
   const visible = new Set<EntityId>();
-  const placedRects: ScreenRect[] = [];
+  const placedRoomRects: ScreenRect[] = [];
+  const placedComponentRects: ScreenRect[] = [];
 
   for (const cand of candidates) {
     const mustKeep = cand.isFocused || cand.region.kind === "room";
-    if (!mustKeep && placedRects.some((placed) => rectsOverlap(placed, cand.rect))) {
-      continue;
+    if (!mustKeep) {
+      const collidesComponent = placedComponentRects.some((placed) =>
+        rectsOverlap(placed, cand.rect),
+      );
+      const collidesRoom =
+        focusKind !== "room" && placedRoomRects.some((placed) => rectsOverlap(placed, cand.rect));
+      if (collidesComponent || collidesRoom) {
+        continue;
+      }
     }
     visible.add(cand.region.id);
-    placedRects.push(cand.rect);
+    if (!cand.isDimmed) {
+      if (cand.region.kind === "room") {
+        placedRoomRects.push(cand.rect);
+      } else {
+        placedComponentRects.push(cand.rect);
+      }
+    }
   }
 
   return visible;
+}
+
+export function partitionRegionsByFocus(params: {
+  readonly regions: readonly Region[];
+  readonly hasExploreFocus: boolean;
+  readonly focusKind: "none" | "room" | "component" | "item";
+  readonly focusRegionId?: EntityId;
+  readonly focusedComponentParentRoomId?: EntityId;
+  readonly highlightedItemRegionIds: ReadonlySet<EntityId>;
+}): {
+  readonly backgroundRegions: readonly Region[];
+  readonly foregroundRegions: readonly Region[];
+  readonly dimmedRegionIds: ReadonlySet<EntityId>;
+} {
+  const {
+    regions,
+    hasExploreFocus,
+    focusKind,
+    focusRegionId,
+    focusedComponentParentRoomId,
+    highlightedItemRegionIds,
+  } = params;
+  if (!hasExploreFocus) {
+    return { backgroundRegions: [], foregroundRegions: regions, dimmedRegionIds: new Set() };
+  }
+  const backgroundRegions: Region[] = [];
+  const foregroundRegions: Region[] = [];
+  const dimmedRegionIds = new Set<EntityId>();
+  for (const region of regions) {
+    const isForeground =
+      focusKind === "room"
+        ? region.id === focusRegionId || region.kind === "component"
+        : focusKind === "component"
+          ? region.id === focusRegionId || focusedComponentParentRoomId === region.id
+          : focusKind === "item"
+            ? highlightedItemRegionIds.has(region.id)
+            : true;
+    if (isForeground) {
+      foregroundRegions.push(region);
+    } else {
+      backgroundRegions.push(region);
+      dimmedRegionIds.add(region.id);
+    }
+  }
+  return { backgroundRegions, foregroundRegions, dimmedRegionIds };
 }
 
 export function computeEditVisibleLabelRegionIds(params: {

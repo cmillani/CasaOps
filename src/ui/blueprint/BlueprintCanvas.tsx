@@ -28,6 +28,7 @@ import {
   MIN_HIT_TARGET_PX,
   MIN_ZOOM_SCALE_MULTIPLIER,
   normalizedBoxScreenSize,
+  partitionRegionsByFocus,
   ROOM_FOCUS_MAX_ZOOM_MULTIPLIER,
   screenToNormalizedPoint,
   unionBoundingBoxes,
@@ -1057,6 +1058,28 @@ export function BlueprintCanvas({
     return counts;
   }, [visibleRegions, rollupsByRegionId]);
 
+  const effectiveFocusKind =
+    mode === "explore" && (focus.kind !== "room" || focusedRoom !== undefined)
+      ? focus.kind
+      : "none";
+
+  const { backgroundRegions, foregroundRegions, dimmedRegionIds } = useMemo(
+    () =>
+      partitionRegionsByFocus({
+        regions: visibleRegions,
+        hasExploreFocus,
+        focusKind: focus.kind,
+        ...(focus.kind === "room" || focus.kind === "component"
+          ? { focusRegionId: focus.regionId }
+          : {}),
+        ...(focusedComponentParentRoom !== undefined
+          ? { focusedComponentParentRoomId: focusedComponentParentRoom.id }
+          : {}),
+        highlightedItemRegionIds: highlightedItemRegionSet,
+      }),
+    [hasExploreFocus, visibleRegions, focus, focusedComponentParentRoom, highlightedItemRegionSet],
+  );
+
   const visibleLabelRegionIds = useMemo(
     () =>
       computeVisibleLabelRegionIds({
@@ -1065,8 +1088,9 @@ export function BlueprintCanvas({
         baseFitScale: baseFitTransform.scale,
         planWidth,
         planHeight,
-        focusKind: mode === "explore" ? focus.kind : "none",
+        focusKind: effectiveFocusKind,
         focusedRegionIds,
+        dimmedRegionIds,
         openCountByRegionId,
         anchorByRegionId: labelAnchors,
       }),
@@ -1076,36 +1100,13 @@ export function BlueprintCanvas({
       baseFitTransform.scale,
       planWidth,
       planHeight,
-      mode,
-      focus.kind,
+      effectiveFocusKind,
       focusedRegionIds,
+      dimmedRegionIds,
       openCountByRegionId,
       labelAnchors,
     ],
   );
-
-  const isForegroundRegion = (region: Region): boolean => {
-    if (!hasExploreFocus) {
-      return true;
-    }
-    if (focus.kind === "room") {
-      return region.id === focus.regionId || region.kind === "component";
-    }
-    if (focus.kind === "component") {
-      return region.id === focus.regionId || focusedComponentParentRoom?.id === region.id;
-    }
-    if (focus.kind === "item") {
-      return highlightedItemRegionSet.has(region.id);
-    }
-    return true;
-  };
-
-  const backgroundRegions = hasExploreFocus
-    ? visibleRegions.filter((region) => !isForegroundRegion(region))
-    : [];
-  const foregroundRegions = hasExploreFocus
-    ? visibleRegions.filter((region) => isForegroundRegion(region))
-    : visibleRegions;
 
   const renderRoomTintLayer = (regionList: readonly Region[], isDimmed: boolean) => {
     if (!layers.priorityTint) {
