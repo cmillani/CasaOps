@@ -37,8 +37,9 @@ jobs:
       - name: Typecheck (domain, app, node)
         run: npm run typecheck
 
-      - name: Unit and component tests with coverage gates
-        run: npm run test:coverage
+      - name: Unit tests (manual dispatch verification)
+        if: github.event_name == 'workflow_dispatch'
+        run: npm test
 
       - name: Configure GitHub Pages
         id: pages

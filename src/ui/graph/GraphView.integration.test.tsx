@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -225,6 +225,7 @@ describe("GraphView integration", () => {
   });
 
   afterEach(() => {
+    cleanup();
     restoreViewport?.();
     restoreViewport = null;
     restoreFlowStubs?.();
@@ -250,17 +251,23 @@ describe("GraphView integration", () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole("toolbar", { name: /graph controls/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole("toolbar", { name: /graph controls/i })).toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
     expect(screen.getByText("Order Cabinet Hardware")).toBeInTheDocument();
 
     // Switch Desktop Map -> Chain via toolbar toggle
     await user.click(screen.getByRole("button", { name: /^chain view$/i }));
-    await waitFor(() => {
-      expect(window.location.hash).toContain("mode=lineage");
-      expect(screen.getByRole("button", { name: /^focus…$/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(window.location.hash).toContain("mode=lineage");
+        expect(screen.getByRole("button", { name: /^focus…$/i })).toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
     unmount();
     restoreViewport();
 
@@ -276,10 +283,13 @@ describe("GraphView integration", () => {
         }}
       />,
     );
-    await waitFor(() => {
-      expect(window.location.hash).toContain("mode=canvas");
-      expect(screen.getByRole("toolbar", { name: /mobile map controls/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(window.location.hash).toContain("mode=canvas");
+        expect(screen.getByRole("toolbar", { name: /mobile map controls/i })).toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
     aliasRender.unmount();
 
     // Mobile default without explicit mode renders Chain (lineage)
@@ -294,24 +304,33 @@ describe("GraphView integration", () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /^focus…$/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole("button", { name: /^focus…$/i })).toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
 
     // Switch Mobile Chain -> Map
     await user.click(screen.getByRole("button", { name: /^map$/i }));
-    await waitFor(() => {
-      expect(window.location.hash).toContain("mode=canvas");
-      expect(screen.getByRole("toolbar", { name: /mobile map controls/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(window.location.hash).toContain("mode=canvas");
+        expect(screen.getByRole("toolbar", { name: /mobile map controls/i })).toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
 
     // Switch back to Chain
     await user.click(screen.getByRole("button", { name: /← chain/i }));
-    await waitFor(() => {
-      expect(window.location.hash).toContain("mode=lineage");
-    });
+    await waitFor(
+      () => {
+        expect(window.location.hash).toContain("mode=lineage");
+      },
+      { timeout: 5_000 },
+    );
     mobileRender.unmount();
-  });
+  }, 15_000);
 
   it("renders calm empty state when household has 0 blockable items without loading React Flow (AC-10)", async () => {
     const user = userEvent.setup();

@@ -63,7 +63,7 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
       for (const theme of AUDIT_THEMES) {
         const matrixKey = `${viewport.id}:${theme}`;
 
-        test(`[${matrixKey}] maintains zero horizontal overflow`, async ({ page }) => {
+        test(`[${matrixKey}] satisfies UI invariants`, async ({ page }) => {
           await bootScenario(
             page,
             viewport,
@@ -74,269 +74,254 @@ for (const scenario of UI_AUDIT_SCENARIOS) {
           await scenario.navigate(page, viewport.id);
           await maybeSaveEvidence(page, `${scenario.id}-${viewport.id}-${theme}.png`);
 
-          const overflow = await page.evaluate(() => ({
-            scrollWidth: document.documentElement.scrollWidth,
-            clientWidth: document.documentElement.clientWidth,
-          }));
+          await test.step("maintains zero horizontal overflow", async () => {
+            const overflow = await page.evaluate(() => ({
+              scrollWidth: document.documentElement.scrollWidth,
+              clientWidth: document.documentElement.clientWidth,
+            }));
 
-          expect(
-            overflow.scrollWidth,
-            `Horizontal overflow on ${scenario.id} (${matrixKey}): scrollWidth=${overflow.scrollWidth} > clientWidth=${overflow.clientWidth}`,
-          ).toBeLessThanOrEqual(overflow.clientWidth);
-        });
+            expect
+              .soft(
+                overflow.scrollWidth,
+                `Horizontal overflow on ${scenario.id} (${matrixKey}): scrollWidth=${overflow.scrollWidth} > clientWidth=${overflow.clientWidth}`,
+              )
+              .toBeLessThanOrEqual(overflow.clientWidth);
+          });
 
-        test(`[${matrixKey}] passes WCAG AA color-contrast (axe-core)`, async ({ page }) => {
-          await bootScenario(
-            page,
-            viewport,
-            theme,
-            scenario.loadSampleHousehold,
-            scenario.beforeGoto,
-          );
-          await scenario.navigate(page, viewport.id);
+          await test.step("passes WCAG AA color-contrast (axe-core)", async () => {
+            const axeResults = await new AxeBuilder({ page })
+              .withRules(["color-contrast"])
+              .analyze();
 
-          const axeResults = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
-
-          const summary = axeResults.violations.flatMap((violation) =>
-            violation.nodes.map(
-              (node) => `${node.target.join(" ")}: ${node.failureSummary ?? violation.help}`,
-            ),
-          );
-
-          expect(
-            summary,
-            `WCAG AA color-contrast violations on ${scenario.id} (${matrixKey}):\n${summary.join("\n")}`,
-          ).toEqual([]);
-        });
-
-        if (scenario.hasSegmentedTablist) {
-          test(`[${matrixKey}] keeps uniform sibling tab heights in [role="tablist"]`, async ({
-            page,
-          }) => {
-            await bootScenario(
-              page,
-              viewport,
-              theme,
-              scenario.loadSampleHousehold,
-              scenario.beforeGoto,
+            const summary = axeResults.violations.flatMap((violation) =>
+              violation.nodes.map(
+                (node) => `${node.target.join(" ")}: ${node.failureSummary ?? violation.help}`,
+              ),
             );
-            await scenario.navigate(page, viewport.id);
 
-            const tablistMeasurements = await page.evaluate(() => {
-              const tablists = Array.from(document.querySelectorAll('[role="tablist"]'));
-              return tablists.map((tablist, index) => {
-                const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'))
-                  .map((tab) => {
-                    const rect = tab.getBoundingClientRect();
-                    return {
-                      text: (tab.textContent ?? "").trim().replace(/\s+/g, " "),
-                      height: rect.height,
-                      width: rect.width,
-                    };
-                  })
-                  .filter((tab) => tab.width > 0 && tab.height > 0);
-                return { index, tabs };
+            expect
+              .soft(
+                summary,
+                `WCAG AA color-contrast violations on ${scenario.id} (${matrixKey}):\n${summary.join("\n")}`,
+              )
+              .toEqual([]);
+          });
+
+          if (scenario.hasSegmentedTablist) {
+            await test.step('keeps uniform sibling tab heights in [role="tablist"]', async () => {
+              const tablistMeasurements = await page.evaluate(() => {
+                const tablists = Array.from(document.querySelectorAll('[role="tablist"]'));
+                return tablists.map((tablist, index) => {
+                  const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'))
+                    .map((tab) => {
+                      const rect = tab.getBoundingClientRect();
+                      return {
+                        text: (tab.textContent ?? "").trim().replace(/\s+/g, " "),
+                        height: rect.height,
+                        width: rect.width,
+                      };
+                    })
+                    .filter((tab) => tab.width > 0 && tab.height > 0);
+                  return { index, tabs };
+                });
               });
+
+              expect.soft(tablistMeasurements.length).toBeGreaterThan(0);
+              for (const group of tablistMeasurements) {
+                expect.soft(group.tabs.length).toBeGreaterThanOrEqual(2);
+                const heights = group.tabs.map((tab) => tab.height);
+                const delta = Math.max(...heights) - Math.min(...heights);
+                expect
+                  .soft(
+                    delta,
+                    `Uneven sibling tab heights in tablist #${group.index} (${matrixKey}): ${JSON.stringify(group.tabs)}`,
+                  )
+                  .toBeLessThanOrEqual(1);
+              }
             });
+          }
 
-            expect(tablistMeasurements.length).toBeGreaterThan(0);
-            for (const group of tablistMeasurements) {
-              expect(group.tabs.length).toBeGreaterThanOrEqual(2);
-              const heights = group.tabs.map((tab) => tab.height);
-              const delta = Math.max(...heights) - Math.min(...heights);
-              expect(
-                delta,
-                `Uneven sibling tab heights in tablist #${group.index} (${matrixKey}): ${JSON.stringify(group.tabs)}`,
-              ).toBeLessThanOrEqual(1);
-            }
-          });
-        }
-
-        if (scenario.id === "sync-data-menu-open" || scenario.id === "sync-conflict-modal") {
-          test(`[${matrixKey}] enforces >= 44px touch targets and unobstructed hit-testing on sync overlay controls`, async ({
-            page,
-          }) => {
-            await bootScenario(
-              page,
-              viewport,
-              theme,
-              scenario.loadSampleHousehold,
-              scenario.beforeGoto,
-            );
-            await scenario.navigate(page, viewport.id);
-
-            const audit = await page.evaluate(
-              ({ scenarioId, viewportId }) => {
-                const dialog =
-                  scenarioId === "sync-data-menu-open"
-                    ? document.querySelector<HTMLElement>(
-                        '[role="dialog"][aria-label="Data and Sync"]',
-                      )
-                    : document.querySelector<HTMLElement>('[role="dialog"]');
-                if (!dialog) {
-                  return { found: false, failures: ["Missing [role='dialog']"] };
-                }
-                const dialogRect = dialog.getBoundingClientRect();
-                const failures: string[] = [];
-
-                if (
-                  dialogRect.left < -1 ||
-                  dialogRect.right > window.innerWidth + 1 ||
-                  dialogRect.top < -1 ||
-                  dialogRect.bottom > window.innerHeight + 1
-                ) {
-                  failures.push(
-                    `Dialog exceeds viewport bounds: rect=${JSON.stringify(dialogRect)}, viewport=${window.innerWidth}x${window.innerHeight}`,
-                  );
-                }
-
-                const fabEl = document.querySelector<HTMLElement>(
-                  'button[aria-label="Capture new item"]',
-                );
-                const bottomNavEl = document.querySelector<HTMLElement>(
-                  'nav[aria-label="Primary navigation"]',
-                );
-
-                if (scenarioId === "sync-data-menu-open") {
-                  if (viewportId === "mobile" && bottomNavEl) {
-                    const navRect = bottomNavEl.getBoundingClientRect();
-                    if (navRect.height > 0 && dialogRect.bottom > navRect.top + 1) {
-                      failures.push(
-                        `Mobile Data & Sync popover overlaps bottomNav: dialogBottom=${dialogRect.bottom.toFixed(1)} > navTop=${navRect.top.toFixed(1)}`,
-                      );
-                    }
+          if (scenario.id === "sync-data-menu-open" || scenario.id === "sync-conflict-modal") {
+            await test.step("enforces >= 44px touch targets and unobstructed hit-testing on sync overlay controls", async () => {
+              const audit = await page.evaluate(
+                ({ scenarioId, viewportId }) => {
+                  const dialog =
+                    scenarioId === "sync-data-menu-open"
+                      ? document.querySelector<HTMLElement>(
+                          '[role="dialog"][aria-label="Data and Sync"]',
+                        )
+                      : document.querySelector<HTMLElement>('[role="dialog"]');
+                  if (!dialog) {
+                    return { found: false, failures: ["Missing [role='dialog']"] };
                   }
+                  const dialogRect = dialog.getBoundingClientRect();
+                  const failures: string[] = [];
 
-                  if (viewportId === "desktop") {
-                    const clearBtn = Array.from(
-                      dialog.querySelectorAll<HTMLButtonElement>("button"),
-                    ).find((b) => /Clear All Local Data/i.test(b.textContent ?? ""));
-                    if (!clearBtn) {
-                      failures.push('Missing "Clear All Local Data" button in desktop popover');
-                    } else {
-                      const clearRect = clearBtn.getBoundingClientRect();
-                      if (
-                        clearRect.top < dialogRect.top - 1 ||
-                        clearRect.bottom > dialogRect.bottom + 1
-                      ) {
-                        failures.push(
-                          `Desktop "Clear All Local Data" button clipped inside popover: btn=[${clearRect.top.toFixed(1)}, ${clearRect.bottom.toFixed(1)}], dialog=[${dialogRect.top.toFixed(1)}, ${dialogRect.bottom.toFixed(1)}]`,
-                        );
-                      }
-                    }
-                  }
-
-                  const checkChromeOrder = (chromeEl: HTMLElement | null, name: string) => {
-                    if (!chromeEl) return;
-                    const r = chromeEl.getBoundingClientRect();
-                    if (r.width === 0 || r.height === 0) return;
-                    const overlaps =
-                      dialogRect.left < r.right &&
-                      dialogRect.right > r.left &&
-                      dialogRect.top < r.bottom &&
-                      dialogRect.bottom > r.top;
-                    if (!overlaps) return;
-                    const cx =
-                      (Math.max(dialogRect.left, r.left) + Math.min(dialogRect.right, r.right)) / 2;
-                    const cy =
-                      (Math.max(dialogRect.top, r.top) + Math.min(dialogRect.bottom, r.bottom)) / 2;
-                    const stack = document.elementsFromPoint(cx, cy);
-                    const dialogIdx = stack.findIndex((el) => el === dialog || dialog.contains(el));
-                    const chromeIdx = stack.findIndex(
-                      (el) => el === chromeEl || chromeEl.contains(el),
-                    );
-                    if (chromeIdx !== -1 && (dialogIdx === -1 || chromeIdx < dialogIdx)) {
-                      failures.push(
-                        `Data & Sync popover occluded by ${name} at (${cx.toFixed(1)}, ${cy.toFixed(1)})`,
-                      );
-                    }
-                  };
-                  checkChromeOrder(fabEl, "mobile + FAB");
-                  checkChromeOrder(bottomNavEl, "mobile bottomNav");
-                }
-
-                if (scenarioId === "sync-conflict-modal" && viewportId === "mobile") {
-                  const bodyEl = dialog.querySelector<HTMLElement>(
-                    '[data-testid="sync-modal-body"]',
-                  );
-                  if (!bodyEl) {
-                    failures.push('Missing [data-testid="sync-modal-body"] on conflict modal');
-                  } else {
-                    if (bodyEl.scrollTop !== 0) {
-                      failures.push(
-                        `Mobile conflict modal pre-scrolled on open: scrollTop=${bodyEl.scrollTop}`,
-                      );
-                    }
-                    const localHeading = dialog.querySelector<HTMLElement>(
-                      '[data-testid="sync-compare-local"] h3',
-                    );
-                    if (!localHeading) {
-                      failures.push('Missing "This Device" heading inside conflict modal');
-                    } else {
-                      const bodyRect = bodyEl.getBoundingClientRect();
-                      const headingRect = localHeading.getBoundingClientRect();
-                      if (
-                        headingRect.top < bodyRect.top - 1 ||
-                        headingRect.bottom > bodyRect.bottom + 1
-                      ) {
-                        failures.push(
-                          `"This Device" heading not fully visible inside mobile conflict modal body: heading=[${headingRect.top.toFixed(1)}, ${headingRect.bottom.toFixed(1)}], body=[${bodyRect.top.toFixed(1)}, ${bodyRect.bottom.toFixed(1)}]`,
-                        );
-                      }
-                    }
-                  }
-                }
-
-                const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"));
-                for (const btn of buttons) {
-                  const rect = btn.getBoundingClientRect();
-                  if (rect.width === 0 || rect.height === 0) {
-                    continue;
-                  }
-                  const label = (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim();
-                  if (rect.height < 43.5) {
-                    failures.push(`Button "${label}" height=${rect.height.toFixed(1)}px < 44px`);
-                  }
-                  // Check hit-testing for buttons currently visible inside their scroll container
-                  const scrollBody = btn.closest<HTMLElement>('[data-testid="sync-modal-body"]');
-                  const clipRect = scrollBody ? scrollBody.getBoundingClientRect() : dialogRect;
                   if (
-                    rect.top >= clipRect.top - 1 &&
-                    rect.bottom <= Math.min(clipRect.bottom, window.innerHeight) + 1 &&
-                    rect.left >= 0 &&
-                    rect.right <= window.innerWidth
+                    dialogRect.left < -1 ||
+                    dialogRect.right > window.innerWidth + 1 ||
+                    dialogRect.top < -1 ||
+                    dialogRect.bottom > window.innerHeight + 1
                   ) {
-                    const cx = rect.left + rect.width / 2;
-                    const cy = rect.top + rect.height / 2;
-                    const stack = document.elementsFromPoint(cx, cy);
-                    const hitEl = stack[0] ?? null;
-                    if (!hitEl || (hitEl !== btn && !btn.contains(hitEl))) {
-                      const hitDesc = hitEl
-                        ? `${hitEl.tagName.toLowerCase()}.${hitEl.className || ""} ("${(hitEl.textContent ?? "").trim().slice(0, 40)}")`
-                        : "null";
-                      failures.push(`Button "${label}" occluded at center by ${hitDesc}`);
+                    failures.push(
+                      `Dialog exceeds viewport bounds: rect=${JSON.stringify(dialogRect)}, viewport=${window.innerWidth}x${window.innerHeight}`,
+                    );
+                  }
+
+                  const fabEl = document.querySelector<HTMLElement>(
+                    'button[aria-label="Capture new item"]',
+                  );
+                  const bottomNavEl = document.querySelector<HTMLElement>(
+                    'nav[aria-label="Primary navigation"]',
+                  );
+
+                  if (scenarioId === "sync-data-menu-open") {
+                    if (viewportId === "mobile" && bottomNavEl) {
+                      const navRect = bottomNavEl.getBoundingClientRect();
+                      if (navRect.height > 0 && dialogRect.bottom > navRect.top + 1) {
+                        failures.push(
+                          `Mobile Data & Sync popover overlaps bottomNav: dialogBottom=${dialogRect.bottom.toFixed(1)} > navTop=${navRect.top.toFixed(1)}`,
+                        );
+                      }
                     }
-                    if (fabEl && stack[0] && (stack[0] === fabEl || fabEl.contains(stack[0]))) {
-                      failures.push(`Button "${label}" occluded by mobile + FAB`);
+
+                    if (viewportId === "desktop") {
+                      const clearBtn = Array.from(
+                        dialog.querySelectorAll<HTMLButtonElement>("button"),
+                      ).find((b) => /Clear All Local Data/i.test(b.textContent ?? ""));
+                      if (!clearBtn) {
+                        failures.push('Missing "Clear All Local Data" button in desktop popover');
+                      } else {
+                        const clearRect = clearBtn.getBoundingClientRect();
+                        if (
+                          clearRect.top < dialogRect.top - 1 ||
+                          clearRect.bottom > dialogRect.bottom + 1
+                        ) {
+                          failures.push(
+                            `Desktop "Clear All Local Data" button clipped inside popover: btn=[${clearRect.top.toFixed(1)}, ${clearRect.bottom.toFixed(1)}], dialog=[${dialogRect.top.toFixed(1)}, ${dialogRect.bottom.toFixed(1)}]`,
+                          );
+                        }
+                      }
                     }
-                    if (
-                      bottomNavEl &&
-                      stack[0] &&
-                      (stack[0] === bottomNavEl || bottomNavEl.contains(stack[0]))
-                    ) {
-                      failures.push(`Button "${label}" occluded by mobile bottomNav`);
+
+                    const checkChromeOrder = (chromeEl: HTMLElement | null, name: string) => {
+                      if (!chromeEl) return;
+                      const r = chromeEl.getBoundingClientRect();
+                      if (r.width === 0 || r.height === 0) return;
+                      const overlaps =
+                        dialogRect.left < r.right &&
+                        dialogRect.right > r.left &&
+                        dialogRect.top < r.bottom &&
+                        dialogRect.bottom > r.top;
+                      if (!overlaps) return;
+                      const cx =
+                        (Math.max(dialogRect.left, r.left) + Math.min(dialogRect.right, r.right)) /
+                        2;
+                      const cy =
+                        (Math.max(dialogRect.top, r.top) + Math.min(dialogRect.bottom, r.bottom)) /
+                        2;
+                      const stack = document.elementsFromPoint(cx, cy);
+                      const dialogIdx = stack.findIndex(
+                        (el) => el === dialog || dialog.contains(el),
+                      );
+                      const chromeIdx = stack.findIndex(
+                        (el) => el === chromeEl || chromeEl.contains(el),
+                      );
+                      if (chromeIdx !== -1 && (dialogIdx === -1 || chromeIdx < dialogIdx)) {
+                        failures.push(
+                          `Data & Sync popover occluded by ${name} at (${cx.toFixed(1)}, ${cy.toFixed(1)})`,
+                        );
+                      }
+                    };
+                    checkChromeOrder(fabEl, "mobile + FAB");
+                    checkChromeOrder(bottomNavEl, "mobile bottomNav");
+                  }
+
+                  if (scenarioId === "sync-conflict-modal" && viewportId === "mobile") {
+                    const bodyEl = dialog.querySelector<HTMLElement>(
+                      '[data-testid="sync-modal-body"]',
+                    );
+                    if (!bodyEl) {
+                      failures.push('Missing [data-testid="sync-modal-body"] on conflict modal');
+                    } else {
+                      if (bodyEl.scrollTop !== 0) {
+                        failures.push(
+                          `Mobile conflict modal pre-scrolled on open: scrollTop=${bodyEl.scrollTop}`,
+                        );
+                      }
+                      const localHeading = dialog.querySelector<HTMLElement>(
+                        '[data-testid="sync-compare-local"] h3',
+                      );
+                      if (!localHeading) {
+                        failures.push('Missing "This Device" heading inside conflict modal');
+                      } else {
+                        const bodyRect = bodyEl.getBoundingClientRect();
+                        const headingRect = localHeading.getBoundingClientRect();
+                        if (
+                          headingRect.top < bodyRect.top - 1 ||
+                          headingRect.bottom > bodyRect.bottom + 1
+                        ) {
+                          failures.push(
+                            `"This Device" heading not fully visible inside mobile conflict modal body: heading=[${headingRect.top.toFixed(1)}, ${headingRect.bottom.toFixed(1)}], body=[${bodyRect.top.toFixed(1)}, ${bodyRect.bottom.toFixed(1)}]`,
+                          );
+                        }
+                      }
                     }
                   }
-                }
-                return { found: true, failures };
-              },
-              { scenarioId: scenario.id, viewportId: viewport.id },
-            );
 
-            expect(audit.found).toBe(true);
-            expect(audit.failures, `Sync overlay geometry issues (${matrixKey})`).toEqual([]);
-          });
-        }
+                  const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"));
+                  for (const btn of buttons) {
+                    const rect = btn.getBoundingClientRect();
+                    if (rect.width === 0 || rect.height === 0) {
+                      continue;
+                    }
+                    const label = (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim();
+                    if (rect.height < 43.5) {
+                      failures.push(`Button "${label}" height=${rect.height.toFixed(1)}px < 44px`);
+                    }
+                    // Check hit-testing for buttons currently visible inside their scroll container
+                    const scrollBody = btn.closest<HTMLElement>('[data-testid="sync-modal-body"]');
+                    const clipRect = scrollBody ? scrollBody.getBoundingClientRect() : dialogRect;
+                    if (
+                      rect.top >= clipRect.top - 1 &&
+                      rect.bottom <= Math.min(clipRect.bottom, window.innerHeight) + 1 &&
+                      rect.left >= 0 &&
+                      rect.right <= window.innerWidth
+                    ) {
+                      const cx = rect.left + rect.width / 2;
+                      const cy = rect.top + rect.height / 2;
+                      const stack = document.elementsFromPoint(cx, cy);
+                      const hitEl = stack[0] ?? null;
+                      if (!hitEl || (hitEl !== btn && !btn.contains(hitEl))) {
+                        const hitDesc = hitEl
+                          ? `${hitEl.tagName.toLowerCase()}.${hitEl.className || ""} ("${(hitEl.textContent ?? "").trim().slice(0, 40)}")`
+                          : "null";
+                        failures.push(`Button "${label}" occluded at center by ${hitDesc}`);
+                      }
+                      if (fabEl && stack[0] && (stack[0] === fabEl || fabEl.contains(stack[0]))) {
+                        failures.push(`Button "${label}" occluded by mobile + FAB`);
+                      }
+                      if (
+                        bottomNavEl &&
+                        stack[0] &&
+                        (stack[0] === bottomNavEl || bottomNavEl.contains(stack[0]))
+                      ) {
+                        failures.push(`Button "${label}" occluded by mobile bottomNav`);
+                      }
+                    }
+                  }
+                  return { found: true, failures };
+                },
+                { scenarioId: scenario.id, viewportId: viewport.id },
+              );
+
+              expect.soft(audit.found).toBe(true);
+              expect
+                .soft(audit.failures, `Sync overlay geometry issues (${matrixKey})`)
+                .toEqual([]);
+            });
+          }
+        });
       }
     }
   });

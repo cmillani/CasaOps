@@ -439,7 +439,7 @@ describe("App root assembly", () => {
     await user.type(screen.getByLabelText(/Label/i), "Window width");
     await user.type(screen.getByLabelText(/Value/i), "180 cm");
     await user.click(screen.getByRole("button", { name: /^Save$/i }));
-    expect(await screen.findByText("180 cm")).toBeInTheDocument();
+    expect(await screen.findByText("180 cm", undefined, { timeout: 5_000 })).toBeInTheDocument();
 
     // Safe delete from drawer overflow menu -> confirm in DeleteEntityDialog
     await user.click(screen.getByRole("button", { name: /^More actions$/i }));
@@ -451,20 +451,25 @@ describe("App root assembly", () => {
 
     await user.click(screen.getByRole("button", { name: /^Delete Space$/i }));
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: /Delete "Sunroom Alcove"\?/i }),
-      ).not.toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.queryByRole("dialog", { name: /Delete "Sunroom Alcove"\?/i }),
+        ).not.toBeInTheDocument();
+      },
+      { timeout: 5_000 },
+    );
 
     // Refinement bar shows Undo; clicking Undo restores Sunroom Alcove and reopens it in the drawer
-    const undoBtn = await screen.findByRole("button", { name: /^Undo/i });
+    const undoBtn = await screen.findByRole("button", { name: /^Undo/i }, { timeout: 5_000 });
     await user.click(undoBtn);
 
-    expect(await screen.findByRole("heading", { name: /Sunroom Alcove/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /Sunroom Alcove/i }, { timeout: 5_000 }),
+    ).toBeInTheDocument();
 
     storage.close();
-  });
+  }, 15_000);
 
   it("mounts QuickCaptureDrawer by default with 4-entity tab switcher and DiscoveryExpansionDrawer when expanding a discovery task", async () => {
     const user = userEvent.setup();

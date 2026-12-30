@@ -5,12 +5,16 @@ const DEFAULT_NODE_HEIGHT = 100;
 
 class StubResizeObserver implements ResizeObserver {
   private readonly callback: ResizeObserverCallback;
+  private disconnected = false;
 
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback;
   }
 
   observe(target: Element): void {
+    if (this.disconnected || !target.isConnected) {
+      return;
+    }
     const { width, height } = resolveElementSize(target);
     const rect = createDomRect(width, height);
     const entry: ResizeObserverEntry = {
@@ -28,7 +32,7 @@ class StubResizeObserver implements ResizeObserver {
   }
 
   disconnect(): void {
-    // No-op in jsdom stub
+    this.disconnected = true;
   }
 }
 

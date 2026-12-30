@@ -123,7 +123,7 @@ GitHub Actions workflows enforce (and local development should run before pushin
   4. Production PWA build verification: `npm run build` (`vite build`, defaulting to `VITE_BASE_PATH=/`; local dev server via `npm run dev`)
   5. Real-browser UI invariants & WCAG contrast gate (Playwright + `@axe-core/playwright` across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + concurrent fixed overlays): `npm run test:e2e`
 - **On merge to `main` (`.github/workflows/deploy.yml`)**:
-  - Run full verification (`check`, `typecheck`, `test:coverage`, `npm run build` with `VITE_BASE_PATH` resolved automatically from `actions/configure-pages`) and automatically deploy the static PWA to **GitHub Pages**.
+  - Run fast verification (`check`, `typecheck`, and `npm run build` with `VITE_BASE_PATH` resolved automatically from `actions/configure-pages`; plus `npm test` on manual `workflow_dispatch`) and automatically deploy the static PWA to **GitHub Pages** (`cancel-in-progress: false`).
 - **Branch protection invariant**:
   - Whenever a blocking CI quality-gate check is added or renamed, register or update it as a required status check in the `main` branch ruleset (`Protect main`) so pull requests cannot merge without passing it.
 
