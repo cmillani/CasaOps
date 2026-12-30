@@ -65,7 +65,10 @@ function wordToHex(word: number): string {
   return (word >>> 0).toString(16).padStart(8, "0");
 }
 
-function sha256BytesSync(bytes: Uint8Array): string {
+/**
+ * Pure TypeScript FIPS 180-4 SHA-256 digest for raw bytes returning a 64-character lowercase hex string.
+ */
+export function sha256BytesSync(bytes: Uint8Array): string {
   const byteLen = bytes.length;
   const blockCount = Math.floor((byteLen + 9 + 63) / 64);
   const padded = new Uint8Array(blockCount * 64);

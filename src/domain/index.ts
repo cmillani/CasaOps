@@ -104,6 +104,8 @@ export {
   addReferenceSpec,
   addTargets,
   addTimelineNote,
+  applyRelationshipEdgeBatch,
+  type BatchRelationshipEdge,
   createBundle,
   createContact,
   createDeliverable,
@@ -142,9 +144,12 @@ export {
 export { err, isErr, isOk, ok, type Result } from "./result";
 export { normalizeCasaOpsSeedPayload } from "./seedNormalization";
 export {
+  type BlockingImpactSimulationInput,
+  type BlockingImpactSimulationResult,
   checkCandidateEdge,
   type DeleteEntityOptions,
   previewBulkWireGateToBundle,
+  simulateBlockingImpact,
   simulateCancellationImpact,
   simulateDeferralImpact,
   simulateDeleteImpact,

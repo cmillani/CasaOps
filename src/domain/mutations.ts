@@ -6,6 +6,10 @@ export {
   removeReferenceSpec,
   updateReferenceSpec,
 } from "./mutations/auxiliary";
+export {
+  applyRelationshipEdgeBatch,
+  type BatchRelationshipEdge,
+} from "./mutations/batch";
 export { type DeleteEntityOptions, deleteEntity } from "./mutations/delete";
 export {
   addAdvances,

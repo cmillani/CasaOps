@@ -16,8 +16,10 @@ import {
   addTimelineNote,
   addWorkOnFixture,
   applyMapLink,
+  applyRelationshipEdgeBatch,
   type BackupFreshnessState,
   type BackupMetadata,
+  type BatchRelationshipEdge,
   type BulkWireGateToBundleOutput,
   type BundleContactRole,
   type BundleKind,
@@ -29,14 +31,11 @@ import {
   confirmRegion,
   createBundle,
   createContact,
-  createDeliverable,
   createEmptyGraph,
   createFixture,
-  createGate,
   createRegion,
   createSnapshotEnvelope,
   createSpace,
-  createTask,
   type DeleteChildrenPolicy,
   type DeleteEntityOptions,
   type DerivedGraphState,
@@ -47,7 +46,6 @@ import {
   deriveGraphState,
   dismissCancellationReview,
   type EntityId,
-  type ExecutionType,
   err,
   evaluateBackupFreshness,
   evaluateReminders,
@@ -68,7 +66,6 @@ import {
   ok,
   type PersistenceMode,
   type PlannedBlueprintImport,
-  type Priority,
   type RegionKind,
   type ReminderPreferences,
   type Result,
@@ -151,10 +148,6 @@ import {
 } from "../focus/filters";
 import { formatShortDate } from "../format/dates";
 import { BALL_IN_COURT_LABELS, BUNDLE_CONTACT_ROLE_LABELS } from "../format/labels";
-import {
-  applyRelationshipEdgeBatch,
-  type BatchRelationshipEdge,
-} from "../pickers/relationshipBatch";
 import { useRemindersLifecycle } from "../reminders/useRemindersLifecycle";
 import { useHashRouter } from "../routing/hashRouter";
 import {
@@ -4018,194 +4011,6 @@ export function CasaOpsAppProvider({
     [commitGraphMutation],
   );
 
-  const createFallbackEntity = useCallback(
-    async (input: {
-      readonly entityType: "task" | "deliverable" | "gate";
-      readonly title: string;
-      readonly priority: Priority;
-      readonly executionType?: ExecutionType | null;
-      readonly ballInCourt?: GateBallInCourt;
-      readonly unlockDate?: IsoDate | null;
-      readonly fulfillsDeliverableId?: EntityId | null;
-      readonly parentTaskId?: EntityId | null;
-      readonly parentGateId?: EntityId | null;
-      readonly advancesGateId?: EntityId | null;
-      readonly spaceId?: EntityId | null;
-      readonly bundleId?: EntityId | null;
-      readonly contactId?: EntityId | null;
-      readonly dependsOnDeliverableId?: EntityId | null;
-    }): Promise<
-      | { readonly ok: true; readonly entityId: EntityId }
-      | { readonly ok: false; readonly message: string }
-    > => {
-      const trimmedTitle = input.title.trim();
-      if (trimmedTitle.length === 0) {
-        return { ok: false, message: "Title is required." };
-      }
-
-      let domainErrorMessage: string | null = null;
-      const result = await commitGraphMutation(
-        (g, ctx) => {
-          let nextGraph = g;
-          let createdId: EntityId;
-
-          if (input.entityType === "task") {
-            const created = createTask(
-              nextGraph,
-              {
-                title: trimmedTitle,
-                priority: input.priority,
-                execution_type: input.executionType ?? null,
-                ball_in_court: input.ballInCourt === "external" ? "external" : "me",
-                parent_id: input.parentTaskId ?? null,
-              },
-              ctx,
-            );
-            if (!created.ok) {
-              domainErrorMessage = formatDomainError(created.error);
-              return created;
-            }
-            nextGraph = created.value.graph;
-            createdId = created.value.entity.id;
-          } else if (input.entityType === "deliverable") {
-            const created = createDeliverable(
-              nextGraph,
-              {
-                title: trimmedTitle,
-                priority: input.priority,
-              },
-              ctx,
-            );
-            if (!created.ok) {
-              domainErrorMessage = formatDomainError(created.error);
-              return created;
-            }
-            nextGraph = created.value.graph;
-            createdId = created.value.entity.id;
-          } else {
-            const created = createGate(
-              nextGraph,
-              {
-                title: trimmedTitle,
-                priority: input.priority,
-                ball_in_court: input.ballInCourt ?? "external",
-                unlock_date: input.unlockDate ?? null,
-                parent_id: input.parentGateId ?? null,
-              },
-              ctx,
-            );
-            if (!created.ok) {
-              domainErrorMessage = formatDomainError(created.error);
-              return created;
-            }
-            nextGraph = created.value.graph;
-            createdId = created.value.entity.id;
-          }
-
-          if (
-            input.entityType === "task" &&
-            input.fulfillsDeliverableId !== undefined &&
-            input.fulfillsDeliverableId !== null
-          ) {
-            const wired = addFulfills(nextGraph, createdId, input.fulfillsDeliverableId);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          if (
-            input.entityType === "task" &&
-            input.dependsOnDeliverableId !== undefined &&
-            input.dependsOnDeliverableId !== null
-          ) {
-            const wired = addDependency(nextGraph, input.dependsOnDeliverableId, createdId);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          if (
-            input.entityType === "task" &&
-            input.advancesGateId !== undefined &&
-            input.advancesGateId !== null
-          ) {
-            const wired = addAdvances(nextGraph, createdId, input.advancesGateId);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          if (
-            (input.entityType === "task" || input.entityType === "deliverable") &&
-            input.spaceId !== undefined &&
-            input.spaceId !== null
-          ) {
-            const wired = addInSpace(nextGraph, createdId, input.spaceId);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          if (
-            (input.entityType === "task" || input.entityType === "deliverable") &&
-            input.bundleId !== undefined &&
-            input.bundleId !== null
-          ) {
-            const wired = addInBundle(nextGraph, createdId, input.bundleId);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          if (
-            (input.entityType === "task" || input.entityType === "gate") &&
-            input.contactId !== undefined &&
-            input.contactId !== null
-          ) {
-            const wired = addHasContact(nextGraph, createdId, input.contactId, null);
-            if (!wired.ok) {
-              domainErrorMessage = formatDomainError(wired.error);
-              return wired;
-            }
-            nextGraph = wired.value.graph;
-          }
-
-          return ok({ graph: nextGraph, entityId: createdId });
-        },
-        (output) => ({
-          undoLabel: `Create ${trimmedTitle}`,
-          refinement: {
-            summary: `Created ${trimmedTitle}`,
-            targetEntityId: output.entityId,
-            targetEntityType: input.entityType,
-            showDatePresets: false,
-            showNoteAction: false,
-            promotions: [],
-          },
-        }),
-      );
-
-      if (!result.ok) {
-        return {
-          ok: false,
-          message: domainErrorMessage ?? "Could not save item.",
-        };
-      }
-      return { ok: true, entityId: result.output.entityId };
-    },
-    [commitGraphMutation],
-  );
-
   const undoLastAction = useCallback(async (): Promise<boolean> => {
     const snapshot = undoSnapshotRef.current;
     if (snapshot === null) {
@@ -5472,7 +5277,6 @@ export function CasaOpsAppProvider({
       createSpaceEntity,
       createBundleEntity,
       createContactEntity,
-      createFallbackEntity,
       undoLastAction,
       loadSampleHousehold,
       estimateBackupMediaExport,
@@ -5565,7 +5369,6 @@ export function CasaOpsAppProvider({
       createContactEntity,
       createDrawnBlueprintComponent,
       createDrawnBlueprintRoom,
-      createFallbackEntity,
       createFixtureForBlueprintRegion,
       createModal,
       createSpaceEntity,

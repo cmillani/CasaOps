@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  createBundle,
-  createDeliverable,
-  createEmptyGraph,
-  createGate,
-  createSpace,
-  createTask,
-} from "../../domain";
-import { applyRelationshipEdgeBatch } from "./relationshipBatch";
+import { createEmptyGraph } from "../graph";
+import { applyRelationshipEdgeBatch } from "./batch";
+import { createBundle, createDeliverable, createGate, createSpace, createTask } from "./entities";
 
 const NOW = "2026-05-01T10:00:00Z";
 
@@ -66,10 +60,19 @@ describe("applyRelationshipEdgeBatch", () => {
     const graph = buildBatchGraph();
     const res = applyRelationshipEdgeBatch(graph, [
       { kind: "depends_on", fromId: "d_1", toId: "g_1" },
-      { kind: "depends_on", fromId: "g_1", toId: "d_1" }, // cycle!
+      { kind: "depends_on", fromId: "g_1", toId: "d_1" },
     ]);
 
     expect(res.ok).toBe(false);
     expect(graph.edges.depends_on).toHaveLength(0);
+  });
+
+  it("returns ok with addedCount 0 for an empty edge list", () => {
+    const graph = buildBatchGraph();
+    const res = applyRelationshipEdgeBatch(graph, []);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.addedCount).toBe(0);
+    expect(res.value.graph).toBe(graph);
   });
 });

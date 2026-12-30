@@ -10,6 +10,8 @@ import {
   createFirestoreSyncAdapter,
   IndexedDbBlueprintMediaStore,
   type StorageAdapter,
+  type SyncAdapter,
+  type SyncCoordinatorOptions,
 } from "../storage";
 import styles from "./App.module.css";
 import { QuickCaptureDrawer } from "./capture/QuickCaptureDrawer";
@@ -36,7 +38,6 @@ import { SyncModal } from "./shell/SyncModal";
 import { CasaOpsAppProvider } from "./state/CasaOpsAppProvider";
 import { CasaOpsSyncProvider } from "./state/CasaOpsSyncProvider";
 import { type BootStatus, type CasaOpsRuntimeDependencies, useCasaOpsApp } from "./state/context";
-import { resolveLocalhostE2eSyncHarness } from "./state/e2eSyncHarness";
 
 export interface AppProps {
   readonly dependencies?: Partial<CasaOpsRuntimeDependencies>;
@@ -243,17 +244,55 @@ export function App(props?: AppProps): React.JSX.Element {
     };
   }, [activeMediaStore, activeStorage, callerDeps, hasCallerStorage]);
 
-  const e2eHarness = useMemo(
-    () => (callerDeps?.syncAdapter === undefined ? resolveLocalhostE2eSyncHarness() : null),
-    [callerDeps?.syncAdapter],
-  );
+  const hasE2eSyncPreset =
+    (import.meta.env.DEV || import.meta.env.VITE_ENABLE_E2E_HARNESS === "true") &&
+    callerDeps?.syncAdapter === undefined &&
+    typeof window !== "undefined" &&
+    (window as Window & { __CASAOPS_E2E_SYNC_SCENARIO__?: unknown })
+      .__CASAOPS_E2E_SYNC_SCENARIO__ !== undefined;
+
+  const [e2eHarnessState, setE2eHarnessState] = useState<{
+    readonly ready: boolean;
+    readonly harness: {
+      readonly syncAdapter: SyncAdapter;
+      readonly coordinatorOptions?: Partial<SyncCoordinatorOptions>;
+    } | null;
+  }>(() => ({
+    ready: !hasE2eSyncPreset,
+    harness: null,
+  }));
+
+  useEffect(() => {
+    if (!(import.meta.env.DEV || import.meta.env.VITE_ENABLE_E2E_HARNESS === "true")) {
+      return;
+    }
+    if (!hasE2eSyncPreset) {
+      setE2eHarnessState({ ready: true, harness: null });
+      return;
+    }
+    let cancelled = false;
+    void import("./state/e2eSyncHarness").then(({ resolveLocalhostE2eSyncHarness }) => {
+      if (cancelled) {
+        return;
+      }
+      setE2eHarnessState({
+        ready: true,
+        harness: resolveLocalhostE2eSyncHarness(),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasE2eSyncPreset]);
+
+  const e2eHarness = e2eHarnessState.harness;
 
   const defaultSyncAdapter = useMemo(
     () =>
-      callerDeps?.syncAdapter === undefined && e2eHarness === null
+      callerDeps?.syncAdapter === undefined && e2eHarnessState.ready && e2eHarness === null
         ? createFirestoreSyncAdapter()
         : undefined,
-    [callerDeps?.syncAdapter, e2eHarness],
+    [callerDeps?.syncAdapter, e2eHarness, e2eHarnessState.ready],
   );
 
   const resolvedSyncAdapter =
@@ -261,7 +300,7 @@ export function App(props?: AppProps): React.JSX.Element {
   const resolvedSyncCoordinatorOptions =
     callerDeps?.syncCoordinatorOptions ?? e2eHarness?.coordinatorOptions;
 
-  if (resolvedDependencies === null) {
+  if (resolvedDependencies === null || !e2eHarnessState.ready) {
     return <div className={styles.root} />;
   }
 

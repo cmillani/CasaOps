@@ -1,15 +1,6 @@
-import {
-  addAdvances,
-  addDependency,
-  addFulfills,
-  addInBundle,
-  addInSpace,
-  type CasaOpsGraph,
-  type DomainError,
-  type EntityId,
-  ok,
-  type Result,
-} from "../../domain";
+import { ok, type Result } from "../result";
+import type { CasaOpsGraph, DomainError, EntityId } from "../types";
+import { addAdvances, addDependency, addFulfills, addInBundle, addInSpace } from "./edges";
 
 export type BatchRelationshipEdge =
   | { readonly kind: "depends_on"; readonly fromId: EntityId; readonly toId: EntityId }
@@ -19,7 +10,7 @@ export type BatchRelationshipEdge =
   | { readonly kind: "in_bundle"; readonly entityId: EntityId; readonly bundleId: EntityId };
 
 /**
- * Applies a batch of relationship edges sequentially in memory using pure `src/domain/` mutations.
+ * Applies a batch of relationship edges sequentially in memory using pure domain mutations.
  * Returns the first DomainError immediately with zero partial persistence.
  */
 export function applyRelationshipEdgeBatch(

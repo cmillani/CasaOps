@@ -787,31 +787,6 @@ describe("CasaOpsAppProvider", () => {
       ).toBe(true);
       expect(result.current.graph.tasks.task_step?.title).toBe("Mount Ceiling Lights");
 
-      // Fallback capture auto-wiring FULFILLS & IN_SPACE
-      const created = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "task",
-          title: "Buy Dimmer Switch",
-          priority: "P1",
-          executionType: "purchase",
-          fulfillsDeliverableId: "deliv_full",
-          spaceId: "space_1",
-        }),
-      );
-      expect(created.ok).toBe(true);
-      if (created.ok) {
-        expect(
-          result.current.graph.edges.fulfills.some(
-            (e) => e.task_id === created.entityId && e.deliverable_id === "deliv_full",
-          ),
-        ).toBe(true);
-        expect(
-          result.current.graph.edges.in_space.some(
-            (e) => e.entity_id === created.entityId && e.space_id === "space_1",
-          ),
-        ).toBe(true);
-      }
-
       // Take turn clears follow_up_date
       await act(async () => result.current.handOffEntity("task_step"));
       await act(async () =>
@@ -1349,37 +1324,6 @@ describe("CasaOpsAppProvider", () => {
       expect(result.current.graph.gates.gt_1?.title).toBe("New Gate");
       expect(result.current.graph.contacts.ct_1?.name).toBe("New Contact");
 
-      // Create deliverable & gate fallback entities + validation error on blank title
-      const emptyTitle = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "task",
-          title: "   ",
-          priority: "P2",
-        }),
-      );
-      expect(emptyTitle.ok).toBe(false);
-
-      const createdDeliv = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "deliverable",
-          title: "Patio Pergola",
-          priority: "P1",
-          spaceId: "sp_1",
-        }),
-      );
-      expect(createdDeliv.ok).toBe(true);
-
-      const createdGate = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "gate",
-          title: "HOA Review",
-          priority: "P0",
-          ballInCourt: "external",
-          unlockDate: "2026-11-01",
-        }),
-      );
-      expect(createdGate.ok).toBe(true);
-
       // Drawer stack & UI toggles
       act(() => {
         result.current.inspectEntity("sp_1", "contacts");
@@ -1759,10 +1703,8 @@ describe("CasaOpsAppProvider", () => {
       expect(await act(async () => result.current.confirmRestorePreImportBackup())).toBe(false);
       expect(await act(async () => result.current.requestRestorePreImportBackup())).toBe(false);
       const created = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "task",
+        result.current.createSpaceEntity({
           title: "Blocked Write",
-          priority: "P1",
         }),
       );
       expect(created.ok).toBe(false);
@@ -2196,59 +2138,6 @@ describe("CasaOpsAppProvider", () => {
           (e) => e.entity_id === bundleId && e.contact_id === contactId && e.role === "candidate",
         ),
       ).toBe(true);
-
-      // Extended createFallbackEntity: parentGateId
-      const subGate = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "gate",
-          title: "Structural Sign-Off",
-          priority: "P1",
-          parentGateId: "gt_parent",
-          contactId,
-        }),
-      );
-      expect(subGate.ok).toBe(true);
-      if (subGate.ok) {
-        expect(result.current.graph.gates[subGate.entityId]?.parent_id).toBe("gt_parent");
-        expect(
-          result.current.graph.edges.has_contact.some(
-            (e) =>
-              e.entity_id === subGate.entityId && e.contact_id === contactId && e.role === null,
-          ),
-        ).toBe(true);
-      }
-
-      // Extended createFallbackEntity: advancesGateId + dependsOnDeliverableId + contactId
-      const advTask = await act(async () =>
-        result.current.createFallbackEntity({
-          entityType: "task",
-          title: "Scope stone slabs",
-          priority: "P1",
-          executionType: "discovery",
-          advancesGateId: "gt_parent",
-          dependsOnDeliverableId: "dl_counter",
-          contactId,
-        }),
-      );
-      expect(advTask.ok).toBe(true);
-      if (advTask.ok) {
-        expect(
-          result.current.graph.edges.advances.some(
-            (e) => e.task_id === advTask.entityId && e.gate_id === "gt_parent",
-          ),
-        ).toBe(true);
-        expect(
-          result.current.graph.edges.depends_on.some(
-            (e) => e.from_id === "dl_counter" && e.to_id === advTask.entityId,
-          ),
-        ).toBe(true);
-        expect(
-          result.current.graph.edges.has_contact.some(
-            (e) =>
-              e.entity_id === advTask.entityId && e.contact_id === contactId && e.role === null,
-          ),
-        ).toBe(true);
-      }
     });
 
     it("AC-12: deleteEntityWithPolicy prunes deleted_ids from drawer, focusSession, and exploreSession, and reopens entity on Undo if deletion closed the drawer", async () => {
