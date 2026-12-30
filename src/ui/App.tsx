@@ -267,19 +267,27 @@ export function App(props?: AppProps): React.JSX.Element {
       return;
     }
     if (!hasE2eSyncPreset) {
-      setE2eHarnessState({ ready: true, harness: null });
+      setE2eHarnessState((prev) =>
+        prev.ready && prev.harness === null ? prev : { ready: true, harness: null },
+      );
       return;
     }
     let cancelled = false;
-    void import("./state/e2eSyncHarness").then(({ resolveLocalhostE2eSyncHarness }) => {
-      if (cancelled) {
-        return;
-      }
-      setE2eHarnessState({
-        ready: true,
-        harness: resolveLocalhostE2eSyncHarness(),
+    void import("./state/e2eSyncHarness")
+      .then(({ resolveLocalhostE2eSyncHarness }) => {
+        if (cancelled) {
+          return;
+        }
+        setE2eHarnessState({
+          ready: true,
+          harness: resolveLocalhostE2eSyncHarness(),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setE2eHarnessState({ ready: true, harness: null });
+        }
       });
-    });
     return () => {
       cancelled = true;
     };

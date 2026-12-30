@@ -19,6 +19,7 @@ import {
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
 import {
+  buildSpaceTreeOptions,
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
@@ -88,53 +89,10 @@ interface SpaceOption {
 }
 
 function buildIndentedSpaceOptions(graph: CasaOpsGraph): readonly SpaceOption[] {
-  const spaces = Object.values(graph.spaces);
-  const childrenByParent = new Map<EntityId | null, Space[]>();
-  for (const space of spaces) {
-    const parentKey =
-      space.parent_id !== null && getOwnRecordValue(graph.spaces, space.parent_id) !== undefined
-        ? space.parent_id
-        : null;
-    const list = childrenByParent.get(parentKey);
-    if (list !== undefined) {
-      list.push(space);
-    } else {
-      childrenByParent.set(parentKey, [space]);
-    }
-  }
-
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => {
-      const cmp = compareStringsDeterministic(a.title, b.title);
-      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-    });
-  }
-
-  const options: SpaceOption[] = [];
-  const visited = new Set<EntityId>();
-
-  const visit = (parentId: EntityId | null, depth: number) => {
-    const children = childrenByParent.get(parentId);
-    if (children === undefined) {
-      return;
-    }
-    for (const space of children) {
-      if (visited.has(space.id)) {
-        continue;
-      }
-      visited.add(space.id);
-      options.push({
-        id: space.id,
-        title: space.title,
-        depth,
-        fullPath: buildSpaceFullPath(graph, space.id),
-      });
-      visit(space.id, depth + 1);
-    }
-  };
-
-  visit(null, 0);
-  return options;
+  return buildSpaceTreeOptions(graph).map((option) => ({
+    ...option,
+    fullPath: buildSpaceFullPath(graph, option.id),
+  }));
 }
 
 function toggleValue<T extends string>(items: readonly T[], value: T): readonly T[] {

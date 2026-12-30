@@ -3,9 +3,9 @@ import {
   type SnapshotEnvelope,
   type SnapshotMediaEntry,
   type SnapshotMediaMap,
-  validateEntityId,
+  validateSnapshotMediaMap,
 } from "../domain/snapshot";
-import type { CasaOpsGraph, EntityId, FloorPlan, MediaMimeType } from "../domain/types";
+import type { CasaOpsGraph, EntityId, FloorPlan } from "../domain/types";
 import {
   type BlueprintMediaStore,
   type MediaStoreError,
@@ -34,14 +34,6 @@ const BASE64_LOOKUP: ReadonlyMap<number, number> = (() => {
   }
   return map;
 })();
-
-const ALLOWED_MEDIA_ENTRY_FIELDS: ReadonlySet<string> = new Set(["data_base64", "mime", "sha256"]);
-const ALLOWED_MEDIA_MIMES: ReadonlySet<string> = new Set<MediaMimeType>([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-]);
-const SHA256_LOWER_HEX_REGEX = /^[0-9a-f]{64}$/;
 
 // 12 KiB chunk size: divisible by 3 (zero intermediate base64 padding) and safe under JS engine argument limits.
 const BASE64_ENCODE_CHUNK_BYTES = 12 * 1024;
@@ -431,73 +423,15 @@ export async function hydrateImportedMedia(
 function validateStrictBackupMediaMap(
   rawMedia: unknown,
 ): Result<SnapshotMediaMap, { readonly code: "INVALID_BACKUP_MEDIA"; readonly message: string }> {
-  if (!isPlainObject(rawMedia)) {
+  const result = validateSnapshotMediaMap(rawMedia);
+  if (!result.ok) {
     return err({
       code: "INVALID_BACKUP_MEDIA",
-      message: "Backup file must contain a valid top-level media object map.",
+      message:
+        result.error[0]?.message ?? "Backup file must contain a valid top-level media object map.",
     });
   }
-
-  const validated: Record<EntityId, SnapshotMediaEntry> = {};
-
-  for (const mediaId of Object.keys(rawMedia).sort()) {
-    const idRes = validateEntityId(mediaId);
-    if (!idRes.ok || idRes.value !== mediaId) {
-      return err({
-        code: "INVALID_BACKUP_MEDIA",
-        message: `Invalid media identifier "${mediaId}" in backup media section.`,
-      });
-    }
-
-    const rawEntry = rawMedia[mediaId];
-    if (!isPlainObject(rawEntry)) {
-      return err({
-        code: "INVALID_BACKUP_MEDIA",
-        message: `Backup media entry "${mediaId}" must be a non-null JSON object.`,
-      });
-    }
-
-    for (const key of Object.keys(rawEntry)) {
-      if (!ALLOWED_MEDIA_ENTRY_FIELDS.has(key)) {
-        return err({
-          code: "INVALID_BACKUP_MEDIA",
-          message: `Backup media entry "${mediaId}" contains unknown field "${key}".`,
-        });
-      }
-    }
-
-    const mime = rawEntry.mime;
-    if (typeof mime !== "string" || !ALLOWED_MEDIA_MIMES.has(mime)) {
-      return err({
-        code: "INVALID_BACKUP_MEDIA",
-        message: `Backup media entry "${mediaId}" has an unsupported mime type.`,
-      });
-    }
-
-    const sha256 = rawEntry.sha256;
-    if (typeof sha256 !== "string" || !SHA256_LOWER_HEX_REGEX.test(sha256)) {
-      return err({
-        code: "INVALID_BACKUP_MEDIA",
-        message: `Backup media entry "${mediaId}" must have a valid 64-character lowercase hex sha256.`,
-      });
-    }
-
-    const dataBase64 = rawEntry.data_base64;
-    if (typeof dataBase64 !== "string" || dataBase64.trim().length === 0) {
-      return err({
-        code: "INVALID_BACKUP_MEDIA",
-        message: `Backup media entry "${mediaId}" must have a non-empty data_base64 string.`,
-      });
-    }
-
-    setOwnEntry(validated, mediaId, {
-      mime: mime as MediaMimeType,
-      sha256,
-      data_base64: dataBase64,
-    });
-  }
-
-  return ok(validated);
+  return result;
 }
 
 export async function importMediaOnlyFromBackupJson(

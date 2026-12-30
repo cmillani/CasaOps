@@ -120,8 +120,8 @@ GitHub Actions workflows enforce (and local development should run before pushin
   1. Lint & format check: `npm run check` (`biome check .`; auto-fix locally with `npm run check:write`)
   2. Typecheck (including isolated pure domain check `tsconfig.domain.json`): `npm run typecheck` (`tsc --noEmit -p tsconfig.domain.json && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json`)
   3. Unit/component test suite + architectural/design-system boundary tests + coverage threshold enforcement (≥ 90% `src/domain/`, ≥ 80% global): `npm run test:coverage` (`vitest run --coverage`; fast run without coverage via `npm test`)
-  4. Production PWA build verification: `npm run build` (`vite build`, defaulting to `VITE_BASE_PATH=/`; local dev server via `npm run dev`)
-  5. Real-browser UI invariants & WCAG contrast gate (Playwright + `@axe-core/playwright` across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + concurrent fixed overlays): `npm run test:e2e`
+  4. Production PWA build verification: `npm run build` (`vite build`, defaulting to `VITE_BASE_PATH=/`; local dev server via `npm run dev`; E2E preview build enabling localhost sync harness via `npm run build:e2e`)
+  5. Real-browser UI invariants & WCAG contrast gate (Playwright + `@axe-core/playwright` across `360×800` mobile + `1280×800` desktop, `light` + `dark`, populated data + concurrent fixed overlays): `npm run test:e2e` (run after `npm run build:e2e` locally so cloud-sync scenarios have the E2E harness enabled)
 - **On merge to `main` (`.github/workflows/deploy.yml`)**:
   - Run fast verification (`check`, `typecheck`, and `npm run build` with `VITE_BASE_PATH` resolved automatically from `actions/configure-pages`; plus `npm test` on manual `workflow_dispatch`) and automatically deploy the static PWA to **GitHub Pages** (`cancel-in-progress: false`).
 - **Branch protection invariant**:

@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import { type SyncStatus, shouldSuppressLocalBackupNudge } from "../../domain";
 import type { CasaOpsPayloadSummary, MediaExportPlan } from "../../storage";
 import { ProgressSpinner, StageStatusPanel } from "../components/ProgressIndicator";
+import { formatPayloadSummaryWithTotal } from "../format/payloadSummary";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import {
   getUnsavedStateCopy,
@@ -92,22 +93,8 @@ function formatApproxBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function countSummaryEntities(summary: CasaOpsPayloadSummary): number {
-  return (
-    summary.spaces +
-    summary.gates +
-    summary.deliverables +
-    summary.tasks +
-    summary.bundles +
-    summary.contacts
-  );
-}
-
 function formatSummaryBreakdown(summary: CasaOpsPayloadSummary): string {
-  const total = countSummaryEntities(summary);
-  const other = total - (summary.tasks + summary.spaces + summary.contacts);
-  const parts = `${summary.tasks} tasks, ${summary.spaces} spaces, ${summary.contacts} contacts${other > 0 ? `, ${other} other` : ""}`;
-  return `${total} ${total === 1 ? "item" : "items"} (${parts})`;
+  return formatPayloadSummaryWithTotal(summary, "parentheses", { singularize: false });
 }
 
 function formatDateShort(isoTimestamp: string): string {

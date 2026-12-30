@@ -618,15 +618,18 @@ function getBoundRoomRegionsOnFloor(
   return rooms;
 }
 
-function findSmallestContainingRoom(
-  rooms: readonly (Region & { readonly bound_entity_id: EntityId })[],
-  centroid: NormalizedPoint,
-): (Region & { readonly bound_entity_id: EntityId }) | undefined {
-  let bestRoom: (Region & { readonly bound_entity_id: EntityId }) | undefined;
+/**
+ * Returns the smallest-area room region containing the given point (deterministic ID tie-break).
+ */
+export function findSmallestContainingRoomRegion<T extends Pick<Region, "id" | "polygon">>(
+  rooms: readonly T[],
+  point: NormalizedPoint,
+): T | undefined {
+  let bestRoom: T | undefined;
   let bestArea = Number.POSITIVE_INFINITY;
 
   for (const room of rooms) {
-    if (!pointInPolygon(centroid, room.polygon)) {
+    if (!pointInPolygon(point, room.polygon)) {
       continue;
     }
     const area = polygonArea(room.polygon);
@@ -641,6 +644,13 @@ function findSmallestContainingRoom(
   }
 
   return bestRoom;
+}
+
+function findSmallestContainingRoom(
+  rooms: readonly (Region & { readonly bound_entity_id: EntityId })[],
+  centroid: NormalizedPoint,
+): (Region & { readonly bound_entity_id: EntityId }) | undefined {
+  return findSmallestContainingRoomRegion(rooms, centroid);
 }
 
 export function resolveFixtureSpace(

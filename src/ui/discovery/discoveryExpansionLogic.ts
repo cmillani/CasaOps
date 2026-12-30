@@ -4,6 +4,7 @@ import {
   addHasContact,
   addInBundle,
   addInSpace,
+  addIsoDays,
   type CandidateEdgeCheck,
   type CasaOpsGraph,
   checkCandidateEdge,
@@ -1406,16 +1407,7 @@ export function countCollapsedNonDefaultFields(
 }
 
 export function addDaysToIsoDate(baseDate: IsoDate, deltaDays: number): IsoDate {
-  const parts = baseDate.split("-");
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  const utc = Date.UTC(year, month - 1, day + deltaDays);
-  const date = new Date(utc);
-  const yyyy = String(date.getUTCFullYear()).padStart(4, "0");
-  const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(date.getUTCDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+  return validateIsoDate(baseDate).ok ? addIsoDays(baseDate, deltaDays) : baseDate;
 }
 
 export function formatDiscoveryDomainError(error: DomainError): string {

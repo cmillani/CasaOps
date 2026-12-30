@@ -3,8 +3,8 @@ import type React from "react";
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  buildSpaceTreeOptions,
   type CandidateEdgeCheck,
-  type CasaOpsGraph,
   type CycleDiagnostic,
   checkCandidateEdge,
   type EntityId,
@@ -93,49 +93,7 @@ const MODE_TITLES: Record<RelationshipPickerMode, string> = {
 const DISCOVERY_PARENT_EXPLANATION =
   "Research tasks expand into follow-up work instead of subtasks.";
 
-function buildOrderedSpaces(
-  graph: CasaOpsGraph,
-): readonly { readonly id: EntityId; readonly title: string; readonly depth: number }[] {
-  const childrenByParent = new Map<EntityId | null, EntityId[]>();
-  const allSpaces = Object.values(graph.spaces).sort((a, b) => a.title.localeCompare(b.title));
-
-  for (const space of allSpaces) {
-    const parentKey =
-      space.parent_id !== null && Object.hasOwn(graph.spaces, space.parent_id)
-        ? space.parent_id
-        : null;
-    const list = childrenByParent.get(parentKey);
-    if (list !== undefined) {
-      list.push(space.id);
-    } else {
-      childrenByParent.set(parentKey, [space.id]);
-    }
-  }
-
-  const ordered: { readonly id: EntityId; readonly title: string; readonly depth: number }[] = [];
-  const visited = new Set<EntityId>();
-
-  const visit = (parentId: EntityId | null, depth: number) => {
-    const children = childrenByParent.get(parentId) ?? [];
-    for (const spaceId of children) {
-      if (visited.has(spaceId)) continue;
-      visited.add(spaceId);
-      const space = graph.spaces[spaceId];
-      if (space === undefined) continue;
-      ordered.push({ id: space.id, title: space.title, depth });
-      visit(space.id, depth + 1);
-    }
-  };
-
-  visit(null, 0);
-  // Include any orphaned spaces safely
-  for (const space of allSpaces) {
-    if (!visited.has(space.id)) {
-      ordered.push({ id: space.id, title: space.title, depth: 0 });
-    }
-  }
-  return ordered;
-}
+const buildOrderedSpaces = buildSpaceTreeOptions;
 
 function mapCheckToCandidateState(
   check: CandidateEdgeCheck,

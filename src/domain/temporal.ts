@@ -239,6 +239,21 @@ export function compareIsoDates(a: IsoDate, b: IsoDate): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * Parses a validated YYYY-MM-DD ISO date string into UTC midnight milliseconds,
+ * returning null if the string is not a valid Gregorian calendar date.
+ */
+export function parseIsoDateUtcMs(date: IsoDate): number | null {
+  const validated = validateIsoDate(date);
+  if (!validated.ok) {
+    return null;
+  }
+  const year = Number(validated.value.slice(0, 4));
+  const month = Number(validated.value.slice(5, 7));
+  const day = Number(validated.value.slice(8, 10));
+  return Date.UTC(year, month - 1, day);
+}
+
 export function addIsoDays(date: IsoDate, days: number): IsoDate {
   const validated = validateIsoDate(date);
   if (!validated.ok) {

@@ -4,10 +4,9 @@ import {
   type EntityId,
   type Fixture,
   type FloorPlan,
+  findSmallestContainingRoomRegion,
   getOwnRecordValue,
   type Priority,
-  pointInPolygon,
-  polygonArea,
   polygonCentroid,
   type Region,
   type RegionRollup,
@@ -83,14 +82,7 @@ function findContainingRoomLabel(
   if (centroid === null) {
     return undefined;
   }
-  const matches = roomRegions
-    .filter((room) => pointInPolygon(centroid, room.polygon))
-    .map((room) => ({ room, area: polygonArea(room.polygon) }))
-    .sort((a, b) => {
-      const diff = a.area - b.area;
-      return Math.abs(diff) > 1e-12 ? diff : a.room.id.localeCompare(b.room.id);
-    });
-  return matches[0]?.room.label;
+  return findSmallestContainingRoomRegion(roomRegions, centroid)?.label;
 }
 
 export function BlueprintRegionList({

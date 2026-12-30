@@ -683,13 +683,14 @@ describe("buildCalendarViewModel", () => {
       "t-yard-clash",
     ]);
 
-    // bundle_id: matches fulfilled deliverable's bundle and Gate via DEPENDS_ON dependent (d-roof -> g-roof)
+    // bundle_id: matches fulfilled deliverable's bundle and Gate via DEPENDS_ON dependent / sub-gate (d-roof -> g-roof, g-sub-kitchen -> g-umbrella)
     const byBundle = buildCalendarViewModel(graph, derived, {
       today: TODAY,
       filters: { bundle_id: "b-plumbing" },
     });
     expect(byBundle.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
       "g-sub-kitchen",
+      "g-umbrella",
       "t-via-deliv",
     ]);
 
@@ -761,6 +762,35 @@ describe("buildCalendarViewModel", () => {
     expect(byConflicts.total_conflict_count).toBe(2);
     expect(byConflicts.total_unfiltered_dated_count).toBe(10);
     expect(byConflicts.total_matching_dated_count).toBe(2);
+
+    // Unknown space_id must remain an active filter returning zero cards (not silently disabled)
+    const byUnknownSpace = buildCalendarViewModel(graph, derived, {
+      today: TODAY,
+      filters: { space_id: "sp-does-not-exist" },
+    });
+    expect(byUnknownSpace.days.flatMap((d) => d.cards.map((c) => c.entity_id))).toEqual([]);
+
+    // Umbrella gate contact inheritance: sub-gate inherits non-rejected contact from parent umbrella gate
+    const graphWithUmbrellaContact: CasaOpsGraph = {
+      ...graph,
+      edges: {
+        ...graph.edges,
+        has_contact: [
+          ...graph.edges.has_contact,
+          { entity_id: "g-umbrella", contact_id: "c-roofer", role: null },
+        ],
+      },
+    };
+    const derivedUmbrella = deriveOrThrow(graphWithUmbrellaContact, TODAY);
+    const byUmbrellaContact = buildCalendarViewModel(graphWithUmbrellaContact, derivedUmbrella, {
+      today: TODAY,
+      filters: { contact_id: "c-roofer" },
+    });
+    expect(byUmbrellaContact.days.flatMap((d) => d.cards.map((c) => c.entity_id)).sort()).toEqual([
+      "g-roof",
+      "g-sub-kitchen",
+      "g-umbrella",
+    ]);
   });
 
   it("excludes direct has_contact edges with role 'rejected' from contact_id filtering", () => {

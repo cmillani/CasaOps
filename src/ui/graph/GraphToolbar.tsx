@@ -1,6 +1,12 @@
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
-import type { CasaOpsGraph, DerivedGraphState, EntityId, EntityType } from "../../domain";
+import {
+  buildSpaceTreeOptions,
+  type CasaOpsGraph,
+  type DerivedGraphState,
+  type EntityId,
+  type EntityType,
+} from "../../domain";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import styles from "./GraphCanvas.module.css";
 import type {
@@ -40,12 +46,6 @@ interface FocusOption {
   readonly entityType: EntityType;
 }
 
-interface IndentedSpaceOption {
-  readonly id: EntityId;
-  readonly title: string;
-  readonly depth: number;
-}
-
 function compareStrings(a: string, b: string): number {
   if (a === b) {
     return 0;
@@ -60,53 +60,7 @@ function toggleId(ids: readonly EntityId[], id: EntityId): readonly EntityId[] {
   return [...ids, id];
 }
 
-export function buildIndentedSpaceOptions(graph: CasaOpsGraph): readonly IndentedSpaceOption[] {
-  const spaces = Object.values(graph.spaces);
-  const childrenByParent = new Map<EntityId | null, typeof spaces>();
-
-  for (const space of spaces) {
-    const parentKey =
-      space.parent_id !== null && Object.hasOwn(graph.spaces, space.parent_id)
-        ? space.parent_id
-        : null;
-    const bucket = childrenByParent.get(parentKey);
-    if (bucket !== undefined) {
-      bucket.push(space);
-    } else {
-      childrenByParent.set(parentKey, [space]);
-    }
-  }
-
-  for (const bucket of childrenByParent.values()) {
-    bucket.sort(
-      (a, b) =>
-        compareStrings(a.title.toLowerCase(), b.title.toLowerCase()) || compareStrings(a.id, b.id),
-    );
-  }
-
-  const result: IndentedSpaceOption[] = [];
-  const visited = new Set<EntityId>();
-
-  const walk = (parentId: EntityId | null, depth: number): void => {
-    for (const space of childrenByParent.get(parentId) ?? []) {
-      if (visited.has(space.id)) {
-        continue;
-      }
-      visited.add(space.id);
-      result.push({ id: space.id, title: space.title, depth });
-      walk(space.id, depth + 1);
-    }
-  };
-
-  walk(null, 0);
-  for (const space of spaces) {
-    if (!visited.has(space.id)) {
-      visited.add(space.id);
-      result.push({ id: space.id, title: space.title, depth: 0 });
-    }
-  }
-  return result;
-}
+export const buildIndentedSpaceOptions = buildSpaceTreeOptions;
 
 function buildSingleFocusSummary(
   focusHighlight: FocusHighlight,

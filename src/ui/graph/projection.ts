@@ -3,24 +3,27 @@ import {
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
+  createFilterMatchIndex,
   type DerivedBlockableBase,
   type DerivedGraphState,
   type EntityId,
   type ExecutionType,
+  expandSpaceFilterIds,
   getNodeLineage,
   getOwnRecordValue,
   type IsoDate,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
   type Priority,
+  parseIsoDateUtcMs,
   type Space,
 } from "../../domain";
+import { formatShortDate } from "../format/dates";
 import {
   countActiveGraphScopeFilters,
-  expandSpaceIds,
   getDeferredConflictCount,
   getDerivedBlockable,
-  matchesBundleSet,
-  matchesContactSet,
-  matchesSpaceSet,
   resolveGateChainIds,
   resolveGroupInfo,
   resolveGroupMemberIds,
@@ -48,58 +51,7 @@ export interface ClassifiedNodeState {
   readonly deferredConflictCount: number;
 }
 
-const MONTH_ABBR = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
 const MAX_CONTACT_NAME_LENGTH = 22;
-
-function parseIsoDateUtcMs(isoDate: IsoDate): number | null {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return null;
-  }
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  if (
-    !Number.isInteger(year) ||
-    !Number.isInteger(month) ||
-    !Number.isInteger(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return null;
-  }
-  return Date.UTC(year, month - 1, day);
-}
-
-function formatShortDate(isoDate: IsoDate): string {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  const monthIndex = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
-  const monthName = MONTH_ABBR[monthIndex];
-  if (monthName === undefined || !Number.isInteger(day)) {
-    return isoDate;
-  }
-  return `${monthName} ${day}`;
-}
 
 function computeOverdueDays(followUpDate: IsoDate, today: IsoDate): number {
   const fromMs = parseIsoDateUtcMs(followUpDate);
@@ -1074,7 +1026,8 @@ export function projectGraphCanvas(
       inScopeSet.add(id);
     }
   } else {
-    const expandedSpaces = expandSpaceIds(filters.spaceIds, graph);
+    const filterIndex = createFilterMatchIndex(graph);
+    const expandedSpaces = expandSpaceFilterIds(graph, filters.spaceIds, filterIndex);
     const bundleSet = new Set<EntityId>(filters.bundleIds);
     const contactSet = new Set<EntityId>(filters.contactIds);
     const gateChainSet = resolveGateChainIds(filters.gateIds, graph, derived, filters.showResolved);
@@ -1085,20 +1038,23 @@ export function projectGraphCanvas(
     for (const id of baseVisibleSet) {
       if (
         filters.spaceIds.length > 0 &&
-        !matchesSpaceSet(id, expandedSpaces, graph, new Set(), spaceMemo)
+        !matchesSpaceFilter(filterIndex, id, expandedSpaces, spaceMemo)
       ) {
         continue;
       }
       if (
         filters.bundleIds.length > 0 &&
-        !matchesBundleSet(id, bundleSet, graph, new Set(), bundleMemo)
+        !matchesBundleFilter(filterIndex, id, bundleSet, bundleMemo)
       ) {
         continue;
       }
       if (filters.gateIds.length > 0 && !gateChainSet.has(id)) {
         continue;
       }
-      if (filters.contactIds.length > 0 && !matchesContactSet(id, contactSet, graph, derived)) {
+      if (
+        filters.contactIds.length > 0 &&
+        !matchesContactFilter(filterIndex, derived, id, contactSet)
+      ) {
         continue;
       }
       inScopeSet.add(id);

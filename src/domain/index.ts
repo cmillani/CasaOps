@@ -46,12 +46,20 @@ export {
   type ScheduleDateConflict,
 } from "./calendar";
 export {
+  buildSpaceTreeOptions,
   computeAllTaskContactFallbacks,
   computeTaskContactFallback,
+  createFilterMatchIndex,
   deriveGraphState,
+  expandSpaceFilterIds,
+  type FilterMatchIndex,
   getContactAggregatedTimeline,
   getNodeLineage,
   getTaskInheritedSpaceSpecs,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
+  type SpaceTreeOption,
   sortActionableNow,
 } from "./derive";
 export {
@@ -173,6 +181,7 @@ export {
   type StructuredPayloadValidator,
   validateEntityId,
   validateSnapshotEnvelope,
+  validateSnapshotMediaMap,
   validateStructuredSnapshotEnvelope,
   validateTypedSnapshotEnvelope,
 } from "./snapshot";
@@ -212,7 +221,13 @@ export {
   shouldSuppressLocalBackupNudge,
   validateSyncWatermark,
 } from "./syncState";
-export { addIsoDays, validateHttpUrl, validateIsoDate, validateIsoTimestamp } from "./temporal";
+export {
+  addIsoDays,
+  parseIsoDateUtcMs,
+  validateHttpUrl,
+  validateIsoDate,
+  validateIsoTimestamp,
+} from "./temporal";
 export type * from "./types";
 export {
   createGraphPayloadValidator,

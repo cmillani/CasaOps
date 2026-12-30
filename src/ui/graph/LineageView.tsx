@@ -4,15 +4,20 @@ import {
   type CasaOpsGraph,
   compareIds,
   compareStringsDeterministic,
+  createFilterMatchIndex,
   type DerivedBlockableBase,
   type DerivedGraphState,
   type EntityId,
+  expandSpaceFilterIds,
   getNodeLineage,
   getOwnRecordValue,
   type IsoDate,
+  matchesBundleFilter,
+  matchesSpaceFilter,
   type Priority,
+  parseIsoDateUtcMs,
 } from "../../domain";
-import { expandSpaceIds, matchesBundleSet, matchesSpaceSet } from "./filters";
+import { formatShortDate } from "../format/dates";
 import { computeFocusHighlight } from "./focus";
 import styles from "./LineageView.module.css";
 import { projectGraphCanvas } from "./projection";
@@ -62,21 +67,6 @@ interface GroupTarget {
   readonly title: string;
 }
 
-const MONTH_ABBR = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
 const PRIORITY_RANK: Readonly<Record<Priority, number>> = {
   P0: 0,
   P1: 1,
@@ -94,41 +84,6 @@ const ALL_VISIBLE_FILTERS: GraphFilterState = {
   showStandalone: true,
   highlightBottlenecks: false,
 };
-
-function parseIsoDateUtcMs(isoDate: IsoDate): number | null {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return null;
-  }
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  const day = Number(parts[2]);
-  if (
-    !Number.isInteger(year) ||
-    !Number.isInteger(month) ||
-    !Number.isInteger(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return null;
-  }
-  return Date.UTC(year, month - 1, day);
-}
-
-function formatShortDate(isoDate: IsoDate): string {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) {
-    return isoDate;
-  }
-  const monthName = MONTH_ABBR[Number(parts[1]) - 1];
-  const day = Number(parts[2]);
-  if (monthName === undefined || !Number.isInteger(day)) {
-    return isoDate;
-  }
-  return `${monthName} ${day}`;
-}
 
 function formatDaysUntil(today: IsoDate, targetDate: IsoDate): string {
   const fromMs = parseIsoDateUtcMs(today);
@@ -547,22 +502,27 @@ export function LineageView(props: LineageViewProps): React.JSX.Element {
 
   // Space & Bundle membership helper for Focus… bottom sheet filtering (canonical parity with Map)
   const nodeMatchesSheetFilters = useMemo(() => {
-    const expandedSpaces = sheetSpaceId !== "" ? expandSpaceIds([sheetSpaceId], graph) : null;
+    const filterIndex =
+      sheetSpaceId !== "" || sheetBundleId !== "" ? createFilterMatchIndex(graph) : null;
+    const expandedSpaces =
+      sheetSpaceId !== "" && filterIndex !== null
+        ? expandSpaceFilterIds(graph, [sheetSpaceId], filterIndex)
+        : null;
     const bundleSet = sheetBundleId !== "" ? new Set<EntityId>([sheetBundleId]) : null;
     const spaceMemo = new Map<EntityId, boolean>();
     const bundleMemo = new Map<EntityId, boolean>();
 
     return (node: GraphNodeViewModel): boolean => {
+      if (filterIndex === null) {
+        return true;
+      }
       if (
         expandedSpaces !== null &&
-        !matchesSpaceSet(node.id, expandedSpaces, graph, new Set(), spaceMemo)
+        !matchesSpaceFilter(filterIndex, node.id, expandedSpaces, spaceMemo)
       ) {
         return false;
       }
-      if (
-        bundleSet !== null &&
-        !matchesBundleSet(node.id, bundleSet, graph, new Set(), bundleMemo)
-      ) {
+      if (bundleSet !== null && !matchesBundleFilter(filterIndex, node.id, bundleSet, bundleMemo)) {
         return false;
       }
       return true;

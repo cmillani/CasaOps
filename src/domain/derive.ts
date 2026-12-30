@@ -49,6 +49,16 @@ export function deriveGraphState(
 }
 
 export {
+  buildSpaceTreeOptions,
+  createFilterMatchIndex,
+  expandSpaceFilterIds,
+  type FilterMatchIndex,
+  matchesBundleFilter,
+  matchesContactFilter,
+  matchesSpaceFilter,
+  type SpaceTreeOption,
+} from "./derive/filterMatching";
+export {
   computeAllTaskContactFallbacks,
   computeTaskContactFallback,
   getContactAggregatedTimeline,

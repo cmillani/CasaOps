@@ -3,10 +3,10 @@ import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type BundleKind,
+  buildSpaceTreeOptions,
   type CasaOpsGraph,
   type EntityId,
   getEntityTitle,
-  type Space,
 } from "../../domain";
 import { BUNDLE_CONTACT_ROLE_LABELS, BUNDLE_KIND_LABELS } from "../format/labels";
 import { type CreateEntityModalState, useCasaOpsApp } from "../state/context";
@@ -23,45 +23,10 @@ interface IndentedSpaceOption {
 }
 
 function buildIndentedSpaceOptions(graph: CasaOpsGraph): readonly IndentedSpaceOption[] {
-  const childrenByParent = new Map<EntityId | null, Space[]>();
-  for (const space of Object.values(graph.spaces)) {
-    const parentKey =
-      space.parent_id !== null && graph.spaces[space.parent_id] !== undefined
-        ? space.parent_id
-        : null;
-    const list = childrenByParent.get(parentKey);
-    if (list !== undefined) {
-      list.push(space);
-    } else {
-      childrenByParent.set(parentKey, [space]);
-    }
-  }
-
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => a.title.localeCompare(b.title));
-  }
-
-  const options: IndentedSpaceOption[] = [];
-  const visited = new Set<EntityId>();
-
-  const walk = (parentId: EntityId | null, depth: number) => {
-    const children = childrenByParent.get(parentId) ?? [];
-    for (const space of children) {
-      if (visited.has(space.id)) {
-        continue;
-      }
-      visited.add(space.id);
-      const prefix = depth === 0 ? "" : `${"\u00A0\u00A0".repeat(depth)}↳ `;
-      options.push({
-        id: space.id,
-        label: `${prefix}${space.title}`,
-      });
-      walk(space.id, depth + 1);
-    }
-  };
-
-  walk(null, 0);
-  return options;
+  return buildSpaceTreeOptions(graph).map((option) => ({
+    id: option.id,
+    label: `${option.depth === 0 ? "" : `${"\u00A0\u00A0".repeat(option.depth)}↳ `}${option.title}`,
+  }));
 }
 
 export function EntityCreateModals(): React.JSX.Element | null {
