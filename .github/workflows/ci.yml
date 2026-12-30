@@ -36,7 +36,7 @@ jobs:
 
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
           HEAD_SHA="${{ github.event.pull_request.head.sha }}"
-          CHANGED_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          CHANGED_FILES=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
 
           if [ -z "$CHANGED_FILES" ]; then
             echo "run_e2e=true" >> "$GITHUB_OUTPUT"
