@@ -74,6 +74,12 @@ jobs:
       - name: Lint and format check (Biome)
         run: npm run check
 
+      - name: Dead-code and unused-export check (Knip)
+        run: npm run check:deadcode
+
+      - name: Copy-paste duplication check (jscpd)
+        run: npm run check:duplication
+
       - name: Typecheck (domain, app, node)
         run: npm run typecheck
 
@@ -82,6 +88,9 @@ jobs:
 
       - name: Production PWA build
         run: npm run build
+
+      - name: Production bundle hygiene check
+        run: npm run check:prod-bundle
 
   build-and-e2e:
     name: Real-Browser UI Invariants (Playwright ${{ matrix.shard }}/2)

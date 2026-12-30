@@ -221,59 +221,6 @@ export function resolveGroupInfo(
   return null;
 }
 
-export function expandSpaceIds(
-  spaceIds: readonly EntityId[],
-  graph: CasaOpsGraph,
-): ReadonlySet<EntityId> {
-  return expandSpaceFilterIds(graph, spaceIds);
-}
-
-export function matchesSpaceSet(
-  entityId: EntityId,
-  expandedSpaces: ReadonlySet<EntityId>,
-  graph: CasaOpsGraph,
-  _visiting: Set<EntityId> = new Set(),
-  memo: Map<EntityId, boolean> = new Map(),
-): boolean {
-  if (expandedSpaces.size === 0) {
-    return false;
-  }
-  const cached = memo.get(entityId);
-  if (cached !== undefined) {
-    return cached;
-  }
-  return matchesSpaceFilter(createFilterMatchIndex(graph), entityId, expandedSpaces, memo);
-}
-
-export function matchesBundleSet(
-  entityId: EntityId,
-  bundleSet: ReadonlySet<EntityId>,
-  graph: CasaOpsGraph,
-  _visiting: Set<EntityId> = new Set(),
-  memo: Map<EntityId, boolean> = new Map(),
-): boolean {
-  if (bundleSet.size === 0) {
-    return false;
-  }
-  const cached = memo.get(entityId);
-  if (cached !== undefined) {
-    return cached;
-  }
-  return matchesBundleFilter(createFilterMatchIndex(graph), entityId, bundleSet, memo);
-}
-
-export function matchesContactSet(
-  entityId: EntityId,
-  contactSet: ReadonlySet<EntityId>,
-  graph: CasaOpsGraph,
-  derived: DerivedGraphState,
-): boolean {
-  if (contactSet.size === 0) {
-    return false;
-  }
-  return matchesContactFilter(createFilterMatchIndex(graph), derived, entityId, contactSet);
-}
-
 export function resolveGateChainIds(
   gateIds: readonly EntityId[],
   graph: CasaOpsGraph,

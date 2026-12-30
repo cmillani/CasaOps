@@ -237,7 +237,7 @@ export function readSpaceViewMode(): SpaceViewMode {
   return "list";
 }
 
-export function writeSpaceViewMode(mode: SpaceViewMode): void {
+function writeSpaceViewMode(mode: SpaceViewMode): void {
   if (typeof window === "undefined") {
     return;
   }

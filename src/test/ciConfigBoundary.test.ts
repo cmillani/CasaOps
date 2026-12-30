@@ -57,4 +57,11 @@ describe("CI & deploy workflow guardrails", () => {
     expect(deployYml).toMatch(/group:\s*pages/);
     expect(deployYml).toMatch(/cancel-in-progress:\s*false/);
   });
+
+  it("wires dead-code, duplication, and production bundle hygiene guardrails into ci.yml", () => {
+    const ciYml = readRepoFile(".github/workflows/ci.yml");
+    expect(ciYml).toContain("npm run check:deadcode");
+    expect(ciYml).toContain("npm run check:duplication");
+    expect(ciYml).toContain("npm run check:prod-bundle");
+  });
 });

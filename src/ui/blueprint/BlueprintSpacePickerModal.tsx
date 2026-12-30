@@ -14,7 +14,7 @@ import styles from "./BlueprintSpacePickerModal.module.css";
  * Filters and deterministically sorts spaces for blueprint room/component pickers,
  * prioritizing an exact normalized match to `targetLabel` when provided.
  */
-export function sortSpacesForBlueprintPicker(
+function sortSpacesForBlueprintPicker(
   spaces: readonly Space[],
   targetLabel: string,
   query: string,

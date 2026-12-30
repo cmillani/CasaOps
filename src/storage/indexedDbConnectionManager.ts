@@ -4,7 +4,7 @@ export const CASAOPS_DB_NAME = "casaops";
 export const CASAOPS_DB_VERSION = 2;
 export const STORE_SNAPSHOTS = "snapshots";
 export const STORE_META = "meta";
-export const STORE_ATTACHMENTS = "attachments";
+const STORE_ATTACHMENTS = "attachments";
 export const STORE_MEDIA = "media";
 
 export function isPositiveSafeInteger(value: unknown): value is number {

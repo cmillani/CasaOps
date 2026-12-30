@@ -24,7 +24,7 @@ export interface CaptureContextChip {
   readonly onRemove: () => void;
 }
 
-export function getCaptureEntityStatusLabel(
+function getCaptureEntityStatusLabel(
   graph: CasaOpsGraph,
   entityType: "gate" | "deliverable" | "task",
   id: EntityId,
