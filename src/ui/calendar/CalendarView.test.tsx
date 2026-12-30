@@ -85,6 +85,9 @@ function renderCalendarView(
   const inspectEntity = vi.fn();
   const navigateToGraph = vi.fn();
   const completeOrUnlock = vi.fn().mockResolvedValue(true);
+  const completeRecurringTask = vi.fn().mockResolvedValue({ ok: true, output: {} });
+  const skipRecurringTask = vi.fn().mockResolvedValue({ ok: true, output: {} });
+  const requestDeferEntity = vi.fn().mockResolvedValue(true);
 
   const ctx = {
     graph,
@@ -93,6 +96,9 @@ function renderCalendarView(
     inspectEntity,
     navigateToGraph,
     completeOrUnlock,
+    completeRecurringTask,
+    skipRecurringTask,
+    requestDeferEntity,
   } as unknown as CasaOpsAppContextValue;
 
   const props: CalendarViewProps = {
@@ -119,6 +125,9 @@ function renderCalendarView(
     inspectEntity,
     navigateToGraph,
     completeOrUnlock,
+    completeRecurringTask,
+    skipRecurringTask,
+    requestDeferEntity,
   };
 }
 
@@ -565,5 +574,86 @@ describe("CalendarView", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Calendar filters" })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(filterTrigger);
+  });
+
+  it("wires recurring Mark done (viewDateOnToast: true), Skip cycle, Pause routine, coalesced popover, and Show completed Routine done cards (AC-7)", async () => {
+    const base = createEmptyGraph();
+    const graph: CasaOpsGraph = {
+      ...base,
+      tasks: {
+        tSched: makeTask("tSched", "Flush tankless water heater", {
+          scheduled_date: "2026-05-12",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        }),
+        tCoalesced: makeTask("tCoalesced", "Service lawn mower", {
+          scheduled_date: "2026-05-13",
+          follow_up_date: "2026-05-13",
+          ball_in_court: "external",
+          recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+        }),
+      },
+      timeline: [
+        {
+          id: "tl_done_occ",
+          entity_id: "tSched",
+          kind: "system",
+          created_at: "2026-05-14T10:00:00Z",
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-05-14",
+            previous_scheduled_date: "2026-05-14",
+            next_scheduled_date: "2026-11-14",
+            note: "Descaled heat exchanger",
+          },
+        },
+      ],
+    };
+
+    const { completeRecurringTask, skipRecurringTask, requestDeferEntity, props } =
+      renderCalendarView(graph, {
+        today: "2026-05-12",
+        windowStart: "2026-05-12",
+        isDesktop: true,
+      });
+
+    // Scheduled-only recurring card: Mark done calls completeRecurringTask with viewDateOnToast: true
+    fireEvent.click(screen.getByRole("button", { name: "Mark Flush tankless water heater done" }));
+    await waitFor(() => {
+      expect(completeRecurringTask).toHaveBeenCalledWith("tSched", { viewDateOnToast: true });
+    });
+
+    // Open Reschedule on scheduled recurring card -> Skip cycle & Pause routine wired cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Reschedule Flush tankless water heater" }));
+    fireEvent.click(screen.getByRole("button", { name: /Skip cycle \(→ Nov 12\)/i }));
+    await waitFor(() => {
+      expect(skipRecurringTask).toHaveBeenCalledWith("tSched");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reschedule Flush tankless water heater" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause routine" }));
+    await waitFor(() => {
+      expect(requestDeferEntity).toHaveBeenCalledWith("tSched");
+    });
+
+    // Coalesced recurring card: Actions opens 2-option popover
+    completeRecurringTask.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Service lawn mower" }));
+    fireEvent.click(screen.getByRole("button", { name: /Mark done → Jun 12/i }));
+    await waitFor(() => {
+      expect(completeRecurringTask).toHaveBeenCalledWith("tCoalesced", { viewDateOnToast: true });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Service lawn mower" }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear check-in only/i }));
+    await waitFor(() => {
+      expect(props.onClearCheckIn).toHaveBeenCalled();
+    });
+
+    // Show completed reveals muted Routine done historical occurrence card on May 14
+    fireEvent.click(screen.getByRole("button", { name: /Filter/i }));
+    fireEvent.click(screen.getByLabelText("Show completed"));
+    const may14Col = screen.getByRole("region", { name: "Thu · May 14" });
+    expect(within(may14Col).getByText("Routine done")).toBeInTheDocument();
+    expect(within(may14Col).getByText("Flush tankless water heater")).toBeInTheDocument();
   });
 });

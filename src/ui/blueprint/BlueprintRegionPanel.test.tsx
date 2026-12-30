@@ -569,4 +569,72 @@ describe("BlueprintRegionPanel (AC-6, AC-7, AC-10)", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).not.toHaveBeenCalled();
   });
+
+  it("renders calm maintenance badge on component regions with overdue vs due recurring maintenance (AC-5)", () => {
+    const ctx: MutationContext = { now: NOW, nextId: () => "rec_id" };
+    let graph = buildBlueprintTestGraph();
+
+    // Initially Fridge has no recurring tasks -> no maintenance badge
+    const initialProps = makeDefaultProps(graph, { selectedRegionId: "reg_fridge" });
+    const { rerender } = render(<BlueprintRegionPanel {...initialProps} />);
+    expect(screen.queryByText(/maintenance (due|overdue)/i)).not.toBeInTheDocument();
+
+    // Add a due-today recurring task targeting Fridge -> "1 maintenance due" (due tone)
+    graph = unwrap(
+      createTask(
+        graph,
+        {
+          id: "task_fridge_due",
+          title: "Wipe fridge door gaskets",
+          scheduled_date: TODAY,
+          recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+        },
+        ctx,
+      ),
+    ).graph;
+    graph = unwrap(addTargets(graph, "task_fridge_due", "fix_fridge")).graph;
+
+    rerender(
+      <BlueprintRegionPanel {...makeDefaultProps(graph, { selectedRegionId: "reg_fridge" })} />,
+    );
+    const dueBadge = screen.getByText("1 maintenance due");
+    expect(dueBadge.closest("[data-maintenance-tone]")).toHaveAttribute(
+      "data-maintenance-tone",
+      "due",
+    );
+
+    // Add an overdue recurring task targeting Fridge -> "1 maintenance overdue" (overdue tone)
+    graph = unwrap(
+      createTask(
+        graph,
+        {
+          id: "task_fridge_overdue",
+          title: "Replace fridge water filter",
+          scheduled_date: "2026-05-25",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        },
+        ctx,
+      ),
+    ).graph;
+    graph = unwrap(addTargets(graph, "task_fridge_overdue", "fix_fridge")).graph;
+
+    const onCompleteRecurring = vi.fn();
+    const overdueProps = makeDefaultProps(graph, {
+      selectedRegionId: "reg_fridge",
+      onCompleteRecurring,
+    });
+    rerender(<BlueprintRegionPanel {...overdueProps} />);
+    const overdueBadge = screen.getByText("1 maintenance overdue");
+    expect(overdueBadge.closest("[data-maintenance-tone]")).toHaveAttribute(
+      "data-maintenance-tone",
+      "overdue",
+    );
+
+    const routineTitleBtn = screen.getByRole("button", { name: "Replace fridge water filter" });
+    fireEvent.click(routineTitleBtn);
+    expect(overdueProps.onInspectEntity).toHaveBeenCalledWith("task_fridge_overdue");
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark Replace fridge water filter done" }));
+    expect(onCompleteRecurring).toHaveBeenCalledWith("task_fridge_overdue");
+  });
 });

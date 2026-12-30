@@ -528,7 +528,10 @@ function QuickCaptureDrawerContent({
           <div className={styles.header}>
             <div className={styles.headerLeft}>
               <h2 id={headingId} className={styles.title}>
-                Quick Capture
+                {captureContext.initialRecurrence !== undefined ||
+                captureContext.sourceView === "focus_routines"
+                  ? "New Routine"
+                  : "Quick Capture"}
               </h2>
               {headerAccessorySlot}
             </div>
@@ -673,31 +676,38 @@ function QuickCaptureDrawerContent({
           )}
 
           <div className={styles.body}>
-            {/* 4-entity non-destructive tab switcher */}
-            <div role="tablist" aria-label="Item type" className={styles.tablist}>
-              {CAPTURE_ENTITY_TABS.map((tab) => {
-                const selected = draft.entityType === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    className={`${styles.tab} ${selected ? styles.tabActive : ""}`}
-                    onClick={() => {
-                      setDraft((prev) => switchCaptureEntityType(prev, tab.id, captureContext));
-                      setInlinePopover(null);
-                      setTitleError(null);
-                      setSubmitError(null);
-                      setSubmitCycle(null);
-                    }}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-            <p className={styles.entityHint}>{activeTabHint}</p>
+            {/* 4-entity non-destructive tab switcher (hidden in dedicated New Routine mode) */}
+            {!(
+              captureContext.initialRecurrence !== undefined ||
+              captureContext.sourceView === "focus_routines"
+            ) && (
+              <>
+                <div role="tablist" aria-label="Item type" className={styles.tablist}>
+                  {CAPTURE_ENTITY_TABS.map((tab) => {
+                    const selected = draft.entityType === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        className={`${styles.tab} ${selected ? styles.tabActive : ""}`}
+                        onClick={() => {
+                          setDraft((prev) => switchCaptureEntityType(prev, tab.id, captureContext));
+                          setInlinePopover(null);
+                          setTitleError(null);
+                          setSubmitError(null);
+                          setSubmitCycle(null);
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className={styles.entityHint}>{activeTabHint}</p>
+              </>
+            )}
 
             {/* Primary Title / Name input */}
             <div className={styles.fieldGroup}>

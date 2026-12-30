@@ -1,8 +1,8 @@
 .container {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
@@ -23,12 +23,12 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .sectionLabel {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--color-ink-muted);
   text-transform: uppercase;
@@ -38,7 +38,7 @@
 .presetRow {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .presetButton {
@@ -46,7 +46,7 @@
   align-items: center;
   justify-content: center;
   min-height: var(--touch-target-min);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
@@ -74,7 +74,7 @@
 .modeGroup {
   display: grid;
   grid-template-columns: 1fr;
-  gap: var(--space-2);
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   border: 0;
@@ -91,9 +91,9 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: var(--space-1);
+  gap: 2px;
   min-height: var(--touch-target-min);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -118,14 +118,14 @@
 }
 
 .modeTitle {
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   font-weight: 700;
 }
 
 .modeHelper {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: var(--color-ink-muted);
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .modeButtonActive .modeHelper {
@@ -134,21 +134,24 @@
 
 .intervalRow {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .inlineText {
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--color-ink);
+  flex-shrink: 0;
 }
 
 .stepperGroup {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  flex-shrink: 0;
 }
 
 .stepperButton {
@@ -177,9 +180,9 @@
 }
 
 .numberInput {
-  width: 68px;
+  width: 52px;
   min-height: var(--touch-target-min);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -191,8 +194,10 @@
 }
 
 .select {
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: var(--touch-target-min);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -205,7 +210,7 @@
 .weekdayGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(var(--touch-target-min), 1fr));
-  gap: var(--space-2);
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   border: 0;

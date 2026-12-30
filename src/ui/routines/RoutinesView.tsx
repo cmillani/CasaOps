@@ -198,7 +198,8 @@ export function RoutinesView(): React.JSX.Element {
   return (
     <div className={styles.container}>
       <p className={styles.subtitle}>
-        All repeating upkeep — due and upcoming items also appear in Do Now and Calendar.
+        All repeating upkeep — items due within 7 days also appear in Do Now; all dates show on
+        Calendar.
       </p>
 
       {viewModel.total_unfiltered_count === 0 ? (
@@ -257,10 +258,10 @@ export function RoutinesView(): React.JSX.Element {
           ) : (
             <>
               {viewModel.due_and_needs_schedule.length > 0 ? (
-                <section className={styles.section} aria-label="Due & Overdue / Needs Schedule">
+                <section className={styles.section} aria-label="Due & Overdue">
                   <div className={styles.sectionHeader}>
                     <h2 className={styles.sectionTitle}>
-                      Due &amp; Overdue / Needs Schedule ({viewModel.due_and_needs_schedule.length})
+                      Due &amp; Overdue ({viewModel.due_and_needs_schedule.length})
                     </h2>
                   </div>
                   <div className={styles.list}>
@@ -317,6 +318,9 @@ export function RoutinesView(): React.JSX.Element {
                       Waiting on Renovation ({viewModel.waiting_on_renovation.length})
                     </h2>
                   </div>
+                  <p className={styles.subtitle}>
+                    Automatically held until their renovation work finishes.
+                  </p>
                   <div className={styles.list}>
                     {viewModel.waiting_on_renovation.map((row) => (
                       <RoutineRowCard

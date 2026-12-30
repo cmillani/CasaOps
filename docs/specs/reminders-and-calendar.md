@@ -48,8 +48,15 @@ Issue `#18` refers conceptually to `scheduled_at`. To stay consistent with CasaO
 - **No server-side Web Push notifications** (CasaOps is a zero-backend static PWA; background alerts while the browser/app is closed are explicitly out of scope and stated honestly in plain language).
 - **No `scheduled_date` on `Deliverable`, `Gate`, `Space`, `Bundle`, or `Contact`:** `scheduled_date` belongs strictly on executable `Task`s (`Gate` already owns `unlock_date` and `follow_up_date`).
 
-### Forward-Compatibility Hook: Post-Renovation Maintenance (`#19`)
-Once renovation finishes and the household shifts to recurring maintenance (`#19`), a recurring maintenance `Task` (anchored to a `Space` or `Fixture`) will simply advance its `scheduled_date` to the next due date. Because `CalendarCard` and `ReminderItem` project directly from `Task.scheduled_date` without renovation-specific hardcoding, recurring maintenance items will automatically appear in the Calendar view, Overdue strip, Daily Reminder Banner, and Browser Notifications with zero calendar redesign.
+### Recurring Maintenance Integration (`#19`)
+Implemented in [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md):
+- **`CalendarCard` extensions:** Carries `is_recurring: boolean`, `schedule_summary: string | null` (rendered with repeat icon + `--color-status-routine-*` pill), and `is_recurring_occurrence: boolean`.
+- **Blocked-routine overdue suppression:** Active recurring tasks with `is_blocked === true` and a past `scheduled_date < today` are suppressed from `Calendar.overdue` and `evaluateReminders` so routines waiting on renovation prerequisites never trigger false overdue alerts.
+- **`Show completed` history projection:** Enabling `Show completed` projects coalesced `occurrence_completed` timeline entries onto their `completed_on` date as muted cards badged **`Routine done`** with zero mutation actions.
+- **Strict Check-in vs. Scheduled vs. Coalesced card safety:**
+  - `Check-in`-only recurring cards (`kinds === ["follow_up"]`) offer **`Reschedule`** (check-in date + `Clear date`) and **`Clear check-in`** ONLY—never `Mark done`, `Skip cycle`, or `Pause routine`.
+  - `Scheduled`-only recurring cards (`kinds === ["scheduled"]`) offer **`Reschedule`** (presets shift this cycle only; replaces `Clear date` with **`Skip cycle (→ <next>)`** and **`Pause routine`**, both disabled with `"Waiting on <blocker>"` when blocked) + **`Mark done`** (unblocked only, advancing the cycle via `completeRecurringTask` with `[View <date>]` when outside the visible week).
+  - Coalesced recurring cards (`kinds === ["scheduled", "follow_up"]`) keep the `Scheduled date | Check-in date | Both` target selector (`Skip cycle` / `Pause routine` only on `Scheduled date`; `Clear check-in date` only on `Check-in date`), and guard the unblocked secondary **`Actions`** button with a 2-option popover: **`Mark done → <next>`** vs. **`Clear check-in only`**.
 
 ### Non-Negotiable Architecture Rules
 1. **Strict `src/domain/` Purity:** `src/domain/calendar.ts` and `src/domain/reminders.ts` compile under `tsconfig.domain.json` (`lib: ["ES2023"]`, `types: []`, `strict: true`, `noUncheckedIndexedAccess: true`) with zero React, DOM, `Notification`, `localStorage`, IndexedDB, or implicit `Date.now()` calls. `today: IsoDate` is always an explicit parameter.

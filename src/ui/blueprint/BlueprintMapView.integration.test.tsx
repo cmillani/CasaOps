@@ -32,6 +32,7 @@ import { CasaOpsSyncProvider } from "../state/CasaOpsSyncProvider";
 import { CasaOpsAppContext, useCasaOpsApp } from "../state/context";
 import { getSampleBlueprintAssets } from "../state/sampleBlueprintImages";
 import { buildSampleHouseholdGraph } from "../state/sampleHousehold";
+import { BlueprintMapView } from "./BlueprintMapView";
 
 function renderFullApp(options?: {
   readonly initialHash?: string;
@@ -842,5 +843,61 @@ describe("Blueprint Map end-to-end UI integration (S5)", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Rename floor" })).not.toBeInTheDocument();
     });
+  });
+
+  it("links a recurring task directly onto a Component Fixture region via TARGETS without creating a Deliverable (AC-3)", async () => {
+    const user = userEvent.setup();
+    const baseGraph = buildSampleHouseholdGraph(DEFAULT_TODAY, DEFAULT_NOW);
+    const createdTask = createTask(
+      baseGraph,
+      {
+        id: "task_rec_map_link",
+        title: "Descale utility sink aerator",
+        scheduled_date: DEFAULT_TODAY,
+        recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+      },
+      { now: DEFAULT_NOW },
+    );
+    if (!createdTask.ok) throw new Error(createdTask.error.message);
+    const graphWithRec = createdTask.value.graph;
+    const derivedRes = deriveGraphState(graphWithRec, DEFAULT_TODAY);
+    if (!derivedRes.ok) throw new Error(derivedRes.error.message);
+
+    const applyBlueprintMapLink = vi.fn(async () => ({ ok: true as const }));
+    const clearLinkOnMap = vi.fn();
+
+    const ctx = createMockAppContext({
+      graph: graphWithRec,
+      derived: derivedRes.value,
+      route: {
+        ...createMockAppContext().route,
+        pillar: "explore",
+        explorePerspective: "spaces",
+        spaceViewMode: "map",
+        blueprintFloorId: "sample_floor_ground",
+        blueprintFocusId: null,
+      },
+      blueprintPickEntityId: "task_rec_map_link",
+      applyBlueprintMapLink,
+      clearLinkOnMap,
+    });
+
+    render(
+      <CasaOpsAppContext.Provider value={ctx}>
+        <BlueprintMapView />
+      </CasaOpsAppContext.Provider>,
+    );
+
+    const sinkRegionBtn = await screen.findByRole("button", { name: /Utility Sink/i });
+    await user.click(sinkRegionBtn);
+
+    await waitFor(() => {
+      expect(applyBlueprintMapLink).toHaveBeenCalledWith({
+        kind: "targets",
+        entity_id: "task_rec_map_link",
+        fixture_id: "sample_fixture_utility_sink",
+      });
+    });
+    expect(clearLinkOnMap).toHaveBeenCalled();
   });
 });

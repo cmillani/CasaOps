@@ -1101,10 +1101,14 @@ describe("QuickCaptureDrawer", () => {
 
     await user.click(screen.getByRole("button", { name: "Open Capture Trigger" }));
 
+    expect(screen.getByRole("heading", { name: "New Routine" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Item type" })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^Title/i)).toHaveValue("Clean dryer vent");
-    expect(
-      screen.getByRole("button", { name: /Repeat: Every 6 months after done/i }),
-    ).toBeInTheDocument();
+    const repeatChip = screen.getByRole("button", { name: /Repeat: Every 6 months after done/i });
+    expect(repeatChip).toBeInTheDocument();
+    await user.click(repeatChip);
+    expect(screen.queryByRole("button", { name: "Off (One-time)" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Weekly (after done)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Priority: P1/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Type: DIY/i })).toBeInTheDocument();
     expect(screen.getByText(/Fixture: Fridge · Kitchen/i)).toBeInTheDocument();

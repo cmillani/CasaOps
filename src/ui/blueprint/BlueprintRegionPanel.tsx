@@ -22,6 +22,8 @@ import {
   type Task,
 } from "../../domain";
 import { getLiveStatusInfo, type LiveStatusTone } from "../format/status";
+import { BlueprintFixtureMaintenanceSection } from "./BlueprintFixtureMaintenanceSection";
+import { BlueprintRegionMaintenanceBadge } from "./BlueprintRegionMaintenanceBadge";
 import styles from "./BlueprintRegionPanel.module.css";
 import { BlueprintSpacePickerModal } from "./BlueprintSpacePickerModal";
 
@@ -48,6 +50,7 @@ export interface BlueprintRegionPanelProps {
   readonly onCreateFixtureForRegion: (regionId: EntityId, title: string, spaceId: EntityId) => void;
   readonly onConfirmSuggestedRegion: (regionId: EntityId, spaceId?: EntityId) => void;
   readonly onMoveFixtureToRoom: (fixtureId: EntityId, spaceId: EntityId) => void;
+  readonly onCompleteRecurring?: (taskId: EntityId) => void;
 }
 
 type ActivePickerState =
@@ -62,45 +65,29 @@ type ActivePickerState =
   | null;
 
 function priorityClassName(priority: Priority): string {
-  switch (priority) {
-    case "P0":
-      return styles.priorityP0 ?? "";
-    case "P1":
-      return styles.priorityP1 ?? "";
-    case "P2":
-      return styles.priorityP2 ?? "";
-    case "P3":
-      return styles.priorityP3 ?? "";
-  }
+  const map: Readonly<Record<Priority, string | undefined>> = {
+    P0: styles.priorityP0,
+    P1: styles.priorityP1,
+    P2: styles.priorityP2,
+    P3: styles.priorityP3,
+  };
+  return map[priority] ?? "";
 }
 
 function statusToneClassName(tone: LiveStatusTone, label?: string): string {
-  switch (tone) {
-    case "blocked":
-      return `${styles.statusPill ?? ""} ${styles.statusBlocked ?? ""}`.trim();
-    case "waiting":
-      return `${styles.statusPill ?? ""} ${styles.statusWaiting ?? ""}`.trim();
-    case "paused":
-      return `${styles.statusPill ?? ""} ${styles.statusPaused ?? ""}`.trim();
-    case "in_progress":
-    case "done":
-      return `${styles.statusPill ?? ""} ${styles.statusReady ?? ""}`.trim();
-    default:
-      if (label === "To Do") {
-        return `${styles.statusPill ?? ""} ${styles.statusReady ?? ""}`.trim();
-      }
-      return styles.statusPill ?? "";
+  const base = styles.statusPill ?? "";
+  if (tone === "blocked") return `${base} ${styles.statusBlocked ?? ""}`.trim();
+  if (tone === "waiting") return `${base} ${styles.statusWaiting ?? ""}`.trim();
+  if (tone === "paused") return `${base} ${styles.statusPaused ?? ""}`.trim();
+  if (tone === "in_progress" || tone === "done" || label === "To Do") {
+    return `${base} ${styles.statusReady ?? ""}`.trim();
   }
+  return base;
 }
 
 type PanelStatusFilter = "all" | "actionable" | "blocked" | "waiting";
 
-const PRIORITY_SORT_RANK: Readonly<Record<Priority, number>> = {
-  P0: 0,
-  P1: 1,
-  P2: 2,
-  P3: 3,
-};
+const PRIORITY_SORT_RANK: Readonly<Record<Priority, number>> = { P0: 0, P1: 1, P2: 2, P3: 3 };
 
 function statusUrgencyRank(tone: LiveStatusTone, label: string): number {
   if (tone === "blocked") return 0;
@@ -146,6 +133,7 @@ export function BlueprintRegionPanel({
   onCreateFixtureForRegion,
   onConfirmSuggestedRegion,
   onMoveFixtureToRoom,
+  onCompleteRecurring,
 }: BlueprintRegionPanelProps): React.JSX.Element {
   const fixtureTitleInputId = useId();
   const newSpaceTitleId = useId();
@@ -273,7 +261,7 @@ export function BlueprintRegionPanel({
         }
       }
       for (const edge of graph.edges.targets) {
-        if (spaceFixtureIds.has(edge.fixture_id)) {
+        if (spaceFixtureIds.has(edge.fixture_id) && edge.entity_id in graph.deliverables) {
           spaceDeliverableIdSet.add(edge.entity_id);
         }
       }
@@ -693,6 +681,7 @@ export function BlueprintRegionPanel({
     }
 
     const parentSpace = getOwnRecordValue(graph.spaces, fixture.space_id);
+    const componentRollup = getRegionRollup(graph, derived, region.id);
     const mismatch = mismatchWarnings.find(
       (w) => w.region_id === region.id && w.fixture_id === fixture.id,
     );
@@ -728,6 +717,10 @@ export function BlueprintRegionPanel({
               </span>
             )}
           </div>
+          <BlueprintRegionMaintenanceBadge
+            recurringDueCount={componentRollup.recurring_due_count}
+            recurringOverdueCount={componentRollup.recurring_overdue_count}
+          />
         </div>
 
         {mismatch !== undefined && expectedRoomTitle !== null && (
@@ -771,88 +764,93 @@ export function BlueprintRegionPanel({
 
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>Work on this</h3>
-          {targetingDeliverables.length === 0 ? (
+          {targetingDeliverables.length === 0 && componentRollup.recurring_total === 0 ? (
             <p className={styles.emptyText}>No deliverables targeting this component yet.</p>
           ) : (
-            <ul className={styles.itemList}>
-              {targetingDeliverables.map((del) => {
-                const delPriority =
-                  getOwnRecordValue(derived.deliverables, del.id)?.effective_priority ??
-                  del.priority;
-                const delStatus = getLiveStatusInfo(graph, derived, del.id);
-                const fulfillingTasks: Task[] = [];
-                for (const edge of graph.edges.fulfills) {
-                  if (edge.deliverable_id !== del.id) continue;
-                  const t = getOwnRecordValue(graph.tasks, edge.task_id);
-                  if (t !== undefined) {
-                    fulfillingTasks.push(t);
-                  }
-                }
-                return (
-                  <li key={del.id} className={styles.itemRow}>
-                    <div className={styles.itemRowTop}>
-                      <button
-                        type="button"
-                        className={styles.itemMainBtn}
-                        onClick={() => onInspectEntity(del.id)}
-                      >
-                        <span className={styles.itemTitle} title={del.title}>
-                          {del.title}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.unlinkIconBtn}
-                        aria-label="Unlink from this fixture"
-                        title="Unlink from this fixture"
-                        onClick={() => onUnlinkFromFixture(del.id, fixture.id)}
-                      >
-                        <Unlink size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <div className={styles.pillGroup}>
-                      <span className={priorityClassName(delPriority)}>{delPriority}</span>
-                      <span className={statusToneClassName(delStatus.tone, delStatus.label)}>
-                        {delStatus.label}
-                      </span>
-                    </div>
-                    {fulfillingTasks.length > 0 && (
-                      <div className={styles.subList}>
-                        {fulfillingTasks.map((task) => {
-                          const taskPriority =
-                            getOwnRecordValue(derived.tasks, task.id)?.effective_priority ??
-                            task.priority;
-                          const taskStatus = getLiveStatusInfo(graph, derived, task.id);
-                          return (
-                            <div key={task.id} className={styles.subRow}>
-                              <button
-                                type="button"
-                                className={styles.itemMainBtn}
-                                onClick={() => onInspectEntity(task.id)}
-                              >
-                                <span className={styles.itemTitle} title={task.title}>
-                                  {task.title}
-                                </span>
-                              </button>
-                              <div className={styles.pillGroup}>
-                                <span className={priorityClassName(taskPriority)}>
-                                  {taskPriority}
-                                </span>
-                                <span
-                                  className={statusToneClassName(taskStatus.tone, taskStatus.label)}
-                                >
-                                  {taskStatus.label}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              {targetingDeliverables.length > 0 && (
+                <ul className={styles.itemList}>
+                  {targetingDeliverables.map((del) => {
+                    const delPriority =
+                      getOwnRecordValue(derived.deliverables, del.id)?.effective_priority ??
+                      del.priority;
+                    const delStatus = getLiveStatusInfo(graph, derived, del.id);
+                    const fulfillingTasks: Task[] = [];
+                    for (const edge of graph.edges.fulfills) {
+                      if (edge.deliverable_id !== del.id) continue;
+                      const t = getOwnRecordValue(graph.tasks, edge.task_id);
+                      if (t !== undefined) fulfillingTasks.push(t);
+                    }
+                    return (
+                      <li key={del.id} className={styles.itemRow}>
+                        <div className={styles.itemRowTop}>
+                          <button
+                            type="button"
+                            className={styles.itemMainBtn}
+                            onClick={() => onInspectEntity(del.id)}
+                          >
+                            <span className={styles.itemTitle} title={del.title}>
+                              {del.title}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.unlinkIconBtn}
+                            aria-label="Unlink from this fixture"
+                            title="Unlink from this fixture"
+                            onClick={() => onUnlinkFromFixture(del.id, fixture.id)}
+                          >
+                            <Unlink size={15} aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className={styles.pillGroup}>
+                          <span className={priorityClassName(delPriority)}>{delPriority}</span>
+                          <span className={statusToneClassName(delStatus.tone, delStatus.label)}>
+                            {delStatus.label}
+                          </span>
+                        </div>
+                        {fulfillingTasks.length > 0 && (
+                          <div className={styles.subList}>
+                            {fulfillingTasks.map((task) => {
+                              const p =
+                                getOwnRecordValue(derived.tasks, task.id)?.effective_priority ??
+                                task.priority;
+                              const s = getLiveStatusInfo(graph, derived, task.id);
+                              return (
+                                <div key={task.id} className={styles.subRow}>
+                                  <button
+                                    type="button"
+                                    className={styles.itemMainBtn}
+                                    onClick={() => onInspectEntity(task.id)}
+                                  >
+                                    <span className={styles.itemTitle} title={task.title}>
+                                      {task.title}
+                                    </span>
+                                  </button>
+                                  <div className={styles.pillGroup}>
+                                    <span className={priorityClassName(p)}>{p}</span>
+                                    <span className={statusToneClassName(s.tone, s.label)}>
+                                      {s.label}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <BlueprintFixtureMaintenanceSection
+                graph={graph}
+                derived={derived}
+                fixtureId={fixture.id}
+                onInspectEntity={onInspectEntity}
+                {...(onCompleteRecurring !== undefined ? { onCompleteRecurring } : {})}
+              />
+            </>
           )}
         </section>
       </>

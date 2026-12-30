@@ -22,6 +22,7 @@ import { formatShortDate } from "../format/dates";
 import { useDismissiblePopover } from "../hooks/useDismissiblePopover";
 import { useCasaOpsApp, useIsDesktop } from "../state/context";
 import { CalendarDayCard, type RelatedCardHighlight } from "./CalendarDayCard";
+import { computeRecurringCardNextDates } from "./CalendarRecurringActionPopover";
 import type { CalendarRescheduleRequest } from "./CalendarReschedulePopover";
 import styles from "./CalendarView.module.css";
 import { ScheduleExistingTaskSheet } from "./ScheduleExistingTaskSheet";
@@ -54,35 +55,24 @@ const KIND_OPTIONS: readonly {
 ];
 
 function getUtcDayOfWeek(date: IsoDate): number {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return new Date(
+    Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))),
+  ).getUTCDay();
 }
 
-function formatWeekdayShort(date: IsoDate): string {
-  return WEEKDAY_SHORT[getUtcDayOfWeek(date)] ?? "";
-}
-
-function formatWeekdayInitial(date: IsoDate): string {
-  return WEEKDAY_INITIAL[getUtcDayOfWeek(date)] ?? "";
-}
-
-function getIsoDayNumber(date: IsoDate): number {
-  return Number(date.slice(8, 10));
-}
+const formatWeekdayShort = (date: IsoDate): string => WEEKDAY_SHORT[getUtcDayOfWeek(date)] ?? "";
+const formatWeekdayInitial = (date: IsoDate): string =>
+  WEEKDAY_INITIAL[getUtcDayOfWeek(date)] ?? "";
+const getIsoDayNumber = (date: IsoDate): number => Number(date.slice(8, 10));
 
 function formatCompactDayDate(date: IsoDate, today: IsoDate): string {
-  const todayYear = Number(today.slice(0, 4));
-  const dateYear = Number(date.slice(0, 4));
-  return Math.abs(dateYear - todayYear) <= 1
+  return Math.abs(Number(date.slice(0, 4)) - Number(today.slice(0, 4))) <= 1
     ? formatShortDate(date, date)
     : formatShortDate(date, today);
 }
 
-function formatDateRange(start: IsoDate, end: IsoDate, today: IsoDate): string {
-  return `${formatCompactDayDate(start, today)} – ${formatCompactDayDate(end, today)}`;
-}
+const formatDateRange = (start: IsoDate, end: IsoDate, today: IsoDate): string =>
+  `${formatCompactDayDate(start, today)} – ${formatCompactDayDate(end, today)}`;
 
 function resolveEntityLabels(
   graph: CasaOpsGraph,
@@ -95,15 +85,18 @@ function resolveEntityLabels(
   for (const edge of graph.edges.in_space) {
     if (!spaceByEntity.has(edge.entity_id)) {
       const space = graph.spaces[edge.space_id];
-      if (space !== undefined) {
-        spaceByEntity.set(edge.entity_id, space.title);
-      }
+      if (space !== undefined) spaceByEntity.set(edge.entity_id, space.title);
+    }
+  }
+  for (const edge of graph.edges.targets) {
+    if (!spaceByEntity.has(edge.entity_id)) {
+      const fixture = graph.fixtures[edge.fixture_id];
+      const space = fixture !== undefined ? graph.spaces[fixture.space_id] : undefined;
+      if (space !== undefined) spaceByEntity.set(edge.entity_id, space.title);
     }
   }
   for (const task of Object.values(graph.tasks)) {
-    if (spaceByEntity.has(task.id)) {
-      continue;
-    }
+    if (spaceByEntity.has(task.id)) continue;
     const visited = new Set<EntityId>([task.id]);
     let parentId = task.parent_id;
     while (parentId !== null && !visited.has(parentId)) {
@@ -121,27 +114,19 @@ function resolveEntityLabels(
       const deliverable = graph.deliverables[edge.deliverable_id];
       if (deliverable !== undefined && deliverable.status !== "canceled") {
         const deliverableSpace = spaceByEntity.get(edge.deliverable_id);
-        if (deliverableSpace !== undefined) {
-          spaceByEntity.set(edge.task_id, deliverableSpace);
-        }
+        if (deliverableSpace !== undefined) spaceByEntity.set(edge.task_id, deliverableSpace);
       }
     }
   }
 
   const contactByEntity = new Map<EntityId, string>();
   for (const edge of graph.edges.has_contact) {
-    if (edge.role === "rejected" || contactByEntity.has(edge.entity_id)) {
-      continue;
-    }
+    if (edge.role === "rejected" || contactByEntity.has(edge.entity_id)) continue;
     const contact = graph.contacts[edge.contact_id];
-    if (contact !== undefined) {
-      contactByEntity.set(edge.entity_id, contact.name);
-    }
+    if (contact !== undefined) contactByEntity.set(edge.entity_id, contact.name);
   }
   for (const [taskId, fallback] of Object.entries(derived.task_contact_fallbacks)) {
-    if (contactByEntity.has(taskId)) {
-      continue;
-    }
+    if (contactByEntity.has(taskId)) continue;
     let contactId: EntityId | null = null;
     if (fallback.kind === "inherited_single_candidate") {
       contactId = fallback.contact_id;
@@ -154,9 +139,7 @@ function resolveEntityLabels(
     }
     if (contactId !== null) {
       const contact = graph.contacts[contactId];
-      if (contact !== undefined) {
-        contactByEntity.set(taskId, contact.name);
-      }
+      if (contact !== undefined) contactByEntity.set(taskId, contact.name);
     }
   }
 
@@ -175,8 +158,17 @@ export function CalendarView({
   reminderBellRef,
   hasActiveBrowserAlerts = false,
 }: CalendarViewProps): React.JSX.Element {
-  const { graph, derived, today, inspectEntity, navigateToGraph, completeOrUnlock } =
-    useCasaOpsApp();
+  const {
+    graph,
+    derived,
+    today,
+    inspectEntity,
+    navigateToGraph,
+    completeOrUnlock,
+    completeRecurringTask,
+    skipRecurringTask,
+    requestDeferEntity,
+  } = useCasaOpsApp();
   const isDesktop = useIsDesktop();
 
   const [kindFilter, setKindFilter] = useState<CalendarEntryKind | "all">("all");
@@ -419,37 +411,45 @@ export function CalendarView({
     });
   };
 
-  const renderCard = (card: CalendarCard, showDateBadge = false, compact = false) => (
-    <CalendarDayCard
-      key={card.card_id}
-      card={card}
-      today={today}
-      spaceLabel={spaceByEntity.get(card.entity_id) ?? null}
-      contactLabel={contactByEntity.get(card.entity_id) ?? null}
-      highlight={getCardHighlight(card)}
-      isPinned={pinnedFocus?.cardId === card.card_id}
-      isRescheduleOpen={openRescheduleCardId === card.card_id}
-      onInspect={(id) => inspectEntity(id)}
-      onInspectBlocker={(id) => inspectEntity(id)}
-      onHoverStart={(c) => {
-        if (isDesktop) {
-          setHoveredFocus({ cardId: c.card_id, entityId: c.entity_id });
+  const renderCard = (card: CalendarCard, showDateBadge = false, compact = false) => {
+    const { nextCompleteDate, nextSkipDate } = computeRecurringCardNextDates(graph, card, today);
+    return (
+      <CalendarDayCard
+        key={card.card_id}
+        card={card}
+        today={today}
+        spaceLabel={spaceByEntity.get(card.entity_id) ?? null}
+        contactLabel={contactByEntity.get(card.entity_id) ?? null}
+        highlight={getCardHighlight(card)}
+        isPinned={pinnedFocus?.cardId === card.card_id}
+        isRescheduleOpen={openRescheduleCardId === card.card_id}
+        onInspect={(id) => inspectEntity(id)}
+        onInspectBlocker={(id) => inspectEntity(id)}
+        onHoverStart={(c) =>
+          isDesktop && setHoveredFocus({ cardId: c.card_id, entityId: c.entity_id })
         }
-      }}
-      onHoverEnd={() => setHoveredFocus(null)}
-      onTogglePin={handleTogglePin}
-      onToggleReschedule={(cardId) =>
-        setOpenRescheduleCardId((prev) => (prev === cardId ? null : cardId))
-      }
-      onCloseReschedule={() => setOpenRescheduleCardId(null)}
-      onRescheduleSubmit={onRescheduleCard}
-      onCompleteOrUnlock={handleCompleteOrUnlock}
-      onClearCheckIn={onClearCheckIn}
-      onViewInGraph={(id) => navigateToGraph({ focusId: id })}
-      showDateBadge={showDateBadge}
-      compact={compact}
-    />
-  );
+        onHoverEnd={() => setHoveredFocus(null)}
+        onTogglePin={handleTogglePin}
+        onToggleReschedule={(cardId) =>
+          setOpenRescheduleCardId((prev) => (prev === cardId ? null : cardId))
+        }
+        onCloseReschedule={() => setOpenRescheduleCardId(null)}
+        onRescheduleSubmit={onRescheduleCard}
+        onCompleteOrUnlock={handleCompleteOrUnlock}
+        onClearCheckIn={onClearCheckIn}
+        onViewInGraph={(id) => navigateToGraph({ focusId: id })}
+        nextCompleteDate={nextCompleteDate}
+        nextSkipDate={nextSkipDate}
+        onCompleteRecurring={(c) =>
+          completeRecurringTask(c.entity_id, { viewDateOnToast: true }).then((res) => res.ok)
+        }
+        onSkipRecurring={(c) => skipRecurringTask(c.entity_id).then((res) => res.ok)}
+        onPauseRoutine={(c) => requestDeferEntity(c.entity_id)}
+        showDateBadge={showDateBadge}
+        compact={compact}
+      />
+    );
+  };
 
   const hasPinnedZeroRelated =
     pinnedFocus !== null &&

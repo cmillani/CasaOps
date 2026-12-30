@@ -889,6 +889,11 @@ export function EntityInspectionDrawer({
             renderEntityChip={renderEntityChip}
           />
 
+          {lookup.type === "task" &&
+            (lookup.entity.recurrence !== null || derivedTask?.has_occurrence_history === true) && (
+              <InspectorMaintenanceHistory taskId={entityId} isBusy={isBusy} />
+            )}
+
           {lookup.type === "space" && (
             <InspectorSpaceSection
               space={lookup.entity}
@@ -996,10 +1001,6 @@ export function EntityInspectionDrawer({
             applyCheckIn={applyCheckIn}
             applyScheduledDate={applyScheduledDate}
           />
-
-          {lookup.type === "task" && derivedTask?.has_occurrence_history === true && (
-            <InspectorMaintenanceHistory taskId={entityId} isBusy={isBusy} />
-          )}
 
           {extraSectionsSlot?.(entityId)}
 

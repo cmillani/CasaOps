@@ -19,6 +19,7 @@ export interface RecurrencePickerProps {
   readonly scheduledDate: IsoDate | null;
   readonly today: IsoDate;
   readonly disabledReason?: string | null;
+  readonly hideOffPreset?: boolean;
   readonly onChange: (nextRule: RecurrenceRule | null) => void;
 }
 
@@ -191,6 +192,7 @@ export function RecurrencePicker({
   scheduledDate,
   today,
   disabledReason = null,
+  hideOffPreset = false,
   onChange,
 }: RecurrencePickerProps): React.JSX.Element {
   const pickerId = useId();
@@ -337,15 +339,17 @@ export function RecurrencePicker({
       <div className={styles.section}>
         <span className={styles.sectionLabel}>Quick presets</span>
         <div className={styles.presetRow}>
-          <button
-            type="button"
-            disabled={isDisabled}
-            aria-pressed={value === null}
-            className={`${styles.presetButton} ${value === null ? styles.presetButtonActive : ""}`}
-            onClick={() => onChange(null)}
-          >
-            Off (One-time)
-          </button>
+          {!hideOffPreset && (
+            <button
+              type="button"
+              disabled={isDisabled}
+              aria-pressed={value === null}
+              className={`${styles.presetButton} ${value === null ? styles.presetButtonActive : ""}`}
+              onClick={() => onChange(null)}
+            >
+              Off (One-time)
+            </button>
+          )}
           <button
             type="button"
             disabled={isDisabled}

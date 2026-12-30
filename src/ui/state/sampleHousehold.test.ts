@@ -159,6 +159,52 @@ describe("buildSampleHouseholdGraph", () => {
     expect(
       calendar.further_ahead.preview_items.some((item) => item.primary_kind === "scheduled"),
     ).toBe(true);
+
+    // Recurring Maintenance §5 populated routines (all 5 synthetic archetypes)
+    const fridgeRoutine = graph.tasks.sample_task_routine_fridge_filter;
+    expect(fridgeRoutine?.recurrence?.mode).toBe("after_completion");
+    expect(derived.tasks.sample_task_routine_fridge_filter?.recurring_urgency).toBe("overdue");
+    expect(
+      graph.edges.targets.some(
+        (e) =>
+          e.entity_id === "sample_task_routine_fridge_filter" &&
+          e.fixture_id === "sample_fixture_fridge",
+      ),
+    ).toBe(true);
+    const fridgeHistory = graph.timeline.filter(
+      (entry) =>
+        entry.entity_id === "sample_task_routine_fridge_filter" &&
+        entry.kind === "system" &&
+        entry.event.type === "occurrence_completed",
+    );
+    expect(fridgeHistory.length).toBeGreaterThanOrEqual(2);
+    expect(
+      fridgeHistory.some(
+        (entry) =>
+          entry.kind === "system" &&
+          entry.event.type === "occurrence_completed" &&
+          entry.event.note === "Replaced cartridge and flushed line",
+      ),
+    ).toBe(true);
+
+    // Within-7d weekly fixed_calendar routine linked to Space + Bundle
+    expect(graph.tasks.sample_task_routine_gfci_test?.recurrence?.mode).toBe("fixed_calendar");
+    expect(derived.queues.actionable_now).toContain("sample_task_routine_gfci_test");
+
+    // Far-future (> 7d) yearly fixed_calendar routine stays out of Do Now -> upcoming_routines
+    expect(derived.queues.actionable_now).not.toContain("sample_task_routine_drainage_flush");
+    expect(derived.queues.upcoming_routines).toContain("sample_task_routine_drainage_flush");
+
+    // Blocked recurring routine (scheduled_date: null, DEPENDS_ON open deliverable)
+    expect(graph.tasks.sample_task_routine_reseal_vanity?.scheduled_date).toBeNull();
+    expect(derived.tasks.sample_task_routine_reseal_vanity?.is_blocked).toBe(true);
+
+    // Paused (deferred) routine with past preserved scheduled_date
+    const pausedRoutine = graph.tasks.sample_task_routine_patio_wash;
+    expect(pausedRoutine?.status).toBe("deferred");
+    expect(pausedRoutine?.scheduled_date != null && pausedRoutine.scheduled_date < today).toBe(
+      true,
+    );
   });
 
   it("seeds valid deterministic synthetic PNG media matching Sample Household FloorPlan sha256 hashes", async () => {

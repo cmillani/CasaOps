@@ -86,6 +86,7 @@ export function BlueprintMapView({
     refinement,
     undoLastAction,
     applyBlueprintMapLink,
+    completeRecurringTask,
   } = useCasaOpsApp();
 
   const isDesktop = useIsDesktop();
@@ -441,7 +442,7 @@ export function BlueprintMapView({
         if (resolution.action === "add_targets") {
           void applyBlueprintMapLink({
             kind: "targets",
-            deliverable_id: resolution.deliverable_id,
+            entity_id: resolution.entity_id,
             fixture_id: resolution.fixture_id,
           }).then((res) => {
             if (res.ok) {
@@ -895,50 +896,39 @@ export function BlueprintMapView({
                 setMobileSheetOpen(false);
                 handleClearFocus();
               }}
-              onInspectEntity={(entityId) => inspectEntity(entityId)}
+              onInspectEntity={inspectEntity}
               onFocusRegion={handleFocusRegion}
               onStartLinkOnMap={(entityId) => {
                 setMobileSheetOpen(false);
                 startLinkOnMap(entityId);
               }}
-              onOpenAddWork={(fixtureId) => {
-                openCapture({
-                  initialEntityType: "task",
-                  fixtureId,
-                  sourceView: "blueprint_map",
-                });
-              }}
-              onOpenNewInSpace={(spaceId) => {
-                openCapture({
-                  initialEntityType: "task",
-                  spaceId,
-                  sourceView: "blueprint_map",
-                });
-              }}
-              onLinkExistingToRoom={(spaceId) => {
-                setExistingLinkPicker({ kind: "room", spaceId });
-              }}
-              onLinkExistingDeliverableToFixture={(fixtureId) => {
-                setExistingLinkPicker({ kind: "fixture", fixtureId });
-              }}
-              onUnlinkFromRoom={(entityId, spaceId) => {
-                void removeInSpaceEdge(entityId, spaceId);
-              }}
-              onUnlinkFromFixture={(deliverableId, fixtureId) => {
-                void removeTargetsEdge(deliverableId, fixtureId);
-              }}
-              onBindRoomToSpace={(regionId, choice) => {
-                void bindBlueprintRoomToSpace(regionId, choice);
-              }}
-              onCreateFixtureForRegion={(regionId, title, spaceId) => {
-                void createFixtureForBlueprintRegion(regionId, title, spaceId);
-              }}
-              onConfirmSuggestedRegion={(regionId, spaceId) => {
-                void confirmBlueprintRegion(regionId, spaceId);
-              }}
-              onMoveFixtureToRoom={(fixtureId, spaceId) => {
-                void moveBlueprintFixtureToSpace(fixtureId, spaceId);
-              }}
+              onOpenAddWork={(fixtureId) =>
+                openCapture({ initialEntityType: "task", fixtureId, sourceView: "blueprint_map" })
+              }
+              onOpenNewInSpace={(spaceId) =>
+                openCapture({ initialEntityType: "task", spaceId, sourceView: "blueprint_map" })
+              }
+              onLinkExistingToRoom={(spaceId) => setExistingLinkPicker({ kind: "room", spaceId })}
+              onLinkExistingDeliverableToFixture={(fixtureId) =>
+                setExistingLinkPicker({ kind: "fixture", fixtureId })
+              }
+              onUnlinkFromRoom={(entityId, spaceId) => void removeInSpaceEdge(entityId, spaceId)}
+              onUnlinkFromFixture={(entityId, fixtureId) =>
+                void removeTargetsEdge(entityId, fixtureId)
+              }
+              onBindRoomToSpace={(regionId, choice) =>
+                void bindBlueprintRoomToSpace(regionId, choice)
+              }
+              onCreateFixtureForRegion={(regionId, title, spaceId) =>
+                void createFixtureForBlueprintRegion(regionId, title, spaceId)
+              }
+              onConfirmSuggestedRegion={(regionId, spaceId) =>
+                void confirmBlueprintRegion(regionId, spaceId)
+              }
+              onMoveFixtureToRoom={(fixtureId, spaceId) =>
+                void moveBlueprintFixtureToSpace(fixtureId, spaceId)
+              }
+              onCompleteRecurring={(taskId) => void completeRecurringTask(taskId)}
             />
           </div>
         )}

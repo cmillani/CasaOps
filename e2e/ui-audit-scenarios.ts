@@ -601,4 +601,53 @@ export const UI_AUDIT_SCENARIOS: readonly UiAuditScenario[] = [
       ).toBeVisible();
     },
   },
+  {
+    id: "focus-routines",
+    label: "Focus — Routines (Sample Household Due, Coming Up, Waiting on Renovation & Paused)",
+    loadSampleHousehold: true,
+    hasSegmentedTablist: true,
+    navigate: async (page) => {
+      const routinesTab = page.getByRole("tab", { name: /^Routines$/i });
+      await routinesTab.click();
+      await expect(routinesTab).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("region", { name: /^Due & Overdue$/i })).toBeVisible();
+      await expect(page.getByText("Replace Fridge Water Filter")).toBeVisible();
+      await expect(page.getByText("Test Kitchen GFCI Outlets")).toBeVisible();
+      await expect(page.getByText("Inspect Double Vanity Caulking")).toBeVisible();
+      await expect(page.getByRole("button", { name: /Paused \(1\)/i })).toBeVisible();
+    },
+  },
+  {
+    id: "focus-routines-recurrence-picker",
+    label: "Focus — Routines with RecurrencePicker Open (Fixed-Schedule Weekly Builder)",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("tab", { name: /^Routines$/i }).click();
+      await page.getByRole("button", { name: /^New Routine$/i }).click();
+      const captureDialog = page.getByRole("dialog", { name: /^New Routine$/i });
+      await expect(captureDialog).toBeVisible();
+      await captureDialog.getByRole("button", { name: /Repeat/i }).click();
+      await captureDialog.getByRole("button", { name: /Weekly \(after done\)/i }).click();
+      await captureDialog.getByRole("button", { name: /On a fixed schedule/i }).click();
+      await expect(captureDialog.getByRole("button", { name: /^Mon$/i })).toBeVisible();
+      await expect(captureDialog.getByRole("button", { name: /^Sun$/i })).toBeVisible();
+    },
+  },
+  {
+    id: "task-detail-recurring-history",
+    label: "Task Detail — Recurring Task Schedule, Fixture Link & Maintenance History",
+    loadSampleHousehold: true,
+    navigate: async (page) => {
+      await page.getByRole("tab", { name: /^Routines$/i }).click();
+      await page.getByText("Replace Fridge Water Filter").first().click();
+      const drawer = page.getByRole("dialog", { name: /Replace Fridge Water Filter/i });
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole("button", { name: /Mark done/i }).first()).toBeVisible();
+      await expect(
+        drawer.getByText("Replaced cartridge and flushed line", { exact: true }),
+      ).toBeVisible();
+      await expect(drawer.getByRole("button", { name: /Edit note/i }).first()).toBeVisible();
+      await expect(drawer.getByRole("button", { name: /Undo last cycle/i })).toBeVisible();
+    },
+  },
 ];

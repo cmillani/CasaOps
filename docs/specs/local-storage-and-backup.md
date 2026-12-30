@@ -42,8 +42,10 @@ This specification defines the complete, implementation-ready persistence and ba
 
 ### 2.1 Snapshot Envelope & Structured Validation Diagnostics (`src/domain/snapshot.ts`)
 
+- **Schema `v4` (`#19`, [`docs/specs/recurring-maintenance.md`](./recurring-maintenance.md)):** Bumps `SCHEMA_VERSION` from `3 → 4` with an idempotent `v3 → v4` migration defaulting missing `Task.recurrence` to `null` and migrating `edges.targets` entries from `deliverable_id` to `entity_id`, paired with strict `seedNormalization` allowlists and `UNSUPPORTED_SCHEMA_VERSION` / `UNSUPPORTED_REMOTE_SCHEMA` safety for older clients.
+
 ```ts
-export const SCHEMA_VERSION = 2 as const;
+export const SCHEMA_VERSION = 4 as const; // v1 -> v2 (blueprint #84) -> v3 (scheduled_date #18) -> v4 (recurrence & TARGETS entity_id #19)
 
 export interface SnapshotMediaEntry {
   readonly mime: MediaMimeType; // "image/png" | "image/jpeg" | "image/webp"

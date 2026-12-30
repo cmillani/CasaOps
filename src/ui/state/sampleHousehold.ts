@@ -24,7 +24,7 @@ import {
   transitionStatus,
 } from "../../domain";
 import { getSampleBlueprintAssets } from "./sampleBlueprintImages";
-
+import { appendSampleHouseholdRoutines } from "./sampleHouseholdRoutines";
 export const DEMO_FLAG_STORAGE_KEY = "casaops.ui.demoActive.v1";
 
 export interface DemoFlagRecord {
@@ -796,7 +796,7 @@ export function buildSampleHouseholdGraph(today: IsoDate, now: IsoTimestamp): Ca
     ],
   };
 
-  return graph;
+  return appendSampleHouseholdRoutines(graph, today, now, ctx);
 }
 
 function resolveDefaultLocalStorage(): Storage | null {

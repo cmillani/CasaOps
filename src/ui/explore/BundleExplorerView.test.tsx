@@ -304,4 +304,61 @@ describe("BundleExplorerView", () => {
       requireItem(requireItem(updateExploreSession.mock.calls, 1), 0)(baseSession).bundles.search,
     ).toBe("paint");
   });
+
+  it("displays calm routine pills on Bundle cards across neutral, due, and overdue states without distorting progress (AC-5)", () => {
+    const graph = buildTestGraph({
+      bundles: [
+        makeBundle("B_NEUTRAL", { title: "Annual Checks", kind: "work_window" }),
+        makeBundle("B_DUE", { title: "Monthly Upkeep", kind: "work_window" }),
+        makeBundle("B_OVERDUE", { title: "Kitchen Care", kind: "vendor_quote" }),
+      ],
+      deliverables: [makeDeliverable("D_KIT_1", { title: "Hood install", status: "done" })],
+      tasks: [
+        makeTask("T_FAR", {
+          title: "Service boiler",
+          scheduled_date: "2026-09-01",
+          recurrence: { mode: "after_completion", interval: 1, unit: "year" },
+        }),
+        makeTask("T_DUE", {
+          title: "Test GFCI outlets",
+          scheduled_date: "2026-06-01",
+          recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+        }),
+        makeTask("T_OVERDUE", {
+          title: "Degrease hood baffle",
+          scheduled_date: "2026-05-15",
+          recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+        }),
+        makeTask("T_KIT_FUTURE", {
+          title: "Inspect sink trap",
+          scheduled_date: "2026-08-01",
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        }),
+      ],
+      edges: {
+        in_bundle: [
+          { entity_id: "T_FAR", bundle_id: "B_NEUTRAL" },
+          { entity_id: "T_DUE", bundle_id: "B_DUE" },
+          { entity_id: "D_KIT_1", bundle_id: "B_OVERDUE" },
+          { entity_id: "T_OVERDUE", bundle_id: "B_OVERDUE" },
+          { entity_id: "T_KIT_FUTURE", bundle_id: "B_OVERDUE" },
+        ],
+      },
+    });
+
+    renderBundles({ graph, today: "2026-06-01" });
+
+    const neutralCard = screen.getByRole("article", { name: "Annual Checks" });
+    const neutralPill = within(neutralCard).getByText("1 routine");
+    expect(neutralPill).toHaveAttribute("data-routine-tone", "neutral");
+
+    const dueCard = screen.getByRole("article", { name: "Monthly Upkeep" });
+    const duePill = within(dueCard).getByText("1 routine · 1 due");
+    expect(duePill).toHaveAttribute("data-routine-tone", "due");
+
+    const overdueCard = screen.getByRole("article", { name: "Kitchen Care" });
+    expect(within(overdueCard).getByText("1 / 1 done")).toBeInTheDocument();
+    const overduePill = within(overdueCard).getByText("2 routines · 1 overdue");
+    expect(overduePill).toHaveAttribute("data-routine-tone", "overdue");
+  });
 });

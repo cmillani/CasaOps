@@ -1,10 +1,11 @@
-import { GitBranch, Link2 } from "lucide-react";
+import { GitBranch, Link2, Repeat } from "lucide-react";
 import type React from "react";
 import { useRef, useState } from "react";
 import type { EntityId, IsoDate, Priority } from "../../domain";
 import type { CalendarCard } from "../../domain/calendar";
 import { formatShortDate } from "../format/dates";
 import styles from "./CalendarDayCard.module.css";
+import { CalendarRecurringActionPopover } from "./CalendarRecurringActionPopover";
 import {
   CalendarReschedulePopover,
   type CalendarRescheduleRequest,
@@ -31,6 +32,11 @@ export interface CalendarDayCardProps {
   readonly onCompleteOrUnlock: (card: CalendarCard) => Promise<boolean>;
   readonly onClearCheckIn: (card: CalendarCard) => Promise<boolean>;
   readonly onViewInGraph: (entityId: EntityId) => void;
+  readonly nextCompleteDate?: IsoDate | null;
+  readonly nextSkipDate?: IsoDate | null;
+  readonly onCompleteRecurring?: (card: CalendarCard) => Promise<boolean>;
+  readonly onSkipRecurring?: (card: CalendarCard) => Promise<boolean>;
+  readonly onPauseRoutine?: (card: CalendarCard) => Promise<boolean>;
   readonly showDateBadge?: boolean;
   readonly compact?: boolean;
 }
@@ -128,14 +134,24 @@ export function CalendarDayCard({
   onCompleteOrUnlock,
   onClearCheckIn,
   onViewInGraph,
+  nextCompleteDate = null,
+  nextSkipDate = null,
+  onCompleteRecurring,
+  onSkipRecurring,
+  onPauseRoutine,
   showDateBadge = false,
   compact = false,
 }: CalendarDayCardProps): React.JSX.Element {
   const rescheduleContainerRef = useRef<HTMLDivElement | null>(null);
   const rescheduleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const recurringActionContainerRef = useRef<HTMLDivElement | null>(null);
+  const recurringActionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [isActionBusy, setIsActionBusy] = useState(false);
+  const [isRecurringActionOpen, setIsRecurringActionOpen] = useState(false);
 
   const isCheckInOnly = card.kinds.length === 1 && card.primary_kind === "follow_up";
+  const isCoalescedRecurring =
+    card.is_recurring && card.kinds.includes("scheduled") && card.kinds.includes("follow_up");
   const isFollowUpCard = card.kinds.includes("follow_up");
   const canDoneTask =
     !card.is_completed &&
@@ -212,6 +228,8 @@ export function CalendarDayCard({
     }
   };
 
+  const completeRecurringHandler = onCompleteRecurring ?? onCompleteOrUnlock;
+
   const cardClassName = [
     styles.card,
     compact ? styles.cardCompact : "",
@@ -238,6 +256,12 @@ export function CalendarDayCard({
         <span className={`${styles.pill} ${getPriorityClass(card.effective_priority)}`}>
           {card.effective_priority}
         </span>
+        {card.is_recurring && card.schedule_summary !== null && (
+          <span className={`${styles.pill} ${styles.routinePill}`} title={card.schedule_summary}>
+            <Repeat size={12} aria-hidden="true" />
+            <span className={styles.pillText}>{card.schedule_summary}</span>
+          </span>
+        )}
         {card.blast_radius_total >= 2 && (
           <span className={`${styles.pill} ${styles.blastPill}`}>
             Unlocks {card.blast_radius_total}
@@ -250,7 +274,11 @@ export function CalendarDayCard({
         )}
         {card.is_completed && (
           <span className={`${styles.pill} ${styles.completedPill}`}>
-            {card.entity_type === "gate" ? "Unlocked" : "Done"}
+            {card.is_recurring_occurrence
+              ? "Routine done"
+              : card.entity_type === "gate"
+                ? "Unlocked"
+                : "Done"}
           </span>
         )}
         {relationBadge !== null && (
@@ -322,41 +350,46 @@ export function CalendarDayCard({
 
       {!card.is_completed && (
         <div className={styles.actionsRow}>
-          <div ref={rescheduleContainerRef} className={styles.rescheduleAnchor}>
-            <button
-              ref={rescheduleTriggerRef}
-              type="button"
-              data-testid="calendar-reschedule-btn"
-              className={styles.actionButton}
-              aria-label={`Reschedule ${card.title}`}
-              aria-expanded={isRescheduleOpen}
-              onClick={() => onToggleReschedule(card.card_id)}
-            >
-              Reschedule
-            </button>
-            <CalendarReschedulePopover
-              card={card}
-              today={today}
-              isOpen={isRescheduleOpen}
-              containerRef={rescheduleContainerRef}
-              triggerRef={rescheduleTriggerRef}
-              onDismiss={onCloseReschedule}
-              onSubmit={onRescheduleSubmit}
-              onViewInGraph={onViewInGraph}
-            />
-          </div>
+          {canDoneTask && isCoalescedRecurring && (
+            <div ref={recurringActionContainerRef} className={styles.rescheduleAnchor}>
+              <button
+                ref={recurringActionTriggerRef}
+                type="button"
+                className={`${styles.actionButton} ${styles.actionPrimary}`}
+                aria-label={`Actions for ${card.title}`}
+                aria-expanded={isRecurringActionOpen}
+                disabled={isActionBusy}
+                onClick={() => setIsRecurringActionOpen((prev) => !prev)}
+              >
+                Actions
+              </button>
+              <CalendarRecurringActionPopover
+                card={card}
+                today={today}
+                nextCompleteDate={nextCompleteDate}
+                isOpen={isRecurringActionOpen}
+                containerRef={recurringActionContainerRef}
+                triggerRef={recurringActionTriggerRef}
+                onDismiss={() => setIsRecurringActionOpen(false)}
+                onCompleteRecurring={completeRecurringHandler}
+                onClearCheckIn={onClearCheckIn}
+              />
+            </div>
+          )}
 
-          {canDoneTask && (
+          {canDoneTask && !isCoalescedRecurring && (
             <button
               type="button"
               className={`${styles.actionButton} ${styles.actionPrimary}`}
               aria-label={`Mark ${card.title} done`}
               disabled={isActionBusy}
               onClick={() => {
-                void runSecondaryAction(() => onCompleteOrUnlock(card));
+                void runSecondaryAction(() =>
+                  card.is_recurring ? completeRecurringHandler(card) : onCompleteOrUnlock(card),
+                );
               }}
             >
-              Done
+              {card.is_recurring ? "Mark done" : "Done"}
             </button>
           )}
 
@@ -388,6 +421,33 @@ export function CalendarDayCard({
               Unlock Gate
             </button>
           )}
+
+          <div ref={rescheduleContainerRef} className={styles.rescheduleAnchor}>
+            <button
+              ref={rescheduleTriggerRef}
+              type="button"
+              data-testid="calendar-reschedule-btn"
+              className={styles.actionButton}
+              aria-label={`Reschedule ${card.title}`}
+              aria-expanded={isRescheduleOpen}
+              onClick={() => onToggleReschedule(card.card_id)}
+            >
+              Reschedule
+            </button>
+            <CalendarReschedulePopover
+              card={card}
+              today={today}
+              isOpen={isRescheduleOpen}
+              containerRef={rescheduleContainerRef}
+              triggerRef={rescheduleTriggerRef}
+              onDismiss={onCloseReschedule}
+              onSubmit={onRescheduleSubmit}
+              onViewInGraph={onViewInGraph}
+              nextSkipDate={nextSkipDate}
+              {...(onSkipRecurring !== undefined ? { onSkipRecurring } : {})}
+              {...(onPauseRoutine !== undefined ? { onPauseRoutine } : {})}
+            />
+          </div>
 
           <div className={styles.iconActions}>
             <button

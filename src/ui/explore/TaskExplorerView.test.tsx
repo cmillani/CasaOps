@@ -535,4 +535,85 @@ describe("TaskExplorerView (AC-5)", () => {
     fireEvent.mouseDown(document.body);
     expect(statusTrigger).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("filters by All | One-Time | Recurring and searches reference_specs and occurrence notes (AC-4, AC-7)", () => {
+    let seq = 1;
+    const ctx = { now: NOW, nextId: () => `rec_${seq++}` };
+    let graph = createEmptyGraph();
+    graph = unwrap(createSpace(graph, { id: "sp_kit", title: "Kitchen" }, ctx)).graph;
+    graph = unwrap(
+      createTask(graph, { id: "t_onetime", title: "Paint pantry shelf", priority: "P2" }, ctx),
+    ).graph;
+    graph = unwrap(
+      createTask(
+        graph,
+        {
+          id: "t_rec",
+          title: "Replace water cartridge",
+          priority: "P1",
+          scheduled_date: TODAY,
+          recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+        },
+        ctx,
+      ),
+    ).graph;
+
+    graph = {
+      ...graph,
+      reference_specs: [
+        {
+          id: "spec_cartridge",
+          entity_id: "t_rec",
+          kind: "note",
+          label: "Filter model",
+          value: "MWF-9000",
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      ],
+      timeline: [
+        {
+          id: "tl_occ_1",
+          entity_id: "t_rec",
+          kind: "system",
+          created_at: NOW,
+          event: {
+            type: "occurrence_completed",
+            completed_on: "2026-04-01",
+            previous_scheduled_date: "2026-04-01",
+            next_scheduled_date: TODAY,
+            note: "Flushed lines with vinegar",
+          },
+        },
+      ],
+    };
+
+    renderWithState({ graph });
+
+    // All shows both tasks
+    expect(screen.getByText("Paint pantry shelf")).toBeInTheDocument();
+    expect(screen.getByText("Replace water cartridge")).toBeInTheDocument();
+
+    // Recurring filter shows only recurring task
+    fireEvent.click(screen.getByRole("button", { name: /^Recurring$/i }));
+    expect(screen.queryByText("Paint pantry shelf")).not.toBeInTheDocument();
+    expect(screen.getByText("Replace water cartridge")).toBeInTheDocument();
+
+    // One-Time filter shows only one-time task
+    fireEvent.click(screen.getByRole("button", { name: /^One-Time$/i }));
+    expect(screen.getByText("Paint pantry shelf")).toBeInTheDocument();
+    expect(screen.queryByText("Replace water cartridge")).not.toBeInTheDocument();
+
+    // Back to All and search by reference_specs value
+    fireEvent.click(screen.getByRole("button", { name: /^All$/i }));
+    const searchInput = screen.getByRole("searchbox", { name: /search tasks/i });
+    fireEvent.change(searchInput, { target: { value: "MWF-9000" } });
+    expect(screen.getByText("Replace water cartridge")).toBeInTheDocument();
+    expect(screen.queryByText("Paint pantry shelf")).not.toBeInTheDocument();
+
+    // Search by occurrence event.note
+    fireEvent.change(searchInput, { target: { value: "vinegar" } });
+    expect(screen.getByText("Replace water cartridge")).toBeInTheDocument();
+    expect(screen.queryByText("Paint pantry shelf")).not.toBeInTheDocument();
+  });
 });
