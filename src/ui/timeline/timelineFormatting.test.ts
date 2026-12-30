@@ -571,6 +571,73 @@ describe("formatTimelineDisplay", () => {
     });
   });
 
+  it("formats occurrence_completed and occurrence_skipped with and without notes", () => {
+    const { graph, taskIds } = buildFixtureGraph();
+    const completedPlain: TimelineEntry = {
+      id: "tl_occ_c1",
+      entity_id: taskIds[0] as EntityId,
+      created_at: "2026-04-10T10:00:00Z",
+      kind: "system",
+      event: {
+        type: "occurrence_completed",
+        completed_on: "2026-04-10",
+        previous_scheduled_date: "2026-04-10",
+        next_scheduled_date: "2026-07-10",
+      },
+    };
+    const completedNote: TimelineEntry = {
+      id: "tl_occ_c2",
+      entity_id: taskIds[0] as EntityId,
+      created_at: "2026-04-10T10:00:00Z",
+      kind: "system",
+      event: {
+        type: "occurrence_completed",
+        completed_on: "2026-04-10",
+        previous_scheduled_date: "2026-04-10",
+        next_scheduled_date: "2026-07-10",
+        note: "Replaced MERV 11 filter",
+      },
+    };
+    const skippedPlain: TimelineEntry = {
+      id: "tl_occ_s1",
+      entity_id: taskIds[0] as EntityId,
+      created_at: "2026-04-10T10:05:00Z",
+      kind: "system",
+      event: {
+        type: "occurrence_skipped",
+        skipped_on: "2026-04-10",
+        previous_scheduled_date: "2026-04-10",
+        next_scheduled_date: "2026-05-10",
+      },
+    };
+    const skippedNote: TimelineEntry = {
+      id: "tl_occ_s2",
+      entity_id: taskIds[0] as EntityId,
+      created_at: "2026-04-10T10:05:00Z",
+      kind: "system",
+      event: {
+        type: "occurrence_skipped",
+        skipped_on: "2026-04-10",
+        previous_scheduled_date: "2026-04-10",
+        next_scheduled_date: "2026-05-10",
+        note: "Away on trip",
+      },
+    };
+
+    expect(formatTimelineDisplay(completedPlain, graph).text).toBe(
+      "Completed on 2026-04-10 (next due 2026-07-10)",
+    );
+    expect(formatTimelineDisplay(completedNote, graph).text).toBe(
+      "Completed on 2026-04-10 (next due 2026-07-10) · Replaced MERV 11 filter",
+    );
+    expect(formatTimelineDisplay(skippedPlain, graph).text).toBe(
+      "Skipped on 2026-04-10 (next due 2026-05-10)",
+    );
+    expect(formatTimelineDisplay(skippedNote, graph).text).toBe(
+      "Skipped on 2026-04-10 (next due 2026-05-10) · Away on trip",
+    );
+  });
+
   it("falls back gracefully on invalid timestamps in formatTimelineTimestamp", () => {
     expect(formatTimelineTimestamp("not-a-date", "2026-04-10T12:00:00Z")).toBe("not-a-date");
   });

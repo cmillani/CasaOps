@@ -1,6 +1,13 @@
 import { Plus } from "lucide-react";
 import type React from "react";
-import type { Bundle, CasaOpsGraph, Contact, EntityId, SpaceTreeOption } from "../../domain";
+import type {
+  Bundle,
+  CasaOpsGraph,
+  Contact,
+  EntityId,
+  IsoDate,
+  SpaceTreeOption,
+} from "../../domain";
 import { StagedOptionPickerSheet } from "../pickers/StagedOptionPickerSheet";
 import {
   type PrecedenceCandidateOption,
@@ -9,11 +16,19 @@ import {
 import type { ActiveLayer5Picker } from "./captureViewHelpers";
 import { InlineNewContactForm } from "./InlineNewContactForm";
 import styles from "./QuickCaptureDrawer.module.css";
-import type { CaptureDraft } from "./quickCaptureLogic";
+import { type CaptureDraft, setDraftBlockedByIds } from "./quickCaptureLogic";
 import type { PendingContactDraft } from "./types";
+
+export interface CaptureFixtureOption {
+  readonly id: EntityId;
+  readonly title: string;
+  readonly spaceTitle: string | null;
+}
 
 export interface CaptureLayer5PickersProps {
   readonly activePicker: ActiveLayer5Picker;
+  readonly graph: CasaOpsGraph;
+  readonly today: IsoDate;
   readonly draft: CaptureDraft;
   readonly setDraft: React.Dispatch<React.SetStateAction<CaptureDraft>>;
   readonly previewGraph: CasaOpsGraph;
@@ -21,6 +36,7 @@ export interface CaptureLayer5PickersProps {
   readonly blockedByOptions: readonly PrecedenceCandidateOption[];
   readonly sortedContacts: readonly Contact[];
   readonly indentedSpaces: readonly SpaceTreeOption[];
+  readonly sortedFixtures: readonly CaptureFixtureOption[];
   readonly sortedBundles: readonly Bundle[];
   readonly showInlineNewContact: boolean;
   readonly editingPendingContact: PendingContactDraft | null;
@@ -39,6 +55,8 @@ export interface CaptureLayer5PickersProps {
 
 export function CaptureLayer5Pickers({
   activePicker,
+  graph,
+  today,
   draft,
   setDraft,
   previewGraph,
@@ -46,6 +64,7 @@ export function CaptureLayer5Pickers({
   blockedByOptions,
   sortedContacts,
   indentedSpaces,
+  sortedFixtures,
   sortedBundles,
   showInlineNewContact,
   editingPendingContact,
@@ -73,18 +92,15 @@ export function CaptureLayer5Pickers({
           multiSelect
           helperNote="Select items that must finish before this item can start."
           onToggleOption={(id) => {
-            setDraft((prev) => ({
-              ...prev,
-              blockedByIds: prev.blockedByIds.includes(id)
+            setDraft((prev) => {
+              const nextIds = prev.blockedByIds.includes(id)
                 ? prev.blockedByIds.filter((existing) => existing !== id)
-                : [...prev.blockedByIds, id],
-            }));
+                : [...prev.blockedByIds, id];
+              return setDraftBlockedByIds(prev, nextIds, graph, today);
+            });
           }}
           onConfirmSelection={(nextIds) => {
-            setDraft((prev) => ({
-              ...prev,
-              blockedByIds: [...nextIds],
-            }));
+            setDraft((prev) => setDraftBlockedByIds(prev, nextIds, graph, today));
           }}
           onClose={() => onSetActivePicker(null)}
         />
@@ -235,6 +251,31 @@ export function CaptureLayer5Pickers({
             setDraft((prev) => ({
               ...prev,
               spaceIds: [...nextIds],
+            }));
+          }}
+          onClose={() => onSetActivePicker(null)}
+        />
+      ) : null}
+
+      {/* Layer 5: Fixture Picker (Fixture title · Space title) */}
+      {activePicker === "fixture" ? (
+        <StagedOptionPickerSheet
+          title="Select Fixtures"
+          searchLabel="Search fixtures"
+          searchPlaceholder="Search fixtures..."
+          emptyText="No matching fixtures."
+          options={sortedFixtures.map((fixture) => ({
+            id: fixture.id,
+            label:
+              fixture.spaceTitle !== null
+                ? `${fixture.title} · ${fixture.spaceTitle}`
+                : fixture.title,
+          }))}
+          initialSelectedIds={draft.fixtureIds}
+          onConfirm={(nextIds) => {
+            setDraft((prev) => ({
+              ...prev,
+              fixtureIds: [...nextIds],
             }));
           }}
           onClose={() => onSetActivePicker(null)}

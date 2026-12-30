@@ -20,6 +20,7 @@ import {
   type RelationshipPickerCommit,
   type RelationshipPickerMode,
 } from "../RelationshipPicker";
+import { InspectorTargetFixturesSection } from "./InspectorRecurringMaintenanceList";
 import {
   ContactChannelButtons,
   type EntityChipRenderer,
@@ -91,8 +92,6 @@ export function InspectorRelationshipsSection({
     removeInSpaceEdge,
     addInBundleEdge,
     removeInBundleEdge,
-    addTargetsEdge,
-    removeTargetsEdge,
     linkContactToEntity,
     unlinkContactFromEntity,
   } = useCasaOpsApp();
@@ -237,13 +236,15 @@ export function InspectorRelationshipsSection({
           <section ref={blocksSectionRef} className={styles.section}>
             <div className={styles.sectionHeader}>
               <h3 className={styles.sectionTitle}>Blocks / Unlocks</h3>
-              <button
-                type="button"
-                className={styles.compactButton}
-                onClick={() => onTogglePicker("blocks_unlocks")}
-              >
-                + Link
-              </button>
+              {!(lookup.type === "task" && lookup.entity.recurrence !== null) && (
+                <button
+                  type="button"
+                  className={styles.compactButton}
+                  onClick={() => onTogglePicker("blocks_unlocks")}
+                >
+                  + Link
+                </button>
+              )}
             </div>
             {downstreamDeps.length > 0 ? (
               <div className={styles.chipList}>
@@ -351,6 +352,7 @@ export function InspectorRelationshipsSection({
             })()}
 
           {lookup.type === "task" &&
+            lookup.entity.recurrence === null &&
             (() => {
               const deliveredIds = graph.edges.fulfills
                 .filter((edge) => edge.task_id === entityId)
@@ -768,36 +770,36 @@ export function InspectorRelationshipsSection({
 
           {(lookup.type === "deliverable" || lookup.type === "task") &&
             (() => {
-              const targetedFixtureIds =
-                lookup.type === "deliverable"
-                  ? graph.edges.targets
-                      .filter((edge) => edge.entity_id === entityId)
-                      .map((edge) => edge.fixture_id)
-                  : [];
-              const derivedFixtureSpaceIds =
-                lookup.type === "deliverable"
-                  ? Array.from(
-                      new Set(
-                        targetedFixtureIds
-                          .map((fid) => getOwnRecordValue(graph.fixtures, fid)?.space_id)
-                          .filter(
-                            (sid): sid is EntityId =>
-                              sid !== undefined &&
-                              !directSpaceIds.includes(sid) &&
-                              !inheritedSpaceIds.includes(sid),
-                          ),
-                      ),
-                    )
-                  : [];
-              const availableFixturesToTarget =
-                lookup.type === "deliverable"
-                  ? Object.values(graph.fixtures)
-                      .filter((f) => !targetedFixtureIds.includes(f.id))
-                      .sort((a, b) => {
-                        const cmp = compareStringsDeterministic(a.title, b.title);
-                        return cmp !== 0 ? cmp : compareIds(a.id, b.id);
-                      })
-                  : [];
+              const canTargetFixtures =
+                lookup.type === "deliverable" ||
+                !graph.edges.fulfills.some((edge) => edge.task_id === entityId);
+              const targetedFixtureIds = canTargetFixtures
+                ? graph.edges.targets
+                    .filter((edge) => edge.entity_id === entityId)
+                    .map((edge) => edge.fixture_id)
+                : [];
+              const derivedFixtureSpaceIds = canTargetFixtures
+                ? Array.from(
+                    new Set(
+                      targetedFixtureIds
+                        .map((fid) => getOwnRecordValue(graph.fixtures, fid)?.space_id)
+                        .filter(
+                          (sid): sid is EntityId =>
+                            sid !== undefined &&
+                            !directSpaceIds.includes(sid) &&
+                            !inheritedSpaceIds.includes(sid),
+                        ),
+                    ),
+                  )
+                : [];
+              const availableFixturesToTarget = canTargetFixtures
+                ? Object.values(graph.fixtures)
+                    .filter((f) => !targetedFixtureIds.includes(f.id))
+                    .sort((a, b) => {
+                      const cmp = compareStringsDeterministic(a.title, b.title);
+                      return cmp !== 0 ? cmp : compareIds(a.id, b.id);
+                    })
+                : [];
 
               return (
                 <>
@@ -849,57 +851,16 @@ export function InspectorRelationshipsSection({
                     )}
                   </section>
 
-                  {lookup.type === "deliverable" && (
-                    <section className={styles.section}>
-                      <div className={styles.sectionHeader}>
-                        <h3 className={styles.sectionTitle}>Fixtures this delivers</h3>
-                        {availableFixturesToTarget.length > 0 && (
-                          <button
-                            type="button"
-                            className={styles.compactButton}
-                            onClick={() => setIsTargetsPickerOpen((prev) => !prev)}
-                          >
-                            + Add Fixture
-                          </button>
-                        )}
-                      </div>
-                      {targetedFixtureIds.length > 0 ? (
-                        <div className={styles.chipList}>
-                          {targetedFixtureIds.map((fid) =>
-                            renderEntityChip(fid, undefined, "target-fixture", () => {
-                              void removeTargetsEdge(entityId, fid);
-                            }),
-                          )}
-                        </div>
-                      ) : (
-                        <p className={styles.mutedText}>No fixtures targeted yet.</p>
-                      )}
-                      {isTargetsPickerOpen && availableFixturesToTarget.length > 0 && (
-                        <select
-                          aria-label="Select fixture to target"
-                          className={styles.select}
-                          defaultValue=""
-                          onChange={(event) => {
-                            const nextFixtureId = event.target.value;
-                            if (nextFixtureId !== "") {
-                              void addTargetsEdge(entityId, nextFixtureId).then((okRes) => {
-                                if (okRes) setIsTargetsPickerOpen(false);
-                              });
-                            }
-                          }}
-                        >
-                          <option value="">Choose a fixture…</option>
-                          {availableFixturesToTarget.map((f) => {
-                            const spTitle = getOwnRecordValue(graph.spaces, f.space_id)?.title;
-                            return (
-                              <option key={f.id} value={f.id}>
-                                {spTitle !== undefined ? `${f.title} (${spTitle})` : f.title}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      )}
-                    </section>
+                  {canTargetFixtures && (
+                    <InspectorTargetFixturesSection
+                      entityId={entityId}
+                      entityType={lookup.type}
+                      targetedFixtureIds={targetedFixtureIds}
+                      availableFixturesToTarget={availableFixturesToTarget}
+                      isTargetsPickerOpen={isTargetsPickerOpen}
+                      setIsTargetsPickerOpen={setIsTargetsPickerOpen}
+                      renderEntityChip={renderEntityChip}
+                    />
                   )}
 
                   <section className={styles.section}>

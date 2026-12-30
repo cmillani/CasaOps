@@ -7,6 +7,7 @@ import {
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
   createSpace,
   createTask,
@@ -15,6 +16,7 @@ import {
   type IsoDate,
   type IsoTimestamp,
   type MutationContext,
+  type RecurrenceRule,
   transitionStatus,
 } from "../../domain";
 import {
@@ -25,6 +27,9 @@ import {
   reconcileCaptureDraftWithGraph,
   resetDraftForAddAnother,
   setDraftBallInCourt,
+  setDraftBlockedByIds,
+  setDraftRecurrence,
+  setDraftScheduledDate,
   setDraftUnlockDate,
   switchCaptureEntityType,
 } from "./quickCaptureLogic";
@@ -865,6 +870,207 @@ describe("quickCaptureLogic", () => {
 
       const reset = resetDraftForAddAnother(scheduled, {}, res.value.graph);
       expect(reset.scheduledDate).toBeNull();
+    });
+  });
+
+  describe("recurring routines, smart auto-date freshness, fixtures & alreadyDoneToday (AC-2, AC-3, AC-4)", () => {
+    it("consumes initialTitle, initialRecurrence, initialExecutionType, initialPriority, and fixtureIds from CaptureContext", () => {
+      const fx = buildFixtureGraph();
+      const ctx = makeCtx("fix");
+      const graphWithFixture = unwrap(
+        createFixture(
+          fx.graph,
+          { id: "fx_fridge", title: "Fridge", space_id: fx.spaceId, kind: "appliance" },
+          ctx,
+        ),
+      ).graph;
+      const rule: RecurrenceRule = {
+        mode: "fixed_calendar",
+        interval: 1,
+        unit: "year",
+        month: 10,
+        day_of_month: 15,
+        anchor_date: "2026-10-15",
+      };
+
+      const draft = createInitialCaptureDraft(
+        {
+          initialEntityType: "task",
+          initialTitle: "Replace fridge water filter",
+          initialRecurrence: rule,
+          initialExecutionType: "diy",
+          initialPriority: "P1",
+          fixtureIds: ["fx_fridge", "missing_fixture"],
+          sourceView: "focus_routines",
+        },
+        graphWithFixture,
+        TODAY,
+      );
+
+      expect(draft.title).toBe("Replace fridge water filter");
+      expect(draft.recurrence).toEqual(rule);
+      expect(draft.executionType).toBe("diy");
+      expect(draft.priority).toBe("P1");
+      expect(draft.fixtureIds).toEqual(["fx_fridge"]);
+      expect(draft.scheduledDate).toBe("2026-10-15");
+      expect(draft.isScheduledDateCustom).toBe(false);
+    });
+
+    it("auto-recomputes scheduledDate on rule changes unless customized or blocked by unresolved prerequisite", () => {
+      const fx = buildFixtureGraph();
+      const base = createInitialCaptureDraft({}, fx.graph, TODAY);
+
+      const quarterly: RecurrenceRule = { mode: "after_completion", interval: 3, unit: "month" };
+      const withQuarterly = setDraftRecurrence(base, quarterly, fx.graph, TODAY);
+      expect(withQuarterly.scheduledDate).toBe(TODAY);
+      expect(withQuarterly.isScheduledDateCustom).toBe(false);
+
+      const yearlyOct: RecurrenceRule = {
+        mode: "fixed_calendar",
+        interval: 1,
+        unit: "year",
+        month: 10,
+        day_of_month: 15,
+        anchor_date: "2026-10-15",
+      };
+      const switchedToYearly = setDraftRecurrence(withQuarterly, yearlyOct, fx.graph, TODAY);
+      expect(switchedToYearly.scheduledDate).toBe("2026-10-15");
+
+      // Adding unresolved blocker clears auto-computed scheduledDate and unchecks alreadyDoneToday
+      const withDone = { ...switchedToYearly, alreadyDoneToday: true };
+      const blocked = setDraftBlockedByIds(withDone, [fx.deliverableId], fx.graph, TODAY);
+      expect(blocked.scheduledDate).toBeNull();
+      expect(blocked.alreadyDoneToday).toBe(false);
+
+      // Removing unresolved blocker recomputes scheduledDate when still uncustomized
+      const unblocked = setDraftBlockedByIds(blocked, [], fx.graph, TODAY);
+      expect(unblocked.scheduledDate).toBe("2026-10-15");
+
+      // Once user manually customizes scheduledDate, rule changes preserve it
+      const customDated = setDraftScheduledDate(unblocked, "2026-06-01");
+      expect(customDated.isScheduledDateCustom).toBe(true);
+      const afterRuleChange = setDraftRecurrence(customDated, quarterly, fx.graph, TODAY);
+      expect(afterRuleChange.scheduledDate).toBe("2026-06-01");
+    });
+
+    it("wires TARGETS edges for normal recurring tasks and commits alreadyDoneToday atomically with note", () => {
+      const fx = buildFixtureGraph();
+      const ctx = makeCtx("rec");
+      const graphWithFixture = unwrap(
+        createFixture(
+          fx.graph,
+          { id: "fx_hvac", title: "HVAC Unit", space_id: fx.spaceId, kind: "appliance" },
+          ctx,
+        ),
+      ).graph;
+
+      const rule: RecurrenceRule = { mode: "after_completion", interval: 3, unit: "month" };
+      const normalDraft = {
+        ...createInitialCaptureDraft(
+          { initialRecurrence: rule, fixtureIds: ["fx_hvac"] },
+          graphWithFixture,
+          TODAY,
+        ),
+        title: "Replace HVAC filter",
+      };
+
+      const normalRes = applyQuickCaptureDraft(graphWithFixture, normalDraft, ctx, TODAY);
+      expect(normalRes.ok).toBe(true);
+      if (!normalRes.ok) return;
+      expect(normalRes.value.graph.tasks[normalRes.value.createdId]?.recurrence).toEqual(rule);
+      expect(
+        normalRes.value.graph.edges.targets.some(
+          (e) => e.entity_id === normalRes.value.createdId && e.fixture_id === "fx_hvac",
+        ),
+      ).toBe(true);
+
+      // Already done today atomic create
+      const doneTodayDraft = {
+        ...normalDraft,
+        title: "Flush water heater",
+        alreadyDoneToday: true,
+        initialCompletionNote: "Used sediment hose",
+      };
+      const doneRes = applyQuickCaptureDraft(graphWithFixture, doneTodayDraft, ctx, TODAY);
+      expect(doneRes.ok).toBe(true);
+      if (!doneRes.ok) return;
+      const created = doneRes.value.graph.tasks[doneRes.value.createdId];
+      expect(created?.scheduled_date).toBe("2026-07-10");
+      expect(
+        doneRes.value.graph.timeline.some(
+          (entry) =>
+            entry.entity_id === doneRes.value.createdId &&
+            entry.kind === "system" &&
+            entry.event.type === "occurrence_completed" &&
+            entry.event.note === "Used sediment hose",
+        ),
+      ).toBe(true);
+      expect(
+        doneRes.value.graph.edges.targets.some(
+          (e) => e.entity_id === doneRes.value.createdId && e.fixture_id === "fx_hvac",
+        ),
+      ).toBe(true);
+    });
+
+    it("reconciles deleted fixtureIds and tracks recurrence/fixtureIds in isCaptureDraftDirty", () => {
+      const fx = buildFixtureGraph();
+      const ctx = makeCtx("rec2");
+      const graphWithFixture = unwrap(
+        createFixture(
+          fx.graph,
+          { id: "fx_hvac", title: "HVAC Unit", space_id: fx.spaceId, kind: "appliance" },
+          ctx,
+        ),
+      ).graph;
+
+      const baseline = createInitialCaptureDraft({}, graphWithFixture, TODAY);
+      const dirtyFixture = { ...baseline, fixtureIds: ["fx_hvac"] };
+      expect(isCaptureDraftDirty(dirtyFixture, baseline)).toBe(true);
+
+      const deletedGraph = unwrap(deleteEntity(graphWithFixture, "fx_hvac", ctx)).graph;
+      const reconciled = reconcileCaptureDraftWithGraph(
+        dirtyFixture,
+        deletedGraph,
+        graphWithFixture,
+      );
+      expect(reconciled.draft.fixtureIds).toEqual([]);
+      expect(reconciled.detachedLabels).toEqual(['Fixture "HVAC Unit"']);
+    });
+
+    it("snaps fixed_calendar anchor_date to auto-computed first due date when switching from Monthly (after done) to Every 2 months on the 5th", () => {
+      const fx = buildFixtureGraph();
+      const base = createInitialCaptureDraft({}, fx.graph, TODAY);
+
+      const monthlyAfterDone = setDraftRecurrence(
+        base,
+        { mode: "after_completion", interval: 1, unit: "month" },
+        fx.graph,
+        TODAY,
+      );
+      expect(monthlyAfterDone.scheduledDate).toBe("2026-04-10");
+      expect(monthlyAfterDone.isScheduledDateCustom).toBe(false);
+
+      const biMonthlyOnFifth = setDraftRecurrence(
+        monthlyAfterDone,
+        {
+          mode: "fixed_calendar",
+          interval: 2,
+          unit: "month",
+          day_of_month: 5,
+          anchor_date: "2026-04-10",
+        },
+        fx.graph,
+        TODAY,
+      );
+
+      expect(biMonthlyOnFifth.scheduledDate).toBe("2026-05-05");
+      expect(biMonthlyOnFifth.recurrence).toEqual({
+        mode: "fixed_calendar",
+        interval: 2,
+        unit: "month",
+        day_of_month: 5,
+        anchor_date: "2026-05-05",
+      });
     });
   });
 });

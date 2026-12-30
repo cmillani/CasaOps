@@ -6,10 +6,13 @@ import {
   addInBundle,
   addInSpace,
   addIsoDays,
+  addTargets,
   type CasaOpsGraph,
+  computeInitialRecurrenceDate,
   createContact,
   createDeliverable,
   createGate,
+  createRecurringTaskWithInitialCompletion,
   createTask,
   type DomainError,
   type EntityId,
@@ -22,9 +25,11 @@ import {
   type IsoDate,
   type IsoTimestamp,
   isBlockableType,
+  isResolvedNode,
   type MutationContext,
   ok,
   type Priority,
+  type RecurrenceRule,
   type Result,
   type TaskBallInCourt,
   validateIsoDate,
@@ -46,7 +51,12 @@ export interface CaptureDraft {
   readonly unlockDate: IsoDate | null;
   readonly followUpDate: IsoDate | null;
   readonly scheduledDate: IsoDate | null;
+  readonly isScheduledDateCustom: boolean;
+  readonly recurrence: RecurrenceRule | null;
+  readonly alreadyDoneToday: boolean;
+  readonly initialCompletionNote: string;
   readonly spaceIds: readonly EntityId[];
+  readonly fixtureIds: readonly EntityId[];
   readonly bundleIds: readonly EntityId[];
   readonly contactIds: readonly EntityId[];
   readonly pendingContacts: readonly PendingContactDraft[];
@@ -72,6 +82,7 @@ export interface QuickCaptureCommitOutput {
 
 export type InheritedContextKeyKind =
   | "space"
+  | "fixture"
   | "bundle"
   | "contact"
   | "fulfills"
@@ -90,10 +101,7 @@ function getDefaultTurnForContext(
   entityType: CaptureEntityType,
 ): GateBallInCourt {
   const defaultTurn = context.defaultBallInCourt ?? "me";
-  if (entityType === "task" && defaultTurn === "none") {
-    return "me";
-  }
-  return defaultTurn;
+  return entityType === "task" && defaultTurn === "none" ? "me" : defaultTurn;
 }
 
 export function addDaysToIsoDate(isoDate: IsoDate, days: number): IsoDate {
@@ -113,61 +121,56 @@ function uniqueIds(ids: readonly EntityId[]): readonly EntityId[] {
 }
 
 function sameIdSet(a: readonly EntityId[], b: readonly EntityId[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
+  if (a.length !== b.length) return false;
   const setA = new Set(a);
-  if (setA.size !== b.length) {
-    return false;
+  return setA.size === b.length && b.every((id) => setA.has(id));
+}
+
+function sameRecurrence(a: RecurrenceRule | null, b: RecurrenceRule | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function hasUnresolvedBlocker(
+  graph: CasaOpsGraph,
+  blockedByIds: readonly EntityId[],
+): boolean {
+  return blockedByIds.some((id) => !isResolvedNode(graph, id));
+}
+
+function computeAutoRecurrenceDate(
+  rule: RecurrenceRule | null,
+  graph: CasaOpsGraph,
+  blockedByIds: readonly EntityId[],
+  today: IsoDate | undefined,
+): IsoDate | null {
+  if (rule === null || today === undefined || hasUnresolvedBlocker(graph, blockedByIds)) {
+    return null;
   }
-  for (const id of b) {
-    if (!setA.has(id)) {
-      return false;
-    }
-  }
-  return true;
+  const computed = computeInitialRecurrenceDate(rule, today);
+  return computed.ok ? computed.value : null;
+}
+
+function existingRecordId<T>(
+  record: Readonly<Record<EntityId, T>>,
+  id: EntityId | undefined,
+): EntityId | null {
+  return id !== undefined && getOwnRecordValue(record, id) !== undefined ? id : null;
 }
 
 export function createInitialCaptureDraft(
   context: CaptureContext,
   graph: CasaOpsGraph,
+  today?: IsoDate,
 ): CaptureDraft {
   const entityType: CaptureEntityType = context.initialEntityType ?? "task";
-
-  const spaceIds =
-    context.spaceId !== undefined && getOwnRecordValue(graph.spaces, context.spaceId) !== undefined
-      ? [context.spaceId]
-      : [];
-
-  const bundleIds =
-    context.bundleId !== undefined &&
-    getOwnRecordValue(graph.bundles, context.bundleId) !== undefined
-      ? [context.bundleId]
-      : [];
-
-  const contactIds =
-    context.contactId !== undefined &&
-    getOwnRecordValue(graph.contacts, context.contactId) !== undefined
-      ? [context.contactId]
-      : [];
-
-  const fulfillsDeliverableId =
-    context.fulfillsDeliverableId !== undefined &&
-    getOwnRecordValue(graph.deliverables, context.fulfillsDeliverableId) !== undefined
-      ? context.fulfillsDeliverableId
-      : null;
-
-  const advancesGateId =
-    context.advancesGateId !== undefined &&
-    getOwnRecordValue(graph.gates, context.advancesGateId) !== undefined
-      ? context.advancesGateId
-      : null;
-
-  const parentGateId =
-    context.parentGateId !== undefined &&
-    getOwnRecordValue(graph.gates, context.parentGateId) !== undefined
-      ? context.parentGateId
-      : null;
+  const spaceId = existingRecordId(graph.spaces, context.spaceId);
+  const bundleId = existingRecordId(graph.bundles, context.bundleId);
+  const contactId = existingRecordId(graph.contacts, context.contactId);
+  const fulfillsDeliverableId = existingRecordId(graph.deliverables, context.fulfillsDeliverableId);
+  const advancesGateId = existingRecordId(graph.gates, context.advancesGateId);
+  const parentGateId = existingRecordId(graph.gates, context.parentGateId);
 
   const rawParentTask =
     context.parentTaskId !== undefined
@@ -183,39 +186,57 @@ export function createInitialCaptureDraft(
     rawParentTask !== undefined && rawParentTask.execution_type !== "discovery"
       ? rawParentTask.id
       : null;
+  const sourceTaskId = rawSourceTask?.id ?? rawParentTask?.id ?? null;
 
-  const sourceTaskId =
-    rawSourceTask !== undefined
-      ? rawSourceTask.id
-      : rawParentTask !== undefined
-        ? rawParentTask.id
-        : null;
+  const isRepeatBlockedByContext =
+    fulfillsDeliverableId !== null || advancesGateId !== null || parentTaskId !== null;
+  const recurrence =
+    !isRepeatBlockedByContext &&
+    context.initialRecurrence !== undefined &&
+    context.initialRecurrence !== null
+      ? context.initialRecurrence
+      : null;
 
-  const initialScheduledDate =
+  const fixtureIds =
+    fulfillsDeliverableId === null && context.fixtureIds !== undefined
+      ? uniqueIds(
+          context.fixtureIds.filter((id) => getOwnRecordValue(graph.fixtures, id) !== undefined),
+        )
+      : [];
+
+  const explicitScheduledDate =
     context.initialScheduledDate !== undefined &&
     context.initialScheduledDate !== null &&
     validateIsoDate(context.initialScheduledDate).ok
       ? context.initialScheduledDate
       : null;
 
+  const scheduledDate =
+    explicitScheduledDate ?? computeAutoRecurrenceDate(recurrence, graph, [], today);
+
   return {
     entityType,
-    title: "",
+    title: context.initialTitle ?? "",
     description: "",
     roleOrTrade: "",
     phone: "",
     email: "",
-    priority: null,
-    executionType: null,
+    priority: context.initialPriority ?? null,
+    executionType: context.initialExecutionType ?? null,
     ballInCourt: getDefaultTurnForContext(context, entityType),
     turnManuallyOverridden: false,
     turnAutoSwitchedByDate: false,
     unlockDate: null,
     followUpDate: null,
-    scheduledDate: initialScheduledDate,
-    spaceIds,
-    bundleIds,
-    contactIds,
+    scheduledDate,
+    isScheduledDateCustom: explicitScheduledDate !== null,
+    recurrence,
+    alreadyDoneToday: false,
+    initialCompletionNote: "",
+    spaceIds: spaceId !== null ? [spaceId] : [],
+    fixtureIds,
+    bundleIds: bundleId !== null ? [bundleId] : [],
+    contactIds: contactId !== null ? [contactId] : [],
     pendingContacts: [],
     blockedByIds: [],
     fulfillsDeliverableId,
@@ -229,28 +250,94 @@ export function createInitialCaptureDraft(
   };
 }
 
+export function setDraftRecurrence(
+  draft: CaptureDraft,
+  nextRule: RecurrenceRule | null,
+  graph: CasaOpsGraph,
+  today: IsoDate,
+): CaptureDraft {
+  if (nextRule === null) {
+    return {
+      ...draft,
+      recurrence: null,
+      alreadyDoneToday: false,
+      initialCompletionNote: "",
+      scheduledDate: draft.isScheduledDateCustom ? draft.scheduledDate : null,
+    };
+  }
+  const blocked = hasUnresolvedBlocker(graph, draft.blockedByIds);
+  const nextScheduledDate = draft.isScheduledDateCustom
+    ? draft.scheduledDate
+    : computeAutoRecurrenceDate(nextRule, graph, draft.blockedByIds, today);
+  const normalizedRule: RecurrenceRule =
+    !draft.isScheduledDateCustom && nextRule.mode === "fixed_calendar" && nextScheduledDate !== null
+      ? { ...nextRule, anchor_date: nextScheduledDate }
+      : nextRule;
+  return {
+    ...draft,
+    recurrence: normalizedRule,
+    scheduledDate: nextScheduledDate,
+    alreadyDoneToday: blocked ? false : draft.alreadyDoneToday,
+    initialCompletionNote: blocked ? "" : draft.initialCompletionNote,
+  };
+}
+
+export function setDraftScheduledDate(
+  draft: CaptureDraft,
+  nextDate: IsoDate | null,
+  removedKey?: string | null,
+): CaptureDraft {
+  const normalized = nextDate !== null && nextDate.trim() !== "" ? nextDate.trim() : null;
+  const nextRemoved =
+    removedKey !== undefined &&
+    removedKey !== null &&
+    !draft.removedInheritedKeys.includes(removedKey)
+      ? [...draft.removedInheritedKeys, removedKey]
+      : draft.removedInheritedKeys;
+  return {
+    ...draft,
+    scheduledDate: normalized,
+    isScheduledDateCustom: true,
+    removedInheritedKeys: nextRemoved,
+  };
+}
+
+export function setDraftBlockedByIds(
+  draft: CaptureDraft,
+  nextBlockedByIds: readonly EntityId[],
+  graph: CasaOpsGraph,
+  today: IsoDate,
+): CaptureDraft {
+  const deduped = uniqueIds(nextBlockedByIds);
+  if (draft.recurrence === null) {
+    return { ...draft, blockedByIds: deduped };
+  }
+  const blocked = hasUnresolvedBlocker(graph, deduped);
+  const nextScheduledDate = draft.isScheduledDateCustom
+    ? draft.scheduledDate
+    : blocked
+      ? null
+      : computeAutoRecurrenceDate(draft.recurrence, graph, deduped, today);
+  return {
+    ...draft,
+    blockedByIds: deduped,
+    scheduledDate: nextScheduledDate,
+    alreadyDoneToday: blocked ? false : draft.alreadyDoneToday,
+    initialCompletionNote: blocked ? "" : draft.initialCompletionNote,
+  };
+}
+
 export function setDraftUnlockDate(
   draft: CaptureDraft,
   unlockDate: IsoDate | null,
   context: CaptureContext,
 ): CaptureDraft {
   const normalizedDate = unlockDate !== null && unlockDate.trim() !== "" ? unlockDate.trim() : null;
-
   if (normalizedDate !== null) {
-    if (!draft.turnManuallyOverridden) {
-      return {
-        ...draft,
-        unlockDate: normalizedDate,
-        ballInCourt: "none",
-        turnAutoSwitchedByDate: true,
-      };
-    }
-    return {
-      ...draft,
-      unlockDate: normalizedDate,
-    };
+    return !draft.turnManuallyOverridden
+      ? { ...draft, unlockDate: normalizedDate, ballInCourt: "none", turnAutoSwitchedByDate: true }
+      : { ...draft, unlockDate: normalizedDate };
   }
-
   if (draft.turnAutoSwitchedByDate) {
     return {
       ...draft,
@@ -259,11 +346,7 @@ export function setDraftUnlockDate(
       turnAutoSwitchedByDate: false,
     };
   }
-
-  return {
-    ...draft,
-    unlockDate: null,
-  };
+  return { ...draft, unlockDate: null };
 }
 
 export function setDraftBallInCourt(draft: CaptureDraft, turn: GateBallInCourt): CaptureDraft {
@@ -280,10 +363,7 @@ export function switchCaptureEntityType(
   nextType: CaptureEntityType,
   context: CaptureContext,
 ): CaptureDraft {
-  if (nextType === draft.entityType) {
-    return draft;
-  }
-
+  if (nextType === draft.entityType) return draft;
   if (
     draft.entityType === "task" &&
     nextType === "gate" &&
@@ -292,11 +372,7 @@ export function switchCaptureEntityType(
   ) {
     return setDraftUnlockDate({ ...draft, entityType: "gate" }, draft.scheduledDate, context);
   }
-
-  return {
-    ...draft,
-    entityType: nextType,
-  };
+  return { ...draft, entityType: nextType };
 }
 
 export function switchDraftFulfillsToPrerequisite(
@@ -304,89 +380,62 @@ export function switchDraftFulfillsToPrerequisite(
   graph: CasaOpsGraph,
 ): { readonly draft: CaptureDraft; readonly removedBlockedByTitle: string | null } {
   const deliverableId = draft.fulfillsDeliverableId;
-  if (deliverableId === null) {
-    return { draft, removedBlockedByTitle: null };
-  }
-
+  if (deliverableId === null) return { draft, removedBlockedByTitle: null };
   const wasBlockedByDeliverable = draft.blockedByIds.includes(deliverableId);
-  const nextBlockedByIds = wasBlockedByDeliverable
-    ? draft.blockedByIds.filter((id) => id !== deliverableId)
-    : draft.blockedByIds;
-  const removedBlockedByTitle = wasBlockedByDeliverable
-    ? (getEntityTitle(graph, deliverableId) ?? "Deliverable")
-    : null;
-
   return {
     draft: {
       ...draft,
       fulfillsDeliverableId: null,
       prerequisiteForDeliverableId: deliverableId,
-      blockedByIds: nextBlockedByIds,
+      blockedByIds: wasBlockedByDeliverable
+        ? draft.blockedByIds.filter((id) => id !== deliverableId)
+        : draft.blockedByIds,
       fulfillsGuardrailDismissed: false,
     },
-    removedBlockedByTitle,
+    removedBlockedByTitle: wasBlockedByDeliverable
+      ? (getEntityTitle(graph, deliverableId) ?? "Deliverable")
+      : null,
   };
+}
+
+function retainUnlessRemoved(
+  id: EntityId | null,
+  kind: InheritedContextKeyKind,
+  removedSet: ReadonlySet<string>,
+): EntityId | null {
+  return id !== null && !removedSet.has(makeInheritedKey(kind, id)) ? id : null;
 }
 
 export function resetDraftForAddAnother(
   current: CaptureDraft,
   context: CaptureContext,
   graph: CasaOpsGraph,
+  today?: IsoDate,
 ): CaptureDraft {
   const base = createInitialCaptureDraft(
-    {
-      ...context,
-      initialEntityType: current.entityType,
-    },
+    { ...context, initialEntityType: current.entityType },
     graph,
+    today,
   );
-
   const removedSet = new Set(current.removedInheritedKeys);
-
-  const spaceIds = base.spaceIds.filter((id) => !removedSet.has(makeInheritedKey("space", id)));
-  const bundleIds = base.bundleIds.filter((id) => !removedSet.has(makeInheritedKey("bundle", id)));
-  const contactIds = base.contactIds.filter(
-    (id) => !removedSet.has(makeInheritedKey("contact", id)),
-  );
-  const fulfillsDeliverableId =
-    base.fulfillsDeliverableId !== null &&
-    !removedSet.has(makeInheritedKey("fulfills", base.fulfillsDeliverableId))
-      ? base.fulfillsDeliverableId
-      : null;
-  const advancesGateId =
-    base.advancesGateId !== null &&
-    !removedSet.has(makeInheritedKey("advances", base.advancesGateId))
-      ? base.advancesGateId
-      : null;
-  const parentTaskId =
-    base.parentTaskId !== null && !removedSet.has(makeInheritedKey("parentTask", base.parentTaskId))
-      ? base.parentTaskId
-      : null;
-  const parentGateId =
-    base.parentGateId !== null && !removedSet.has(makeInheritedKey("parentGate", base.parentGateId))
-      ? base.parentGateId
-      : null;
-  const sourceTaskId =
-    base.sourceTaskId !== null && !removedSet.has(makeInheritedKey("sourceTask", base.sourceTaskId))
-      ? base.sourceTaskId
-      : null;
-  const scheduledDate =
-    base.scheduledDate !== null &&
-    !removedSet.has(makeInheritedKey("scheduledDate", base.scheduledDate))
-      ? base.scheduledDate
-      : null;
+  const keepList = (ids: readonly EntityId[], kind: InheritedContextKeyKind) =>
+    ids.filter((id) => !removedSet.has(makeInheritedKey(kind, id)));
 
   return {
     ...base,
-    scheduledDate,
-    spaceIds,
-    bundleIds,
-    contactIds,
-    fulfillsDeliverableId,
-    advancesGateId,
-    parentTaskId,
-    parentGateId,
-    sourceTaskId,
+    title: "",
+    scheduledDate: retainUnlessRemoved(base.scheduledDate, "scheduledDate", removedSet),
+    spaceIds: keepList(base.spaceIds, "space"),
+    fixtureIds: keepList(base.fixtureIds, "fixture"),
+    bundleIds: keepList(base.bundleIds, "bundle"),
+    contactIds: keepList(base.contactIds, "contact"),
+    fulfillsDeliverableId: retainUnlessRemoved(base.fulfillsDeliverableId, "fulfills", removedSet),
+    advancesGateId: retainUnlessRemoved(base.advancesGateId, "advances", removedSet),
+    parentTaskId: retainUnlessRemoved(base.parentTaskId, "parentTask", removedSet),
+    parentGateId: retainUnlessRemoved(base.parentGateId, "parentGate", removedSet),
+    sourceTaskId: retainUnlessRemoved(base.sourceTaskId, "sourceTask", removedSet),
+    alreadyDoneToday: false,
+    initialCompletionNote: "",
     removedInheritedKeys: [...current.removedInheritedKeys],
   };
 }
@@ -397,15 +446,12 @@ export function isCaptureDraftDirty(draft: CaptureDraft, baseline: CaptureDraft)
     draft.description.trim() !== baseline.description.trim() ||
     draft.roleOrTrade.trim() !== baseline.roleOrTrade.trim() ||
     draft.phone.trim() !== baseline.phone.trim() ||
-    draft.email.trim() !== baseline.email.trim()
+    draft.email.trim() !== baseline.email.trim() ||
+    draft.initialCompletionNote.trim() !== baseline.initialCompletionNote.trim()
   ) {
     return true;
   }
-
-  if (draft.pendingContacts.length > 0) {
-    return true;
-  }
-
+  if (draft.pendingContacts.length > 0) return true;
   if (
     draft.priority !== baseline.priority ||
     draft.executionType !== baseline.executionType ||
@@ -414,6 +460,8 @@ export function isCaptureDraftDirty(draft: CaptureDraft, baseline: CaptureDraft)
     draft.unlockDate !== baseline.unlockDate ||
     draft.followUpDate !== baseline.followUpDate ||
     draft.scheduledDate !== baseline.scheduledDate ||
+    draft.alreadyDoneToday !== baseline.alreadyDoneToday ||
+    !sameRecurrence(draft.recurrence, baseline.recurrence) ||
     draft.fulfillsDeliverableId !== baseline.fulfillsDeliverableId ||
     draft.prerequisiteForDeliverableId !== baseline.prerequisiteForDeliverableId ||
     draft.advancesGateId !== baseline.advancesGateId ||
@@ -423,17 +471,13 @@ export function isCaptureDraftDirty(draft: CaptureDraft, baseline: CaptureDraft)
   ) {
     return true;
   }
-
-  if (
+  return (
     !sameIdSet(draft.spaceIds, baseline.spaceIds) ||
+    !sameIdSet(draft.fixtureIds, baseline.fixtureIds) ||
     !sameIdSet(draft.bundleIds, baseline.bundleIds) ||
     !sameIdSet(draft.contactIds, baseline.contactIds) ||
     !sameIdSet(draft.blockedByIds, baseline.blockedByIds)
-  ) {
-    return true;
-  }
-
-  return false;
+  );
 }
 
 function formatDetachedEntityLabel(
@@ -442,10 +486,9 @@ function formatDetachedEntityLabel(
   previousGraph?: CasaOpsGraph,
 ): string {
   const prevTitle = previousGraph !== undefined ? getEntityTitle(previousGraph, entityId) : null;
-  if (prevTitle !== null && prevTitle.trim() !== "") {
-    return `${roleLabel} "${prevTitle.trim()}"`;
-  }
-  return `${roleLabel} (${entityId})`;
+  return prevTitle !== null && prevTitle.trim() !== ""
+    ? `${roleLabel} "${prevTitle.trim()}"`
+    : `${roleLabel} (${entityId})`;
 }
 
 export function reconcileCaptureDraftWithGraph(
@@ -456,120 +499,94 @@ export function reconcileCaptureDraftWithGraph(
   const detachedLabels: string[] = [];
   let changed = false;
 
-  const nextSpaceIds = draft.spaceIds.filter((id) => {
-    if (getOwnRecordValue(graph.spaces, id) !== undefined) {
-      return true;
+  const filterIds = (
+    ids: readonly EntityId[],
+    exists: (id: EntityId) => boolean,
+    label: string,
+  ): readonly EntityId[] =>
+    ids.filter((id) => {
+      if (exists(id)) return true;
+      changed = true;
+      detachedLabels.push(formatDetachedEntityLabel(label, id, previousGraph));
+      return false;
+    });
+
+  const checkSingle = (
+    id: EntityId | null,
+    exists: (v: EntityId) => boolean,
+    label: string,
+    suppressLabelIfMatches?: EntityId | null,
+  ): EntityId | null => {
+    if (id === null || exists(id)) return id;
+    changed = true;
+    if (id !== suppressLabelIfMatches) {
+      detachedLabels.push(formatDetachedEntityLabel(label, id, previousGraph));
     }
-    changed = true;
-    detachedLabels.push(formatDetachedEntityLabel("Location", id, previousGraph));
-    return false;
-  });
+    return null;
+  };
 
-  const nextBundleIds = draft.bundleIds.filter((id) => {
-    if (getOwnRecordValue(graph.bundles, id) !== undefined) {
-      return true;
-    }
-    changed = true;
-    detachedLabels.push(formatDetachedEntityLabel("Bundle", id, previousGraph));
-    return false;
-  });
+  const nextSpaceIds = filterIds(
+    draft.spaceIds,
+    (id) => getOwnRecordValue(graph.spaces, id) !== undefined,
+    "Location",
+  );
+  const nextFixtureIds = filterIds(
+    draft.fixtureIds,
+    (id) => getOwnRecordValue(graph.fixtures, id) !== undefined,
+    "Fixture",
+  );
+  const nextBundleIds = filterIds(
+    draft.bundleIds,
+    (id) => getOwnRecordValue(graph.bundles, id) !== undefined,
+    "Bundle",
+  );
+  const nextContactIds = filterIds(
+    draft.contactIds,
+    (id) => getOwnRecordValue(graph.contacts, id) !== undefined,
+    "Contact",
+  );
+  const nextBlockedByIds = filterIds(
+    draft.blockedByIds,
+    (id) => {
+      const lookup = getEntity(graph, id);
+      return lookup !== null && isBlockableType(lookup.type);
+    },
+    "Blocker",
+  );
 
-  const nextContactIds = draft.contactIds.filter((id) => {
-    if (getOwnRecordValue(graph.contacts, id) !== undefined) {
-      return true;
-    }
-    changed = true;
-    detachedLabels.push(formatDetachedEntityLabel("Contact", id, previousGraph));
-    return false;
-  });
+  const hasDeliverable = (id: EntityId) => getOwnRecordValue(graph.deliverables, id) !== undefined;
+  const hasGate = (id: EntityId) => getOwnRecordValue(graph.gates, id) !== undefined;
+  const hasTask = (id: EntityId) => getOwnRecordValue(graph.tasks, id) !== undefined;
 
-  const nextBlockedByIds = draft.blockedByIds.filter((id) => {
-    const lookup = getEntity(graph, id);
-    if (lookup !== null && isBlockableType(lookup.type)) {
-      return true;
-    }
-    changed = true;
-    detachedLabels.push(formatDetachedEntityLabel("Blocker", id, previousGraph));
-    return false;
-  });
+  const nextFulfillsDeliverableId = checkSingle(
+    draft.fulfillsDeliverableId,
+    hasDeliverable,
+    "Delivers",
+  );
+  const nextPrerequisiteForDeliverableId = checkSingle(
+    draft.prerequisiteForDeliverableId,
+    hasDeliverable,
+    "Prerequisite for",
+  );
+  const nextAdvancesGateId = checkSingle(draft.advancesGateId, hasGate, "Pushes");
+  const detachedGateId = nextAdvancesGateId === null ? draft.advancesGateId : null;
+  const nextParentGateId = checkSingle(draft.parentGateId, hasGate, "Part of", detachedGateId);
+  const nextParentTaskId = checkSingle(draft.parentTaskId, hasTask, "Part of");
+  const detachedParentTaskId = nextParentTaskId === null ? draft.parentTaskId : null;
+  const nextSourceTaskId = checkSingle(
+    draft.sourceTaskId,
+    hasTask,
+    "Linked task",
+    detachedParentTaskId,
+  );
 
-  let nextFulfillsDeliverableId = draft.fulfillsDeliverableId;
-  if (
-    nextFulfillsDeliverableId !== null &&
-    getOwnRecordValue(graph.deliverables, nextFulfillsDeliverableId) === undefined
-  ) {
-    changed = true;
-    detachedLabels.push(
-      formatDetachedEntityLabel("Delivers", nextFulfillsDeliverableId, previousGraph),
-    );
-    nextFulfillsDeliverableId = null;
-  }
-
-  let nextPrerequisiteForDeliverableId = draft.prerequisiteForDeliverableId;
-  if (
-    nextPrerequisiteForDeliverableId !== null &&
-    getOwnRecordValue(graph.deliverables, nextPrerequisiteForDeliverableId) === undefined
-  ) {
-    changed = true;
-    detachedLabels.push(
-      formatDetachedEntityLabel(
-        "Prerequisite for",
-        nextPrerequisiteForDeliverableId,
-        previousGraph,
-      ),
-    );
-    nextPrerequisiteForDeliverableId = null;
-  }
-
-  let nextAdvancesGateId = draft.advancesGateId;
-  let detachedGateId: EntityId | null = null;
-  if (
-    nextAdvancesGateId !== null &&
-    getOwnRecordValue(graph.gates, nextAdvancesGateId) === undefined
-  ) {
-    changed = true;
-    detachedGateId = nextAdvancesGateId;
-    detachedLabels.push(formatDetachedEntityLabel("Pushes", nextAdvancesGateId, previousGraph));
-    nextAdvancesGateId = null;
-  }
-
-  let nextParentGateId = draft.parentGateId;
-  if (nextParentGateId !== null && getOwnRecordValue(graph.gates, nextParentGateId) === undefined) {
-    changed = true;
-    if (nextParentGateId !== detachedGateId) {
-      detachedLabels.push(formatDetachedEntityLabel("Part of", nextParentGateId, previousGraph));
-    }
-    nextParentGateId = null;
-  }
-
-  let nextParentTaskId = draft.parentTaskId;
-  let detachedParentTaskId: EntityId | null = null;
-  if (nextParentTaskId !== null && getOwnRecordValue(graph.tasks, nextParentTaskId) === undefined) {
-    changed = true;
-    detachedParentTaskId = nextParentTaskId;
-    detachedLabels.push(formatDetachedEntityLabel("Part of", nextParentTaskId, previousGraph));
-    nextParentTaskId = null;
-  }
-
-  let nextSourceTaskId = draft.sourceTaskId;
-  if (nextSourceTaskId !== null && getOwnRecordValue(graph.tasks, nextSourceTaskId) === undefined) {
-    changed = true;
-    if (nextSourceTaskId !== detachedParentTaskId) {
-      detachedLabels.push(
-        formatDetachedEntityLabel("Linked task", nextSourceTaskId, previousGraph),
-      );
-    }
-    nextSourceTaskId = null;
-  }
-
-  if (!changed) {
-    return { draft, detachedLabels: [] };
-  }
+  if (!changed) return { draft, detachedLabels: [] };
 
   return {
     draft: {
       ...draft,
       spaceIds: nextSpaceIds,
+      fixtureIds: nextFixtureIds,
       bundleIds: nextBundleIds,
       contactIds: nextContactIds,
       blockedByIds: nextBlockedByIds,
@@ -586,13 +603,9 @@ export function reconcileCaptureDraftWithGraph(
 
 function allocateCollisionFreeDraftId(graph: CasaOpsGraph): EntityId {
   const base = "__draft__";
-  if (!hasEntityId(graph, base)) {
-    return base;
-  }
+  if (!hasEntityId(graph, base)) return base;
   let suffix = 1;
-  while (hasEntityId(graph, `${base}${suffix}`)) {
-    suffix += 1;
-  }
+  while (hasEntityId(graph, `${base}${suffix}`)) suffix += 1;
   return `${base}${suffix}`;
 }
 
@@ -615,20 +628,16 @@ export function buildQuickCapturePreviewGraph(
           ? "Gate"
           : "Contact";
   const displayLabel = draft.title.trim() !== "" ? draft.title.trim() : `This new ${typeLabel}`;
-  const labelOverrides: Record<EntityId, string> = {
-    [draftEntityId]: displayLabel,
-  };
-
-  const previewCtx: MutationContext = {
-    now,
-    nextId: () => draftEntityId,
-  };
+  const labelOverrides: Record<EntityId, string> = { [draftEntityId]: displayLabel };
+  const previewCtx: MutationContext = { now, nextId: () => draftEntityId };
 
   let previewGraph = graph;
 
   if (draft.entityType === "task") {
     const parentTask =
-      draft.parentTaskId !== null ? getOwnRecordValue(graph.tasks, draft.parentTaskId) : undefined;
+      draft.recurrence === null && draft.parentTaskId !== null
+        ? getOwnRecordValue(graph.tasks, draft.parentTaskId)
+        : undefined;
     const safeParentId =
       parentTask !== undefined && parentTask.status !== "done" ? parentTask.id : null;
 
@@ -642,48 +651,38 @@ export function buildQuickCapturePreviewGraph(
         priority: draft.priority ?? "P2",
         ball_in_court: draft.ballInCourt === "external" ? "external" : "me",
         scheduled_date: draft.scheduledDate,
+        recurrence: draft.recurrence,
       },
       previewCtx,
     );
     if (created.ok) {
       previewGraph = created.value.graph;
-
-      if (draft.fulfillsDeliverableId !== null) {
-        const fulfillsRes = addFulfills(previewGraph, draftEntityId, draft.fulfillsDeliverableId);
-        if (fulfillsRes.ok) {
-          previewGraph = fulfillsRes.value.graph;
+      if (draft.recurrence === null) {
+        if (draft.fulfillsDeliverableId !== null) {
+          const res = addFulfills(previewGraph, draftEntityId, draft.fulfillsDeliverableId);
+          if (res.ok) previewGraph = res.value.graph;
         }
-      }
-      if (draft.prerequisiteForDeliverableId !== null) {
-        const prereqRes = addDependency(
-          previewGraph,
-          draft.prerequisiteForDeliverableId,
-          draftEntityId,
-        );
-        if (prereqRes.ok) {
-          previewGraph = prereqRes.value.graph;
+        if (draft.prerequisiteForDeliverableId !== null) {
+          const res = addDependency(
+            previewGraph,
+            draft.prerequisiteForDeliverableId,
+            draftEntityId,
+          );
+          if (res.ok) previewGraph = res.value.graph;
         }
-      }
-      if (draft.advancesGateId !== null) {
-        const advancesRes = addAdvances(previewGraph, draftEntityId, draft.advancesGateId);
-        if (advancesRes.ok) {
-          previewGraph = advancesRes.value.graph;
+        if (draft.advancesGateId !== null) {
+          const res = addAdvances(previewGraph, draftEntityId, draft.advancesGateId);
+          if (res.ok) previewGraph = res.value.graph;
         }
       }
     }
   } else if (draft.entityType === "deliverable") {
     const created = createDeliverable(
       previewGraph,
-      {
-        id: draftEntityId,
-        title: displayLabel,
-        priority: draft.priority ?? "P2",
-      },
+      { id: draftEntityId, title: displayLabel, priority: draft.priority ?? "P2" },
       previewCtx,
     );
-    if (created.ok) {
-      previewGraph = created.value.graph;
-    }
+    if (created.ok) previewGraph = created.value.graph;
   } else if (draft.entityType === "gate") {
     const parentGate =
       draft.parentGateId !== null ? getOwnRecordValue(graph.gates, draft.parentGateId) : undefined;
@@ -700,16 +699,10 @@ export function buildQuickCapturePreviewGraph(
       },
       previewCtx,
     );
-    if (created.ok) {
-      previewGraph = created.value.graph;
-    }
+    if (created.ok) previewGraph = created.value.graph;
   }
 
-  return {
-    previewGraph,
-    draftEntityId,
-    labelOverrides,
-  };
+  return { previewGraph, draftEntityId, labelOverrides };
 }
 
 export function countCollapsedMoreOptions(draft: CaptureDraft): number {
@@ -733,6 +726,47 @@ export function countCollapsedMoreOptions(draft: CaptureDraft): number {
   return count;
 }
 
+function applyGraphSteps(
+  startGraph: CasaOpsGraph,
+  steps: readonly ((g: CasaOpsGraph) => Result<{ readonly graph: CasaOpsGraph }, DomainError>)[],
+): Result<CasaOpsGraph, DomainError> {
+  let working = startGraph;
+  for (const step of steps) {
+    const res = step(working);
+    if (!res.ok) return res;
+    working = res.value.graph;
+  }
+  return ok(working);
+}
+
+function edgeSteps(
+  ids: readonly EntityId[],
+  linker: (g: CasaOpsGraph, id: EntityId) => Result<{ readonly graph: CasaOpsGraph }, DomainError>,
+): readonly ((g: CasaOpsGraph) => Result<{ readonly graph: CasaOpsGraph }, DomainError>)[] {
+  return uniqueIds(ids).map((id) => (g: CasaOpsGraph) => linker(g, id));
+}
+
+export function buildDoneTodayCaptureInput(
+  draft: CaptureDraft,
+  extraContactIds: readonly EntityId[] = [],
+) {
+  const trimmedNote = draft.initialCompletionNote.trim();
+  return {
+    title: draft.title,
+    description: draft.description,
+    execution_type: draft.executionType,
+    priority: draft.priority ?? ("P2" as const),
+    ball_in_court: (draft.ballInCourt === "external" ? "external" : "me") as TaskBallInCourt,
+    follow_up_date: draft.followUpDate,
+    ...(trimmedNote !== "" ? { completion_note: trimmedNote } : {}),
+    space_ids: uniqueIds(draft.spaceIds),
+    fixture_ids: uniqueIds(draft.fixtureIds),
+    bundle_ids: uniqueIds(draft.bundleIds),
+    contact_ids: uniqueIds([...draft.contactIds, ...extraContactIds]),
+    depends_on_ids: uniqueIds(draft.blockedByIds),
+  };
+}
+
 export function applyQuickCaptureDraft(
   graph: CasaOpsGraph,
   draft: CaptureDraft,
@@ -740,108 +774,90 @@ export function applyQuickCaptureDraft(
   today: IsoDate,
 ): Result<QuickCaptureCommitOutput, DomainError> {
   const todayValidation = validateIsoDate(today);
-  if (!todayValidation.ok) {
-    return todayValidation;
-  }
+  if (!todayValidation.ok) return todayValidation;
 
   let workingGraph = graph;
   const createdContactIds: EntityId[] = [];
   const createdContactNames: string[] = [];
 
-  // Step 1: Create staged inline contacts ONLY for entity types that support Contact links
   if (draft.entityType === "task" || draft.entityType === "gate") {
     for (const pending of draft.pendingContacts) {
-      const contactRes = createContact(
-        workingGraph,
-        {
-          name: pending.name,
-          role_or_trade: pending.role_or_trade,
-          phone: pending.phone,
-          email: pending.email,
-          notes: pending.notes,
-        },
-        ctx,
-      );
-      if (!contactRes.ok) {
-        return contactRes;
-      }
+      const contactRes = createContact(workingGraph, pending, ctx);
+      if (!contactRes.ok) return contactRes;
       workingGraph = contactRes.value.graph;
       createdContactIds.push(contactRes.value.entity.id);
       createdContactNames.push(contactRes.value.entity.name);
     }
   }
-
   const singleNewContactName =
     createdContactIds.length === 1 ? (createdContactNames[0] ?? null) : null;
 
-  // Step 2 & 3: Create primary entity & wire ONLY edges belonging to draft.entityType
   if (draft.entityType === "task") {
-    const taskTurn: TaskBallInCourt = draft.ballInCourt === "external" ? "external" : "me";
+    const allContactIds = uniqueIds([...draft.contactIds, ...createdContactIds]);
+    if (
+      draft.recurrence !== null &&
+      draft.alreadyDoneToday &&
+      !hasUnresolvedBlocker(workingGraph, draft.blockedByIds)
+    ) {
+      const doneRes = createRecurringTaskWithInitialCompletion(
+        workingGraph,
+        {
+          ...buildDoneTodayCaptureInput(draft, createdContactIds),
+          recurrence: draft.recurrence,
+          today,
+        },
+        ctx,
+      );
+      if (!doneRes.ok) return doneRes;
+      return ok({
+        graph: doneRes.value.graph,
+        createdId: doneRes.value.task.id,
+        entityType: "task",
+        createdTitle: doneRes.value.task.title,
+        createdContactIds,
+        singleNewContactName,
+      });
+    }
+
     const taskRes = createTask(
       workingGraph,
       {
         title: draft.title,
         description: draft.description,
-        parent_id: draft.parentTaskId,
+        parent_id: draft.recurrence !== null ? null : draft.parentTaskId,
         execution_type: draft.executionType,
         status: "todo",
         priority: draft.priority ?? "P2",
-        ball_in_court: taskTurn,
+        ball_in_court: draft.ballInCourt === "external" ? "external" : "me",
         follow_up_date: draft.followUpDate,
         scheduled_date: draft.scheduledDate,
+        recurrence: draft.recurrence,
       },
       ctx,
     );
-    if (!taskRes.ok) {
-      return taskRes;
-    }
-    workingGraph = taskRes.value.graph;
+    if (!taskRes.ok) return taskRes;
     const createdId = taskRes.value.entity.id;
 
-    for (const spaceId of uniqueIds(draft.spaceIds)) {
-      const res = addInSpace(workingGraph, createdId, spaceId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const bundleId of uniqueIds(draft.bundleIds)) {
-      const res = addInBundle(workingGraph, createdId, bundleId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const contactId of uniqueIds([...draft.contactIds, ...createdContactIds])) {
-      const res = addHasContact(workingGraph, createdId, contactId, null);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    if (draft.fulfillsDeliverableId !== null) {
-      const res = addFulfills(workingGraph, createdId, draft.fulfillsDeliverableId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    if (draft.prerequisiteForDeliverableId !== null) {
-      const res = addDependency(workingGraph, draft.prerequisiteForDeliverableId, createdId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    if (draft.advancesGateId !== null) {
-      const res = addAdvances(workingGraph, createdId, draft.advancesGateId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const targetId of uniqueIds(draft.blockedByIds)) {
-      const res = addDependency(workingGraph, createdId, targetId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
+    const fulfillsId = draft.recurrence === null ? draft.fulfillsDeliverableId : null;
+    const prereqId = draft.recurrence === null ? draft.prerequisiteForDeliverableId : null;
+    const advancesId = draft.recurrence === null ? draft.advancesGateId : null;
+    const steps = [
+      ...edgeSteps(draft.spaceIds, (g, id) => addInSpace(g, createdId, id)),
+      ...edgeSteps(draft.bundleIds, (g, id) => addInBundle(g, createdId, id)),
+      ...edgeSteps(allContactIds, (g, id) => addHasContact(g, createdId, id, null)),
+      ...(fulfillsId !== null ? [(g: CasaOpsGraph) => addFulfills(g, createdId, fulfillsId)] : []),
+      ...(prereqId !== null ? [(g: CasaOpsGraph) => addDependency(g, prereqId, createdId)] : []),
+      ...(advancesId !== null ? [(g: CasaOpsGraph) => addAdvances(g, createdId, advancesId)] : []),
+      ...(draft.fulfillsDeliverableId === null || draft.recurrence !== null
+        ? edgeSteps(draft.fixtureIds, (g, id) => addTargets(g, createdId, id))
+        : []),
+      ...edgeSteps(draft.blockedByIds, (g, id) => addDependency(g, createdId, id)),
+    ];
+    const wired = applyGraphSteps(taskRes.value.graph, steps);
+    if (!wired.ok) return wired;
 
     return ok({
-      graph: workingGraph,
+      graph: wired.value,
       createdId,
       entityType: "task",
       createdTitle: taskRes.value.entity.title,
@@ -861,32 +877,16 @@ export function applyQuickCaptureDraft(
       },
       ctx,
     );
-    if (!deliverableRes.ok) {
-      return deliverableRes;
-    }
-    workingGraph = deliverableRes.value.graph;
+    if (!deliverableRes.ok) return deliverableRes;
     const createdId = deliverableRes.value.entity.id;
-
-    for (const spaceId of uniqueIds(draft.spaceIds)) {
-      const res = addInSpace(workingGraph, createdId, spaceId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const bundleId of uniqueIds(draft.bundleIds)) {
-      const res = addInBundle(workingGraph, createdId, bundleId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const targetId of uniqueIds(draft.blockedByIds)) {
-      const res = addDependency(workingGraph, createdId, targetId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
+    const wired = applyGraphSteps(deliverableRes.value.graph, [
+      ...edgeSteps(draft.spaceIds, (g, id) => addInSpace(g, createdId, id)),
+      ...edgeSteps(draft.bundleIds, (g, id) => addInBundle(g, createdId, id)),
+      ...edgeSteps(draft.blockedByIds, (g, id) => addDependency(g, createdId, id)),
+    ]);
+    if (!wired.ok) return wired;
     return ok({
-      graph: workingGraph,
+      graph: wired.value,
       createdId,
       entityType: "deliverable",
       createdTitle: deliverableRes.value.entity.title,
@@ -910,26 +910,17 @@ export function applyQuickCaptureDraft(
       },
       ctx,
     );
-    if (!gateRes.ok) {
-      return gateRes;
-    }
-    workingGraph = gateRes.value.graph;
+    if (!gateRes.ok) return gateRes;
     const createdId = gateRes.value.entity.id;
-
-    for (const contactId of uniqueIds([...draft.contactIds, ...createdContactIds])) {
-      const res = addHasContact(workingGraph, createdId, contactId, null);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
-    for (const targetId of uniqueIds(draft.blockedByIds)) {
-      const res = addDependency(workingGraph, createdId, targetId);
-      if (!res.ok) return res;
-      workingGraph = res.value.graph;
-    }
-
+    const wired = applyGraphSteps(gateRes.value.graph, [
+      ...edgeSteps([...draft.contactIds, ...createdContactIds], (g, id) =>
+        addHasContact(g, createdId, id, null),
+      ),
+      ...edgeSteps(draft.blockedByIds, (g, id) => addDependency(g, createdId, id)),
+    ]);
+    if (!wired.ok) return wired;
     return ok({
-      graph: workingGraph,
+      graph: wired.value,
       createdId,
       entityType: "gate",
       createdTitle: gateRes.value.entity.title,
@@ -938,7 +929,6 @@ export function applyQuickCaptureDraft(
     });
   }
 
-  // draft.entityType === "contact"
   const contactRes = createContact(
     workingGraph,
     {
@@ -950,35 +940,21 @@ export function applyQuickCaptureDraft(
     },
     ctx,
   );
-  if (!contactRes.ok) {
-    return contactRes;
-  }
-  workingGraph = contactRes.value.graph;
+  if (!contactRes.ok) return contactRes;
   const createdId = contactRes.value.entity.id;
-
-  const directTargetIds: EntityId[] = [];
-  if (draft.sourceTaskId !== null) {
-    directTargetIds.push(draft.sourceTaskId);
-  }
   const gateTargetId = draft.advancesGateId ?? draft.parentGateId;
-  if (gateTargetId !== null) {
-    directTargetIds.push(gateTargetId);
-  }
-
-  for (const targetId of uniqueIds(directTargetIds)) {
-    const res = addHasContact(workingGraph, targetId, createdId, null);
-    if (!res.ok) return res;
-    workingGraph = res.value.graph;
-  }
-
-  for (const bundleId of uniqueIds(draft.bundleIds)) {
-    const res = addHasContact(workingGraph, bundleId, createdId, "candidate");
-    if (!res.ok) return res;
-    workingGraph = res.value.graph;
-  }
+  const directTargetIds = [
+    ...(draft.sourceTaskId !== null ? [draft.sourceTaskId] : []),
+    ...(gateTargetId !== null ? [gateTargetId] : []),
+  ];
+  const wired = applyGraphSteps(contactRes.value.graph, [
+    ...edgeSteps(directTargetIds, (g, id) => addHasContact(g, id, createdId, null)),
+    ...edgeSteps(draft.bundleIds, (g, id) => addHasContact(g, id, createdId, "candidate")),
+  ]);
+  if (!wired.ok) return wired;
 
   return ok({
-    graph: workingGraph,
+    graph: wired.value,
     createdId,
     entityType: "contact",
     createdTitle: contactRes.value.entity.name,

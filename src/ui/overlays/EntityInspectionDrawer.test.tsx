@@ -9,16 +9,20 @@ import {
   addInBundle,
   addInSpace,
   addReferenceSpec,
+  addTargets,
   addTimelineNote,
+  completeRecurringOccurrence,
   createBundle,
   createContact,
   createDeliverable,
   createEmptyGraph,
+  createFixture,
   createGate,
   createSpace,
   createTask,
   deleteEntity,
   flipBallInCourt,
+  skipRecurringOccurrence,
   transitionStatus,
   updateTask,
 } from "../../domain";
@@ -2463,5 +2467,592 @@ describe("EntityInspectionDrawer", () => {
     renderDrawer({ graph: depRes.value.graph, drawerStack: ["tk_eff_dated"] });
     expect(screen.queryByText(/Move to/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/scheduled before/i)).not.toBeInTheDocument();
+  });
+
+  it("recurring Task Detail: supports inline Mark done bar (keeping drawer open), backdated Done on, Skip cycle, Pause, and overflow Retire / Convert to one-time", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const ctx = { now: NOW, nextId: () => `rec_${++seq}` };
+    let graph = createEmptyGraph();
+    const sp = createSpace(graph, { id: "sp_kit", title: "Kitchen" }, ctx);
+    if (!sp.ok) throw new Error(sp.error.message);
+    graph = sp.value.graph;
+
+    const tk = createTask(
+      graph,
+      {
+        id: "tk_filter",
+        title: "Replace HVAC filter",
+        scheduled_date: "2026-04-07",
+        recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+      },
+      ctx,
+    );
+    if (!tk.ok) throw new Error(tk.error.message);
+    graph = tk.value.graph;
+
+    const completeRecurringTask = vi.fn().mockResolvedValue({ ok: true, output: {} });
+    const skipRecurringTask = vi.fn().mockResolvedValue({ ok: true, output: {} });
+    const requestDeferEntity = vi.fn().mockResolvedValue(undefined);
+    const requestCancelEntity = vi.fn().mockResolvedValue(undefined);
+    const updateTaskFields = vi.fn().mockResolvedValue(true);
+
+    renderDrawer({
+      graph,
+      drawerStack: ["tk_filter"],
+      completeRecurringTask,
+      skipRecurringTask,
+      requestDeferEntity,
+      requestCancelEntity,
+      updateTaskFields,
+    });
+
+    // Header cues: schedule summary pill + overdue badge
+    expect(screen.getAllByText("Every 3 months after done").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Overdue 3d")).toBeInTheDocument();
+
+    // Open inline Mark done bar inside drawer, backdate to 2026-04-08, add note, and confirm
+    await user.click(screen.getByRole("button", { name: /^Mark done$/i }));
+    expect(
+      screen.getByText(/Store reusable part numbers or model specs in Description or Specs/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Confirm for today \(2026-04-10\)/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Done on"), { target: { value: "2026-04-08" } });
+    expect(screen.getByText(/Next due: Jul 8/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Completion note"), "MERV 11 16x25");
+    await user.click(screen.getByRole("button", { name: /Confirm for 2026-04-08/i }));
+
+    expect(completeRecurringTask).toHaveBeenCalledWith("tk_filter", {
+      completed_on: "2026-04-08",
+      note: "MERV 11 16x25",
+    });
+    // Drawer stays open!
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // Skip cycle inline bar
+    await user.click(screen.getByRole("button", { name: /^Skip cycle$/i }));
+    await user.type(screen.getByLabelText("Skip note"), "Still clean");
+    await user.click(screen.getByRole("button", { name: /Confirm skip/i }));
+    expect(skipRecurringTask).toHaveBeenCalledWith("tk_filter", "Still clean");
+
+    // Pause routine
+    await user.click(screen.getByRole("button", { name: /^Pause routine$/i }));
+    expect(requestDeferEntity).toHaveBeenCalledWith("tk_filter");
+
+    // Overflow menu exposes Retire routine and Convert to one-time task
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Retire routine" })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Convert to one-time task" }));
+    expect(updateTaskFields).toHaveBeenCalledWith("tk_filter", { recurrence: null });
+  });
+
+  it("recurring Task Detail: handles needs_schedule with fixed_calendar anchor snap, Paused/Retired catch-up popovers, and Blocked disabled state", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const ctx = { now: NOW, nextId: () => `rc2_${++seq}` };
+    let graph = createEmptyGraph();
+
+    const dlDone = createDeliverable(graph, { id: "dl_gutter", title: "Install Rain Gutter" }, ctx);
+    if (!dlDone.ok) throw new Error(dlDone.error.message);
+    graph = dlDone.value.graph;
+    const doneRes = transitionStatus(graph, "dl_gutter", "done", ctx, TODAY);
+    if (!doneRes.ok) throw new Error(doneRes.error.message);
+    graph = doneRes.value.graph;
+
+    const tkNeeds = createTask(
+      graph,
+      {
+        id: "tk_needs",
+        title: "Clean gutters",
+        scheduled_date: null,
+        recurrence: {
+          mode: "fixed_calendar",
+          interval: 1,
+          unit: "year",
+          month: 10,
+          day_of_month: 15,
+          anchor_date: "2026-10-15",
+        },
+      },
+      ctx,
+    );
+    if (!tkNeeds.ok) throw new Error(tkNeeds.error.message);
+    graph = tkNeeds.value.graph;
+    const depDone = addDependency(graph, "tk_needs", "dl_gutter");
+    if (!depDone.ok) throw new Error(depDone.error.message);
+    graph = depDone.value.graph;
+
+    let committedGraph = graph;
+    const commitAtomicGraphChange = vi.fn().mockImplementation(async (mutator) => {
+      const res = mutator(committedGraph, ctx, TODAY);
+      if (res.ok) {
+        committedGraph = res.value.graph;
+        return { ok: true, output: res.value };
+      }
+      return { ok: false, message: res.error.message };
+    });
+
+    const { unmount } = renderDrawer({
+      graph,
+      drawerStack: ["tk_needs"],
+      commitAtomicGraphChange,
+    });
+
+    expect(
+      screen.getByText(/Ready — Install Rain Gutter finished\. Pick your first due date/i),
+    ).toBeInTheDocument();
+    // Custom date snaps fixed_calendar anchor_date per §2.1
+    fireEvent.change(screen.getByLabelText("First due date"), { target: { value: "2026-11-01" } });
+    await user.click(screen.getByRole("button", { name: "Set date" }));
+    expect(committedGraph.tasks.tk_needs?.scheduled_date).toBe("2026-11-01");
+    expect(
+      committedGraph.tasks.tk_needs?.recurrence?.mode === "fixed_calendar"
+        ? committedGraph.tasks.tk_needs.recurrence.anchor_date
+        : null,
+    ).toBe("2026-11-01");
+    unmount();
+
+    // Paused overdue routine opens RoutineCatchUpPopover on Resume routine
+    const tkPaused = createTask(
+      graph,
+      {
+        id: "tk_paused",
+        title: "Descale espresso machine",
+        scheduled_date: "2026-03-20",
+        recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+      },
+      ctx,
+    );
+    if (!tkPaused.ok) throw new Error(tkPaused.error.message);
+    const pausedRes = transitionStatus(tkPaused.value.graph, "tk_paused", "deferred", ctx, TODAY);
+    if (!pausedRes.ok) throw new Error(pausedRes.error.message);
+    const resumeOrReopenRoutine = vi.fn().mockResolvedValue({ ok: true, output: {} });
+
+    const { unmount: unmountPaused } = renderDrawer({
+      graph: pausedRes.value.graph,
+      drawerStack: ["tk_paused"],
+      resumeOrReopenRoutine,
+    });
+    expect(
+      screen.getByText("Routine paused — hidden from Do Now, Calendar, and reminders."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Resume routine" }));
+    await user.click(screen.getByRole("button", { name: /Start next on Apr 10/i }));
+    expect(resumeOrReopenRoutine).toHaveBeenCalledWith("tk_paused", TODAY);
+    unmountPaused();
+
+    // Retired routine opens RoutineCatchUpPopover on Reopen routine
+    const retiredRes = transitionStatus(tkPaused.value.graph, "tk_paused", "canceled", ctx, TODAY);
+    if (!retiredRes.ok) throw new Error(retiredRes.error.message);
+    const { unmount: unmountRetired } = renderDrawer({
+      graph: retiredRes.value.graph,
+      drawerStack: ["tk_paused"],
+      resumeOrReopenRoutine,
+    });
+    expect(
+      screen.getByText("Routine retired — past maintenance history is preserved."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Reopen routine/i }));
+    await user.click(screen.getByRole("button", { name: /Keep overdue/i }));
+    expect(resumeOrReopenRoutine).toHaveBeenLastCalledWith("tk_paused", "2026-03-20");
+    unmountRetired();
+
+    // Blocked dateless routine disables Mark done & Skip cycle and shows calm Waiting on renovation badge (never Needs due date)
+    const dlOpen = createDeliverable(graph, { id: "dl_open", title: "Replace roof" }, ctx);
+    if (!dlOpen.ok) throw new Error(dlOpen.error.message);
+    const depOpen = addDependency(dlOpen.value.graph, "tk_needs", "dl_open");
+    if (!depOpen.ok) throw new Error(depOpen.error.message);
+    const { unmount: unmountBlockedDateless } = renderDrawer({
+      graph: depOpen.value.graph,
+      drawerStack: ["tk_needs"],
+    });
+    expect(screen.getByRole("button", { name: /^Mark done$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Skip cycle$/i })).toBeDisabled();
+    expect(screen.getByText("Waiting on renovation")).toBeInTheDocument();
+    expect(screen.queryByText("Needs due date")).not.toBeInTheDocument();
+    unmountBlockedDateless();
+
+    // Blocked past-dated routine shows neutral Blocked · Mar 20 badge (never Overdue Xd)
+    const tkBlockedPast = createTask(
+      dlOpen.value.graph,
+      {
+        id: "tk_blocked_past",
+        title: "Seal roof vents",
+        scheduled_date: "2026-03-20",
+        recurrence: { mode: "after_completion", interval: 6, unit: "month" },
+      },
+      ctx,
+    );
+    if (!tkBlockedPast.ok) throw new Error(tkBlockedPast.error.message);
+    const depPast = addDependency(tkBlockedPast.value.graph, "tk_blocked_past", "dl_open");
+    if (!depPast.ok) throw new Error(depPast.error.message);
+    renderDrawer({ graph: depPast.value.graph, drawerStack: ["tk_blocked_past"] });
+    expect(screen.getByText("Blocked · Mar 20")).toBeInTheDocument();
+    expect(screen.queryByText(/Overdue/i)).not.toBeInTheDocument();
+  });
+
+  it("recurring Task Detail: shows inline mobile-safe Repeat ineligibility reasons, Scheduled Date rules, Target Fixtures + Show on Map, and persistent Maintenance History", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const ctx = { now: NOW, nextId: () => `rc3_${++seq}` };
+    let graph = createEmptyGraph();
+
+    const sp = createSpace(graph, { id: "sp_kit", title: "Kitchen" }, ctx);
+    if (!sp.ok) throw new Error(sp.error.message);
+    graph = sp.value.graph;
+
+    const fx = createFixture(
+      graph,
+      { id: "fx_fridge", title: "Fridge", space_id: "sp_kit", kind: "appliance" },
+      ctx,
+    );
+    if (!fx.ok) throw new Error(fx.error.message);
+    graph = fx.value.graph;
+
+    graph = {
+      ...graph,
+      floor_plans: [
+        {
+          id: "fp_1",
+          label: "Main Floor",
+          order: 0,
+          media: {
+            id: "m_1",
+            mime: "image/png",
+            width: 1000,
+            height: 800,
+            byte_size: 1024,
+            sha256: "abc123",
+          },
+        },
+      ],
+      regions: [
+        {
+          id: "rg_fridge",
+          floor_id: "fp_1",
+          kind: "component",
+          status: "confirmed",
+          bound_entity_id: "fx_fridge",
+          label: "Fridge",
+          polygon: [
+            [0.1, 0.1],
+            [0.2, 0.1],
+            [0.2, 0.2],
+            [0.1, 0.2],
+          ],
+        },
+      ],
+    };
+
+    const dl = createDeliverable(graph, { id: "dl_1", title: "Cabinets" }, ctx);
+    if (!dl.ok) throw new Error(dl.error.message);
+    graph = dl.value.graph;
+
+    const gt = createGate(graph, { id: "gt_1", title: "Permit" }, ctx);
+    if (!gt.ok) throw new Error(gt.error.message);
+    graph = gt.value.graph;
+
+    // 1. FULFILLS ineligibility
+    const tFul = createTask(graph, { id: "t_ful", title: "Install cabinets" }, ctx);
+    if (!tFul.ok) throw new Error(tFul.error.message);
+    const fulEdge = addFulfills(tFul.value.graph, "t_ful", "dl_1");
+    if (!fulEdge.ok) throw new Error(fulEdge.error.message);
+    graph = fulEdge.value.graph;
+
+    const { unmount: u1 } = renderDrawer({ graph, drawerStack: ["t_ful"] });
+    expect(
+      screen.getByText(
+        "Tasks linked to a renovation item can't repeat. Unlink the renovation item below or create a separate routine.",
+      ),
+    ).toBeInTheDocument();
+    u1();
+
+    // 2. ADVANCES ineligibility
+    const tAdv = createTask(graph, { id: "t_adv", title: "Call inspector" }, ctx);
+    if (!tAdv.ok) throw new Error(tAdv.error.message);
+    const advEdge = addAdvances(tAdv.value.graph, "t_adv", "gt_1");
+    if (!advEdge.ok) throw new Error(advEdge.error.message);
+    graph = advEdge.value.graph;
+
+    const { unmount: u2 } = renderDrawer({ graph, drawerStack: ["t_adv"] });
+    expect(
+      screen.getByText(
+        "Tasks advancing an external hold can't repeat. Create a separate routine instead.",
+      ),
+    ).toBeInTheDocument();
+    u2();
+
+    // 3. PARENT_OF ineligibility
+    const tParent = createTask(graph, { id: "t_par", title: "Paint room" }, ctx);
+    if (!tParent.ok) throw new Error(tParent.error.message);
+    const tChild = createTask(
+      tParent.value.graph,
+      { id: "t_ch", title: "Tape trim", parent_id: "t_par" },
+      ctx,
+    );
+    if (!tChild.ok) throw new Error(tChild.error.message);
+    graph = tChild.value.graph;
+
+    const { unmount: u3 } = renderDrawer({ graph, drawerStack: ["t_par"] });
+    expect(
+      screen.getByText(
+        "Tasks with subtasks can't repeat. Move checklist steps into Description or create a separate routine.",
+      ),
+    ).toBeInTheDocument();
+    u3();
+
+    // 4. Incoming DEPENDS_ON ineligibility
+    const tBlockedTarget = createTask(graph, { id: "t_dep_tgt", title: "Prep floor" }, ctx);
+    if (!tBlockedTarget.ok) throw new Error(tBlockedTarget.error.message);
+    const depIn = addDependency(tBlockedTarget.value.graph, "dl_1", "t_dep_tgt");
+    if (!depIn.ok) throw new Error(depIn.error.message);
+    graph = depIn.value.graph;
+
+    const { unmount: u4 } = renderDrawer({ graph, drawerStack: ["t_dep_tgt"] });
+    expect(
+      screen.getByText(
+        "Other items are waiting on this task to finish once, so it can't repeat. Create a separate routine instead.",
+      ),
+    ).toBeInTheDocument();
+    u4();
+
+    // 5. Fixed-calendar routine targeting Fridge: Scheduled Date helper, disabled Clear, Target Fixtures + Show on Map
+    const tFixRec = createTask(
+      graph,
+      {
+        id: "t_fix_rec",
+        title: "Clean fridge coils",
+        scheduled_date: "2026-04-15",
+        recurrence: {
+          mode: "fixed_calendar",
+          interval: 1,
+          unit: "month",
+          day_of_month: 15,
+          anchor_date: "2026-04-15",
+        },
+      },
+      ctx,
+    );
+    if (!tFixRec.ok) throw new Error(tFixRec.error.message);
+    const tgtEdge = addTargets(tFixRec.value.graph, "t_fix_rec", "fx_fridge");
+    if (!tgtEdge.ok) throw new Error(tgtEdge.error.message);
+    let historyGraph = tgtEdge.value.graph;
+
+    const navigateToBlueprintMap = vi.fn();
+    const { unmount: u5 } = renderDrawer({
+      graph: historyGraph,
+      drawerStack: ["t_fix_rec"],
+      navigateToBlueprintMap,
+    });
+    expect(
+      screen.getByText(
+        "Shifts this cycle only. Doing it early? Use Mark done directly so it advances to the next cycle.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear scheduled date" })).toBeDisabled();
+    expect(
+      screen.getByText("Active routines need a due date — Skip cycle or Pause instead."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Target Fixtures" })).toBeInTheDocument();
+    expect(screen.getByText("Via fixture")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show on Map" }));
+    expect(navigateToBlueprintMap).toHaveBeenCalledWith({
+      floorId: "fp_1",
+      focusId: "rg_fridge",
+      closeInspect: true,
+    });
+    u5();
+
+    // 6. Maintenance History stays visible after converting to one-time, with Edit note + Undo last cycle
+    const c1 = completeRecurringOccurrence(
+      historyGraph,
+      "t_fix_rec",
+      { today: TODAY, completed_on: "2026-04-09", note: "Vacuumed coils" },
+      { now: "2026-04-09T10:00:00Z", nextId: () => "tl_occ_1" },
+    );
+    if (!c1.ok) throw new Error(c1.error.message);
+    const s1 = skipRecurringOccurrence(
+      c1.value.graph,
+      "t_fix_rec",
+      { today: TODAY, note: "Skipped spring cycle" },
+      { now: "2026-04-10T10:00:00Z", nextId: () => "tl_occ_2" },
+    );
+    if (!s1.ok) throw new Error(s1.error.message);
+    const conv = updateTask(s1.value.graph, "t_fix_rec", { recurrence: null }, ctx);
+    if (!conv.ok) throw new Error(conv.error.message);
+    historyGraph = conv.value.graph;
+
+    const editRecurringOccurrenceNote = vi.fn().mockResolvedValue({ ok: true, output: {} });
+    const undoLatestRecurringOccurrence = vi.fn().mockResolvedValue({ ok: true, output: {} });
+
+    renderDrawer({
+      graph: historyGraph,
+      drawerStack: ["t_fix_rec"],
+      editRecurringOccurrenceNote,
+      undoLatestRecurringOccurrence,
+    });
+
+    const historySection = screen.getByRole("region", { name: "Maintenance History" });
+    expect(within(historySection).getByText("Skipped")).toBeInTheDocument();
+    expect(within(historySection).getByText("Done")).toBeInTheDocument();
+    expect(within(historySection).getByText("Vacuumed coils")).toBeInTheDocument();
+    expect(within(historySection).getAllByRole("button", { name: "Edit note" })).toHaveLength(2);
+    expect(within(historySection).getAllByRole("button", { name: "Undo last cycle" })).toHaveLength(
+      1,
+    );
+
+    // Edit note on the second (older) entry
+    const editButtons = within(historySection).getAllByRole("button", { name: "Edit note" });
+    const olderEditButton = editButtons[1];
+    expect(olderEditButton).toBeDefined();
+    if (olderEditButton === undefined) return;
+    await user.click(olderEditButton);
+    const editInput = within(historySection).getByLabelText("Edit occurrence note");
+    await user.clear(editInput);
+    await user.type(editInput, "Deep cleaned coils");
+    await user.click(within(historySection).getByRole("button", { name: "Save note" }));
+    expect(editRecurringOccurrenceNote).toHaveBeenCalledWith(
+      "t_fix_rec",
+      "tl_occ_1",
+      "Deep cleaned coils",
+    );
+
+    // Undo last cycle on most recent entry
+    await user.click(within(historySection).getByRole("button", { name: "Undo last cycle" }));
+    expect(undoLatestRecurringOccurrence).toHaveBeenCalledWith("t_fix_rec");
+  });
+
+  it("Space, Fixture, and Bundle Detail: render Recurring Maintenance list with Show retired toggle, + Add Routine, and Bundle inline Mark done", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const ctx = { now: NOW, nextId: () => `rc4_${++seq}` };
+    let graph = createEmptyGraph();
+
+    const sp = createSpace(graph, { id: "sp_kit", title: "Kitchen" }, ctx);
+    if (!sp.ok) throw new Error(sp.error.message);
+    graph = sp.value.graph;
+
+    const fx = createFixture(
+      graph,
+      { id: "fx_fridge", title: "Fridge", space_id: "sp_kit", kind: "appliance" },
+      ctx,
+    );
+    if (!fx.ok) throw new Error(fx.error.message);
+    graph = fx.value.graph;
+
+    const bd = createBundle(
+      graph,
+      { id: "bd_maint", title: "Seasonal Maintenance", kind: "work_window" },
+      ctx,
+    );
+    if (!bd.ok) throw new Error(bd.error.message);
+    graph = bd.value.graph;
+
+    // Active routine targeting Fridge (inherited by Kitchen) and in Bundle
+    const rActive = createTask(
+      graph,
+      {
+        id: "tk_r_active",
+        title: "Replace fridge filter",
+        scheduled_date: "2026-04-12",
+        ball_in_court: "external",
+        follow_up_date: "2026-04-11",
+        recurrence: { mode: "after_completion", interval: 3, unit: "month" },
+      },
+      ctx,
+    );
+    if (!rActive.ok) throw new Error(rActive.error.message);
+    graph = rActive.value.graph;
+    const tEdge = addTargets(graph, "tk_r_active", "fx_fridge");
+    if (!tEdge.ok) throw new Error(tEdge.error.message);
+    const bEdge = addInBundle(tEdge.value.graph, "tk_r_active", "bd_maint");
+    if (!bEdge.ok) throw new Error(bEdge.error.message);
+    graph = bEdge.value.graph;
+
+    // Retired routine targeting Fridge
+    const rRet = createTask(
+      graph,
+      {
+        id: "tk_r_ret",
+        title: "Old water softener salt",
+        scheduled_date: "2026-03-01",
+        recurrence: { mode: "after_completion", interval: 1, unit: "month" },
+      },
+      ctx,
+    );
+    if (!rRet.ok) throw new Error(rRet.error.message);
+    const tRet = addTargets(rRet.value.graph, "tk_r_ret", "fx_fridge");
+    if (!tRet.ok) throw new Error(tRet.error.message);
+    const retStatus = transitionStatus(tRet.value.graph, "tk_r_ret", "canceled", ctx, TODAY);
+    if (!retStatus.ok) throw new Error(retStatus.error.message);
+    graph = retStatus.value.graph;
+
+    const openCapture = vi.fn();
+    const completeRecurringTask = vi.fn().mockResolvedValue({ ok: true, output: {} });
+
+    // Space Detail: shows inherited Fridge routine, collapsible Show retired (1), and + Add Routine
+    const { unmount: uSpace } = renderDrawer({
+      graph,
+      drawerStack: ["sp_kit"],
+      openCapture,
+    });
+    const spaceMaint = screen.getByRole("region", { name: "Recurring Maintenance" });
+    expect(within(spaceMaint).getByText("Replace fridge filter")).toBeInTheDocument();
+    expect(within(spaceMaint).queryByText("Old water softener salt")).not.toBeInTheDocument();
+    await user.click(within(spaceMaint).getByRole("button", { name: /Show retired \(1\)/i }));
+    expect(within(spaceMaint).getByText("Old water softener salt")).toBeInTheDocument();
+    await user.click(within(spaceMaint).getByRole("button", { name: /^Add Routine$/i }));
+    expect(openCapture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initialEntityType: "task",
+        spaceId: "sp_kit",
+        initialRecurrence: expect.objectContaining({ mode: "after_completion" }),
+      }),
+    );
+    uSpace();
+
+    // Fixture Detail: shows targeting routine, Show retired (1), and + Add Routine with fixtureIds
+    const { unmount: uFixture } = renderDrawer({
+      graph,
+      drawerStack: ["fx_fridge"],
+      openCapture,
+    });
+    const fixtureMaint = screen.getByRole("region", { name: "Recurring Maintenance" });
+    expect(within(fixtureMaint).getByText("Replace fridge filter")).toBeInTheDocument();
+    await user.click(within(fixtureMaint).getByRole("button", { name: /^Add Routine$/i }));
+    expect(openCapture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        initialEntityType: "task",
+        fixtureIds: ["fx_fridge"],
+        initialRecurrence: expect.objectContaining({ mode: "after_completion" }),
+      }),
+    );
+    uFixture();
+
+    // Bundle Detail: shows waiting check-in cue, 1-tap Mark done, and + Add Routine with bundleId
+    renderDrawer({
+      graph,
+      drawerStack: ["bd_maint"],
+      openCapture,
+      completeRecurringTask,
+    });
+    const bundleMaint = screen.getByRole("region", { name: "Recurring Maintenance" });
+    expect(within(bundleMaint).getByText("Replace fridge filter")).toBeInTheDocument();
+    expect(within(bundleMaint).getByText(/Waiting · Check-in Apr 11/i)).toBeInTheDocument();
+    await user.click(
+      within(bundleMaint).getByRole("button", { name: /Mark Replace fridge filter done/i }),
+    );
+    expect(completeRecurringTask).toHaveBeenCalledWith("tk_r_active");
+    await user.click(within(bundleMaint).getByRole("button", { name: /^Add Routine$/i }));
+    expect(openCapture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        initialEntityType: "task",
+        bundleId: "bd_maint",
+        initialRecurrence: expect.objectContaining({ mode: "after_completion" }),
+      }),
+    );
   });
 });

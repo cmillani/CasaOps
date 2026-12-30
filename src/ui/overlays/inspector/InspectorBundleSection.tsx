@@ -10,6 +10,7 @@ import {
   type RelationshipPickerCommit,
   type RelationshipPickerMode,
 } from "../RelationshipPicker";
+import { InspectorRecurringMaintenanceList } from "./InspectorRecurringMaintenanceList";
 import {
   BUNDLE_ROLES,
   ContactChannelButtons,
@@ -68,8 +69,11 @@ export function InspectorBundleSection({
     .filter((edge) => edge.bundle_id === entityId)
     .map((edge) => edge.entity_id);
   const memberIdSet = new Set(memberIds);
-  const activeMemberIds = memberIds.filter((id) => !isResolvedNode(graph, id));
-  const resolvedMemberIds = memberIds.filter((id) => isResolvedNode(graph, id));
+  const nonRecurringMemberIds = memberIds.filter(
+    (id) => !Object.hasOwn(graph.tasks, id) || graph.tasks[id]?.recurrence === null,
+  );
+  const activeMemberIds = nonRecurringMemberIds.filter((id) => !isResolvedNode(graph, id));
+  const resolvedMemberIds = nonRecurringMemberIds.filter((id) => isResolvedNode(graph, id));
 
   const vendorEdges = graph.edges.has_contact.filter((edge) => edge.entity_id === entityId);
   const linkedVendorIdSet = new Set(vendorEdges.map((edge) => edge.contact_id));
@@ -194,6 +198,8 @@ export function InspectorBundleSection({
           </>
         )}
       </section>
+
+      <InspectorRecurringMaintenanceList scopeKind="bundle" scopeId={entityId} showInlineMarkDone />
 
       <section className={styles.section}>
         <div className={styles.sectionHeader}>

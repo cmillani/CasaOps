@@ -14,6 +14,7 @@ import { useCasaOpsApp } from "../../state/context";
 import styles from "../EntityInspectionDrawer.module.css";
 import { ReferenceSpecsCard } from "../ReferenceSpecsCard";
 import { RelationshipPicker, type RelationshipPickerMode } from "../RelationshipPicker";
+import { InspectorRecurringMaintenanceList } from "./InspectorRecurringMaintenanceList";
 import type { EntityChipRenderer } from "./inspectorHelpers";
 
 export interface InspectorSpaceSectionProps {
@@ -43,7 +44,12 @@ export function InspectorSpaceSection({
     )
     .map((edge) => edge.entity_id);
   const spaceTaskIds = graph.edges.in_space
-    .filter((edge) => edge.space_id === entityId && Object.hasOwn(graph.tasks, edge.entity_id))
+    .filter(
+      (edge) =>
+        edge.space_id === entityId &&
+        Object.hasOwn(graph.tasks, edge.entity_id) &&
+        graph.tasks[edge.entity_id]?.recurrence === null,
+    )
     .map((edge) => edge.entity_id);
   const subSpaceIds = Object.values(graph.spaces)
     .filter((s) => s.parent_id === entityId)
@@ -112,6 +118,8 @@ export function InspectorSpaceSection({
           <p className={styles.mutedText}>No standalone tasks linked to this space.</p>
         )}
       </section>
+
+      <InspectorRecurringMaintenanceList scopeKind="space" scopeId={entityId} showRetiredToggle />
 
       <section className={styles.section}>
         <div className={styles.sectionHeader}>
@@ -381,6 +389,12 @@ export function InspectorFixtureSection({
           <p className={styles.mutedText}>No deliverables target this fixture yet.</p>
         )}
       </section>
+
+      <InspectorRecurringMaintenanceList
+        scopeKind="fixture"
+        scopeId={fixture.id}
+        showRetiredToggle
+      />
     </>
   );
 }

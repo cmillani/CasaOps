@@ -3,6 +3,7 @@ import type React from "react";
 import type {
   BundleKind,
   DerivedGateState,
+  DerivedTaskState,
   EntityId,
   EntityLookup,
   ExecutionType,
@@ -18,6 +19,7 @@ import {
 } from "../../format/labels";
 import { useCasaOpsApp } from "../../state/context";
 import styles from "../EntityInspectionDrawer.module.css";
+import { InspectorTaskRepeatRow } from "./InspectorTaskRepeatRow";
 import {
   BUNDLE_KINDS,
   type ContactDraftState,
@@ -31,6 +33,7 @@ import {
 export interface InspectorDetailsSectionProps {
   readonly entityId: EntityId;
   readonly lookup: EntityLookup;
+  readonly derivedTask: DerivedTaskState | null;
   readonly derivedGate: DerivedGateState | null;
   readonly isResolved: boolean;
   readonly isBusy: boolean;
@@ -61,6 +64,7 @@ export interface InspectorDetailsSectionProps {
 export function InspectorDetailsSection({
   entityId,
   lookup,
+  derivedTask,
   derivedGate,
   isResolved,
   isBusy,
@@ -417,76 +421,81 @@ export function InspectorDetailsSection({
         )}
 
         {lookup.type === "task" && (
-          <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
-            <label className={styles.metaLabel} htmlFor={`scheduled-date-${entityId}`}>
-              Scheduled Date
-            </label>
-            <div className={styles.actionBar}>
-              <input
-                id={`scheduled-date-${entityId}`}
-                type="date"
-                aria-label="Scheduled Date"
-                className={styles.dateInput}
-                value={lookup.entity.scheduled_date ?? ""}
-                disabled={isBusy || isResolved}
-                onChange={(event) => {
-                  const val = event.target.value;
-                  if (val === "") {
-                    void applyScheduledDate(null);
-                  } else if (ISO_DATE_RE.test(val)) {
-                    void applyScheduledDate(val);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className={styles.compactButton}
-                disabled={isBusy || isResolved}
-                onClick={() => {
-                  void applyScheduledDate(today);
-                }}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                className={styles.compactButton}
-                disabled={isBusy || isResolved}
-                onClick={() => {
-                  void applyScheduledDate(addIsoDays(today, 1));
-                }}
-              >
-                Tomorrow
-              </button>
-              <button
-                type="button"
-                className={styles.compactButton}
-                aria-label="Schedule +1w"
-                disabled={isBusy || isResolved}
-                onClick={() => {
-                  void applyScheduledDate(addIsoDays(today, 7));
-                }}
-              >
-                +1w
-              </button>
-              {lookup.entity.scheduled_date !== null && (
-                <button
-                  type="button"
-                  className={styles.compactButton}
-                  aria-label="Clear scheduled date"
-                  disabled={isBusy || isResolved}
-                  onClick={() => {
-                    void applyScheduledDate(null);
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <span className={styles.helperNote}>
-              Planned visit or work date — can still be prepped or finished early.
-            </span>
-          </div>
+          <>
+            <InspectorTaskRepeatRow
+              task={lookup.entity}
+              derivedTask={derivedTask}
+              isBusy={isBusy}
+            />
+            {(() => {
+              const isActiveUnblockedRecurring =
+                lookup.entity.recurrence !== null &&
+                derivedTask?.is_blocked !== true &&
+                (lookup.entity.status === "todo" || lookup.entity.status === "in_progress");
+              return (
+                <div className={`${styles.metaItem} ${styles.fullWidthMeta}`}>
+                  <label className={styles.metaLabel} htmlFor={`scheduled-date-${entityId}`}>
+                    Scheduled Date
+                  </label>
+                  <div className={styles.actionBar}>
+                    <input
+                      id={`scheduled-date-${entityId}`}
+                      type="date"
+                      aria-label="Scheduled Date"
+                      className={styles.dateInput}
+                      value={lookup.entity.scheduled_date ?? ""}
+                      disabled={isBusy || isResolved}
+                      onChange={(event) => {
+                        const val = event.target.value;
+                        if (val === "" && !isActiveUnblockedRecurring)
+                          void applyScheduledDate(null);
+                        else if (ISO_DATE_RE.test(val)) void applyScheduledDate(val);
+                      }}
+                    />
+                    {(
+                      [
+                        { label: "Today", date: today, aria: undefined },
+                        { label: "Tomorrow", date: addIsoDays(today, 1), aria: undefined },
+                        { label: "+1w", date: addIsoDays(today, 7), aria: "Schedule +1w" },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={styles.compactButton}
+                        aria-label={preset.aria}
+                        disabled={isBusy || isResolved}
+                        onClick={() => void applyScheduledDate(preset.date)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    {lookup.entity.scheduled_date !== null && (
+                      <button
+                        type="button"
+                        className={styles.compactButton}
+                        aria-label="Clear scheduled date"
+                        disabled={isBusy || isResolved || isActiveUnblockedRecurring}
+                        onClick={() => void applyScheduledDate(null)}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <span className={styles.helperNote}>
+                    {lookup.entity.recurrence?.mode === "fixed_calendar"
+                      ? "Shifts this cycle only. Doing it early? Use Mark done directly so it advances to the next cycle."
+                      : "Planned visit or work date — can still be prepped or finished early."}
+                  </span>
+                  {isActiveUnblockedRecurring && lookup.entity.scheduled_date !== null && (
+                    <span className={styles.helperNote}>
+                      Active routines need a due date — Skip cycle or Pause instead.
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </>
         )}
 
         {checkInEntityType !== null && (
@@ -730,30 +739,21 @@ export function InspectorDetailsSection({
           </form>
         ) : (
           <div className={styles.metaGrid}>
-            {lookup.entity.role_or_trade.trim() !== "" && (
-              <div className={styles.metaItem}>
-                <span className={styles.metaLabel}>Role / Trade</span>
-                <span className={styles.metaValue}>{lookup.entity.role_or_trade}</span>
-              </div>
-            )}
-            {lookup.entity.phone.trim() !== "" && (
-              <div className={styles.metaItem}>
-                <span className={styles.metaLabel}>Phone</span>
-                <span className={styles.metaValue}>{lookup.entity.phone}</span>
-              </div>
-            )}
-            {lookup.entity.email.trim() !== "" && (
-              <div className={styles.metaItem}>
-                <span className={styles.metaLabel}>Email</span>
-                <span className={styles.metaValue}>{lookup.entity.email}</span>
-              </div>
-            )}
-            {lookup.entity.notes.trim() !== "" && (
-              <div className={styles.metaItem}>
-                <span className={styles.metaLabel}>Notes</span>
-                <span className={styles.metaValue}>{lookup.entity.notes}</span>
-              </div>
-            )}
+            {(
+              [
+                ["Role / Trade", lookup.entity.role_or_trade],
+                ["Phone", lookup.entity.phone],
+                ["Email", lookup.entity.email],
+                ["Notes", lookup.entity.notes],
+              ] as const
+            )
+              .filter(([, val]) => val.trim() !== "")
+              .map(([label, val]) => (
+                <div key={label} className={styles.metaItem}>
+                  <span className={styles.metaLabel}>{label}</span>
+                  <span className={styles.metaValue}>{val}</span>
+                </div>
+              ))}
           </div>
         ))}
 
